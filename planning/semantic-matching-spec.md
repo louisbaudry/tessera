@@ -330,6 +330,38 @@ is approved.
 1. **Which embedding model.** Decided by S1's measurements, not here.
    Candidates must run locally under `transformers.js` and cover the
    business's language pairs.
+
+   **Decided (Louis, 2026-11-30): `e5s` (`Xenova/multilingual-e5-small`, int8, 384 dimensions, `query: `
+   prefix on both sides, as E-001 ran it).** The evidence is E-001's
+   DGT-1M set (journal, 2026-09-26), the only natural-language corpus
+   measured so far:
+   - it has the highest `union` recall on `para` at every _m_ (0.922 /
+     0.930 / 0.938 against `labse` 0.912 / 0.920 / 0.930 and `minilm`
+     0.907 / 0.912 / 0.917) and the smallest Holm-adjusted p at each;
+   - it is the cheapest of the three: fastest to embed (125 units/s on
+     DGT, 2.2 h at 1M, against 3.0 h and 4.0 h), 384 dimensions, and an
+     HNSW build half `labse`'s;
+   - storage is no reason to choose: all three cost about 4.7 KB per
+     unit, a schema effect (`tm-format-spec.md` §2.8), not a dimension
+     one.
+
+   What would reopen it:
+   - **One natural-language corpus, one pair (en→fr).** The private
+     memories (`private-A`, en→es) are not run; they are below 1M units
+     and descriptive, but a reversal of the model order there would
+     reopen this.
+   - **The margins between models are small** (about one query in 100
+     between `e5s` and `labse`), and E-001 tests `union` against `ftsK`,
+     not one model against another. No test of "e5s is better than
+     `labse`" was pre-registered, so none is claimed.
+   - **Language coverage is unchecked for the business's other pairs**
+     (backlog #13a's Korean and Vietnamese among them). A model that
+     ships must be measured on them, or the pairs it does not serve must
+     fall back to FTS alone.
+
+   If `private-A` reverses the order, the choice comes back to Louis.
+   `tuv_vec` keys every vector by model (§2.8), so a different choice
+   later costs a re-embedding, not a migration.
 2. **The acceptance-rate denominator (§7).** A consented `usage` event
    is the likely answer, because it keeps the audit log about writes.
    Decide before S6.

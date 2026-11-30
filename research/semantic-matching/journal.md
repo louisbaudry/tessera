@@ -508,3 +508,26 @@ three 2-hour chunks if resumed), the `e5s` synthetic-5M `exact` and
 this container has free, so these need a larger disk), the private
 memories on the owner's machine, and spec §9.1. No hypothesis was
 written or changed in this session.
+
+---
+
+## 2026-11-30 — Spec §9.1 drafted as a proposal: `e5s`
+
+No run and nothing measured; no hypothesis written or changed. Card
+`#59` (issue #50) stays open.
+
+E-001's "done when" asks for spec §9.1 (which model) to have a decision
+or a recorded reason there isn't one. This session wrote the reasoning
+into §9.1 as a **proposal for the owner to rule on**, not a decision:
+`e5s`, from the DGT-1M `para` results of 2026-09-26 (highest `union`
+recall at every _m_, cheapest to embed and index). It records why that
+is not yet a decision: one natural-language corpus and pair, small
+margins between models with no pre-registered model-against-model test,
+and language coverage unchecked for the business's other pairs.
+
+**Later the same day:** the owner accepted `e5s`; §9.1 now records it as
+decided, with the private run as the one result that would reopen it.
+
+**Still open on `#59`:** the private
+memories on the owner's machine; synthetic-1M `labse` `hnsw`; the `e5s`
+synthetic-5M runs (need a larger disk than this container's).
