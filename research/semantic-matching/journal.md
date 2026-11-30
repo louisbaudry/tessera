@@ -525,6 +525,9 @@ is not yet a decision: one natural-language corpus and pair, small
 margins between models with no pre-registered model-against-model test,
 and language coverage unchecked for the business's other pairs.
 
-**Still open on `#59`:** the owner's ruling on §9.1; the private
+**Later the same day:** the owner accepted `e5s`; §9.1 now records it as
+decided, with the private run as the one result that would reopen it.
+
+**Still open on `#59`:** the private
 memories on the owner's machine; synthetic-1M `labse` `hnsw`; the `e5s`
 synthetic-5M runs (need a larger disk than this container's).

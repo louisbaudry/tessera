@@ -331,8 +331,7 @@ is approved.
    Candidates must run locally under `transformers.js` and cover the
    business's language pairs.
 
-   **Proposed, not decided (2026-11-30, awaiting Louis's ruling):
-   `e5s` (`Xenova/multilingual-e5-small`, int8, 384 dimensions, `query: `
+   **Decided (Louis, 2026-11-30): `e5s` (`Xenova/multilingual-e5-small`, int8, 384 dimensions, `query: `
    prefix on both sides, as E-001 ran it).** The evidence is E-001's
    DGT-1M set (journal, 2026-09-26), the only natural-language corpus
    measured so far:
@@ -346,7 +345,7 @@ is approved.
      unit, a schema effect (`tm-format-spec.md` §2.8), not a dimension
      one.
 
-   Why it is a proposal and not a decision:
+   What would reopen it:
    - **One natural-language corpus, one pair (en→fr).** The private
      memories (`private-A`, en→es) are not run; they are below 1M units
      and descriptive, but a reversal of the model order there would
@@ -360,10 +359,9 @@ is approved.
      ships must be measured on them, or the pairs it does not serve must
      fall back to FTS alone.
 
-   Confirmed when Louis rules and `private-A` does not reverse the
-   order. Until then no product code may depend on the choice: `tuv_vec`
-   already keys every vector by model (§2.8), so a different choice later
-   costs a re-embedding, not a migration.
+   If `private-A` reverses the order, the choice comes back to Louis.
+   `tuv_vec` keys every vector by model (§2.8), so a different choice
+   later costs a re-embedding, not a migration.
 2. **The acceptance-rate denominator (§7).** A consented `usage` event
    is the likely answer, because it keeps the audit log about writes.
    Decide before S6.
