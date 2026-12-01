@@ -557,7 +557,7 @@ misses. That graph recall is the lowest of the three models (`e5s`
 0.886–0.938, `minilm` 0.917–0.954), probably because the vectors have
 768 dimensions against 384. That is not checked. Costs: 7,891 s to
 embed (127 units/s, peak RSS 2.0 GB), 2,952 s to build the graph (about
-ten times `e5s`'s build at the same size), 4.7 KB per unit stored, and a
+1.7 times `e5s`'s 1,703 s at the same size), 4.7 KB per unit stored, and a
 query-embedding p99 of 24.6 ms.
 
 As the protocol says, synthetic recall carries no weight in H1b, which
