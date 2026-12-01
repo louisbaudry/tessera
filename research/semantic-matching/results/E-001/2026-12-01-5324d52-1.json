@@ -1,0 +1,94 @@
+{
+  "schema": 1,
+  "experiment": "E-001",
+  "run": "2026-12-01-5324d52-1",
+  "hypotheses": [
+    "H1",
+    "H1b"
+  ],
+  "confirmatory": true,
+  "started_at": "2026-12-01T07:25:46.489Z",
+  "finished_at": "2026-12-01T07:31:05.958Z",
+  "outcome": "completed",
+  "code": {
+    "commit": "5324d523bc67e413000ae6a5c5793d5ae4d49457",
+    "dirty": false
+  },
+  "corpus": {
+    "id": "synthetic-1M",
+    "sha256": "f5bd65e461ebc2ef7c057186f9f6a7041d08fac041939f2549c851add9ecd922",
+    "units": 1000000,
+    "langs": [
+      "en-US",
+      "fr-FR"
+    ],
+    "para_eligible": 0
+  },
+  "model": null,
+  "params": {
+    "fts_k": 50,
+    "vec_m": [
+      10,
+      25,
+      50
+    ],
+    "fuzzy_scorer": "FS-1",
+    "vector_search": "hnsw",
+    "hnsw": {
+      "M": 16,
+      "efConstruction": 200,
+      "efSearch": 128,
+      "seed": 100
+    },
+    "seed": 7,
+    "budget_ms": 100,
+    "max_units": null
+  },
+  "machine": {
+    "cpu": "Intel(R) Xeon(R) Processor @ 2.10GHz",
+    "cores": 4,
+    "ram_gib": 15.7,
+    "os": "linux 6.18.44-fc-v1045",
+    "node": "v22.23.5",
+    "sqlite": "3.49.2"
+  },
+  "metrics": {
+    "latency_ms.lex.fts50": {
+      "n": 400,
+      "p50": 24.173497,
+      "p99": 105.815404,
+      "max": 146.915143
+    },
+    "latency_ms.lex.ftsK_m10": {
+      "n": 400,
+      "p50": 27.904883,
+      "p99": 110.266722,
+      "max": 160.800649
+    },
+    "latency_ms.lex.ftsK_m25": {
+      "n": 400,
+      "p50": 24.689333,
+      "p99": 84.060553,
+      "max": 125.597996
+    },
+    "latency_ms.lex.ftsK_m50": {
+      "n": 400,
+      "p50": 25.059,
+      "p99": 106.500117,
+      "max": 169.929343
+    },
+    "latency_ms.lex.naive": {
+      "n": 400,
+      "p50": 137.063398,
+      "p99": 273.644279,
+      "max": 417.54838
+    },
+    "queries.lex.n": 400,
+    "queries.lex.sha256": "2bed51c6d055366c6d5615d550d08ccfbafc59d0044aba5194291248eec59b4c",
+    "recall.lex.fts50": 0.9075,
+    "recall.lex.ftsK_m10": 0.9075,
+    "recall.lex.ftsK_m25": 0.91,
+    "recall.lex.ftsK_m50": 0.91
+  },
+  "notes": ""
+}

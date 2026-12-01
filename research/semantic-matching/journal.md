@@ -531,3 +531,39 @@ decided, with the private run as the one result that would reopen it.
 **Still open on `#59`:** the private
 memories on the owner's machine; synthetic-1M `labse` `hnsw`; the `e5s`
 synthetic-5M runs (need a larger disk than this container's).
+
+---
+
+## 2026-12-01 — Synthetic-1M `labse` `hnsw`: the missing cell
+
+One confirmatory run, `2026-12-01-5324d52-2` (clean tree at `5324d52`,
+same seed, queries and HNSW parameters as the `e5s` and `minilm` runs of
+2026-09-27). The model-free `lex` file of the same run is
+`2026-12-01-5324d52-1`. No hypothesis was written or changed.
+
+| `labse`, synthetic-1M, `hnsw` | m=10   | m=25   | m=50   |
+| ----------------------------- | ------ | ------ | ------ |
+| `union` recall                | 0.9625 | 0.9725 | 0.9825 |
+| `vecOnly` recall              | 0.870  | 0.880  | 0.890  |
+| HNSW recall against exact     | 0.901  | 0.864  | 0.819  |
+| `union` p99 (ms)              | 188.5  | 135.4  | 141.4  |
+
+`union` beats `ftsK` alone at every _m_ (McNemar p ≤ 2.4e-7, 22 to 29
+discordant pairs, none the other way), and the +100 ms relative budget
+is met at every _m_. The `union` recall falls within 0.005 of the
+`exact` run of 2026-09-26 (0.965/0.975/0.985), although HNSW finds only
+82–90% of the exact neighbours: the lexical arm covers what the graph
+misses. That graph recall is the lowest of the three models (`e5s`
+0.886–0.938, `minilm` 0.917–0.954), probably because the vectors have
+768 dimensions against 384. That is not checked. Costs: 7,891 s to
+embed (127 units/s, peak RSS 2.0 GB), 2,952 s to build the graph (about
+1.7 times `e5s`'s 1,703 s at the same size), 4.7 KB per unit stored, and a
+query-embedding p99 of 24.6 ms.
+
+As the protocol says, synthetic recall carries no weight in H1b, which
+was settled on DGT-1M. The run changes nothing in §9.1's choice of
+`e5s`. It shows that `labse` is the dearest of the three to index and
+gains nothing for it here.
+
+**Still open on `#59`:** the private memories on the owner's machine,
+and the `e5s` synthetic-5M runs, which need a larger disk.
