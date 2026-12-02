@@ -5125,7 +5125,7 @@ rate priced, and the order sat unpriced. A bug fix in a page script, so no Rust/
 - Seen fail first: the eight new tests against the old script. Seen in Chromium on two throwaway
   portals (three rates, and none): the lists at load, after each change of source, and the no-rate
   message.
-- Not built: the server refusing an unpriced pair (the page is the only limit, §3b). Not verified: any
+- Not built here: the server refusing an unpriced pair (it came with #416, below). Not verified: any
   browser but Chromium, and a phone.
 
 **#413 · ~~Admin Orders list shows 'client #N' instead of the client's name~~ · DONE — `portal-server/src/app.ts` (`ordersWithClientNames`), `portal-server/src/public/admin.js` (`clientLabel`), `portal-server/src/{app,pages}.test.ts`**
@@ -5166,6 +5166,29 @@ goes to the log. A bug fix, so no Rust/Wasm question.
   the old form always said it). Seen in Chromium on a throwaway portal started twice, without and with
   SMTP settings: each wording, and #413's client name in the Orders list.
 - Not verified: an email actually sent or received (no SMTP server in the session).
+
+**#416 · ~~The client's order route refuses a language pair that has no rate~~ · DONE — `portal-core/src/pricing.ts` (`unpricedTargets`), `portal-server/src/app.ts` (`placeOrder`), `portal-core/src/pricing.test.ts`, `portal-server/src/app.test.ts`**
+(2026-12-02; Epic 10a, the question #412 left open; `portal-v0-spec.md` §3b)
+
+After #412 the client's page offered only priced pairs, but the route behind it still stored any pair.
+Louis decided the same day: the client's route refuses, the admin's entry stays open. A rule on an
+existing route, so no Rust/Wasm question.
+
+- **One meaning of "a pair has a rate".** `unpricedTargets` and `findRate` share one predicate, so an
+  order that is accepted can be priced, and a test compares the two on a matching, a missing and a
+  differently cased pair.
+- **Keyed on the actor's kind, in `placeOrder`.** Both routes go through it; the client's actor is
+  refused, the admin's is not, and a route cannot forget either half. The check runs before the files
+  are counted or stored, so a refusal leaves no order and no file (the test reads the storage folder).
+- **A client's own rate counts for that client alone**: the rule reads `listRatesForClient`, never the
+  defaults.
+- **The first version of the rule never fired.** It read `actor.kind` where the portal's actor is
+  `{ actor: { kind }, label }`. The route tests were red on it at once; `pnpm typecheck` would have
+  said so too, and vitest alone would not have (the `tsconfig.check.json` gotcha in `CLAUDE.md`). Had
+  the tests been written after the code, with only the passing cases, it would have looked done.
+- No existing test changed: every client order in the suite was already for the priced pair.
+- Not built: the page reloading its lists after a refusal (it shows the server's message). Not
+  verified in a browser: the page cannot send an unpriced pair, so the route was driven by its tests.
 
 ### Cross-cutting — Auditability (spec'd 2026-09-23, #55–#58 done 2026-09-24)
 

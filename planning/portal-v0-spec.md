@@ -221,9 +221,16 @@ the admin sorted it out by hand.
 - **An update keeps to the same rule.** The form offers to update only a delivered request whose
   source still has a rate (an update keeps its source, §4a), and picking one selects only those of
   its targets that are still priced.
-- **The page is the only limit.** `POST /api/client/orders` still accepts any pair, and so does the
-  admin's entry form (§2a), where the languages are typed. A request built by hand, or sent from a
-  page loaded before a rate was removed, is stored and waits for a price as before.
+- **The client's route refuses what the page does not offer** (issue #416; Louis, 2026-12-02).
+  `POST /api/client/orders` answers 400, naming the source and each target with no rate, and stores
+  neither the order nor its files. This is for a request built by hand, or sent from a page loaded
+  before a rate was removed: until #416 the page was the only limit, and such an order was stored
+  and waited for a price. The rule is `unpricedTargets` (`portal-core/src/pricing.ts`) over the
+  client's own list, with the same meaning of "a pair" as `findRate`, so what can be ordered and
+  what can be priced do not disagree.
+- **The admin's entry stays open** (§2a). The admin types the languages for a client who wrote by
+  email, and may be entering a pair before setting its rate. `placeOrder` applies the rule by the
+  actor's kind, so no route can leave it out or apply it to the admin by mistake.
 
 ## 4. Word count
 

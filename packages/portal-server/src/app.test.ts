@@ -1986,6 +1986,78 @@ describe('the admin is told whether a delivery emails the client (issue #414)', 
   });
 });
 
+describe('a client orders only a pair that has a rate (issue #416)', () => {
+  const order = (
+    url: string,
+    token: string,
+    srcLang: string,
+    tgtLangs: readonly string[],
+    extra: Record<string, string> = {},
+  ) => {
+    const form = new FormData();
+    for (const [name, value] of Object.entries(extra)) form.append(name, value);
+    form.append('srcLang', srcLang);
+    for (const tgt of tgtLangs) form.append('tgtLangs', tgt);
+    form.append('files', new Blob(['one two three'], { type: 'text/plain' }), 'a.txt');
+    return app.inject({ method: 'POST', url, headers: auth(token), payload: form });
+  };
+  const asClient = (token: string, srcLang: string, tgtLangs: readonly string[]) =>
+    order('/api/client/orders', token, srcLang, tgtLangs);
+  const orderCount = async (admin: string) =>
+    (
+      (
+        await app.inject({
+          method: 'GET',
+          url: '/api/admin/orders',
+          headers: auth(admin),
+        })
+      ).json() as unknown[]
+    ).length;
+
+  it('refuses a pair with no rate, names it, and stores nothing', async () => {
+    // the portal prices en to es only
+    for (const [src, tgts, named] of [
+      ['en', ['de'], 'en to de'],
+      ['es', ['en'], 'es to en'],
+      ['en', ['en'], 'en to en'],
+      ['en', ['es', 'de', 'it'], 'en to de, it'],
+    ] as const) {
+      const res = await asClient(ada.accessToken, src, tgts);
+      expect(res.statusCode, `${src} to ${tgts.join(',')}`).toBe(400);
+      expect((res.json() as { error: string }).error).toContain(`no rate for ${named}`);
+    }
+    expect(await orderCount(await adminLogin())).toBe(0);
+    expect(storedFiles()).toEqual([]);
+  });
+
+  it('still takes a pair that has one', async () => {
+    const res = await asClient(ada.accessToken, 'en', ['es']);
+    expect(res.statusCode, res.body).toBe(201);
+  });
+
+  it('counts a client’s own rate for that client alone', async () => {
+    const admin = await adminLogin();
+    const set = await app.inject({
+      method: 'POST',
+      url: `/api/admin/clients/${ada.id}/rates`,
+      headers: auth(admin),
+      payload: { srcLang: 'en', tgtLang: 'fr', ratePerWord: 0.2, minimumPrice: 0 },
+    });
+    expect(set.statusCode, set.body).toBeLessThan(300);
+    expect((await asClient(ada.accessToken, 'en', ['fr'])).statusCode).toBe(201);
+    expect((await asClient(other.accessToken, 'en', ['fr'])).statusCode).toBe(400);
+  });
+
+  it('leaves the admin’s entry open: the admin types any pair', async () => {
+    const admin = await adminLogin();
+    const res = await order('/api/admin/orders', admin, 'en', ['de'], {
+      clientId: String(ada.id),
+    });
+    expect(res.statusCode, res.body).toBe(201);
+    expect(await orderCount(admin)).toBe(1);
+  });
+});
+
 describe('the admin enters an order for a client (issue #221)', () => {
   const enter = (
     adminToken: string,

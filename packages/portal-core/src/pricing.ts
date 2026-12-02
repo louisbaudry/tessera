@@ -99,12 +99,45 @@ export class RateNotFoundError extends Error {
   }
 }
 
+/**
+ * What "a rate for this pair" means, once: the same two tags, in the same direction, compared
+ * as written. `findRate` and `unpricedTargets` both ask it, so what can be ordered and what can
+ * be priced never disagree.
+ */
+function ratesPair(rate: LanguagePairRate, srcLang: string, tgtLang: string): boolean {
+  return rate.srcLang === srcLang && rate.tgtLang === tgtLang;
+}
+
+/**
+ * The requested targets that no rate prices from `srcLang`, in the order asked (issue #416,
+ * portal-v0-spec.md §3b). Empty means the whole request can be priced. A direction is not
+ * read backwards, and a language into itself is unpriced unless a rate says otherwise, which
+ * the admin's rate check rules out.
+ *
+ * @param rates - The rates the order would be priced from: a client's own list
+ *   (`ratesForClient`), never the defaults alone.
+ * @param srcLang - The order's source language.
+ * @param tgtLangs - The order's target languages.
+ */
+export function unpricedTargets(
+  rates: readonly LanguagePairRate[],
+  srcLang: string,
+  tgtLangs: readonly string[],
+): string[] {
+  return tgtLangs.filter((tgt) => !rates.some((r) => ratesPair(r, srcLang, tgt)));
+}
+
+/**
+ * The rate for one pair.
+ *
+ * @throws RateNotFoundError when no rate prices that pair.
+ */
 export function findRate(
   rates: readonly LanguagePairRate[],
   srcLang: string,
   tgtLang: string,
 ): LanguagePairRate {
-  const rate = rates.find((r) => r.srcLang === srcLang && r.tgtLang === tgtLang);
+  const rate = rates.find((r) => ratesPair(r, srcLang, tgtLang));
   if (!rate) {
     throw new RateNotFoundError(srcLang, tgtLang);
   }
