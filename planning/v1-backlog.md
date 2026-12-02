@@ -5146,6 +5146,27 @@ fix, so no Rust/Wasm question.
 - Not verified in a browser: the change is one table cell, covered by the page test with markup in the
   name.
 
+**#414 · ~~Delivery says it notifies the client even when mail is off~~ · DONE — `portal-core/src/notify.ts` (`sendsEmail`), `portal-server/src/notification/smtp.ts`, `portal-server/src/app.ts` (`GET /api/admin/orders/:id`), `portal-server/src/public/admin.js`, `portal-server/src/{app,pages}.test.ts`**
+(2026-12-02; Epic 10a, found in the first deployment's dry run; `portal-v0-spec.md` §5)
+
+The deliver form said "Mark order delivered (notifies client)" on a portal with no SMTP, where the notice
+goes to the log. A bug fix, so no Rust/Wasm question.
+
+- **The service says whether it emails, not the configuration.** `NotificationService.sendsEmail` is a
+  required boolean, so a new implementation cannot forget to answer. Reading `config.smtp` in the route
+  would have been wrong for an injected service, and would have put the settings one step from a response.
+- **The flag rides on the order the screen already fetches**, so there is no new route and no extra
+  request. The page treats anything but `true` as off: it must not promise an email it cannot vouch for.
+- **No SMTP value reaches the browser**: a test starts the portal with recognisable host, user, password,
+  sender and admin address, and looks for each in the order, the order list, the admin page and its
+  script.
+- `true` means handed to the SMTP server, not delivered. A send failure is still only logged, and the
+  form does not show it. That is #414's limit, not a fix for it.
+- Seen fail first: the five tests that need the change (the "mail is on" wording passed before, since
+  the old form always said it). Seen in Chromium on a throwaway portal started twice, without and with
+  SMTP settings: each wording, and #413's client name in the Orders list.
+- Not verified: an email actually sent or received (no SMTP server in the session).
+
 ### Cross-cutting — Auditability (spec'd 2026-09-23, #55–#58 done 2026-09-24)
 
 Design in `planning/audit-spec.md`. Added "from the get-go", ahead of the

@@ -390,6 +390,17 @@ Triggers:
 Send failures are logged, never thrown into the request path — a flaky
 SMTP provider shouldn't fail the order-submit/deliver API call itself.
 
+**The admin is told whether mail is on** (issue #414, 2026-12-02). The deliver
+form said "notifies client" whatever the configuration, and with no SMTP the
+notice only reaches the log, so an admin who ticked the box believed the client
+had been told. `NotificationService` now carries `sendsEmail`, a required
+boolean each implementation states (`false` for the console one, `true` for
+SMTP). The admin's order route (`GET /api/admin/orders/:id`) returns it, and the
+form reads "notifies client" only for `true`; otherwise "mail is off: the client
+is not emailed". It is one boolean taken from the service, never from the SMTP
+settings, none of which goes to the browser. `true` means the notice is handed
+to the SMTP server, not that it arrived: a send failure is still only logged.
+
 ## 6. Data model (`packages/db/src/portal/schema.ts`, new `.sqlite` file,
    `PORTAL_APPLICATION_ID`, through the shared migration runner)
 

@@ -21,12 +21,21 @@ export interface OrderDeliveredNotice {
 export type Notice = OrderSubmittedNotice | OrderDeliveredNotice;
 
 export interface NotificationService {
+  /**
+   * Whether a notice reaches its recipient by email. `false` for an implementation that only
+   * records what it would have sent: a screen must not tell the admin a client was told
+   * (issue #414). Required, so each implementation states it.
+   */
+  readonly sendsEmail: boolean;
   notifyAdmin(notice: OrderSubmittedNotice): Promise<void> | void;
   notifyClient(notice: OrderDeliveredNotice): Promise<void> | void;
 }
 
 /** v0 placeholder: logs what would be sent instead of actually sending it. */
 export class ConsoleNotificationService implements NotificationService {
+  /** Nothing leaves the process: the notices go to the log. */
+  readonly sendsEmail = false;
+
   notifyAdmin(notice: OrderSubmittedNotice): void {
     console.log(
       `[notify] order #${notice.orderId} submitted by ${notice.clientName} — admin notified`,

@@ -904,6 +904,11 @@ engine, but follows the same discipline:
   sources from `sourceLangs`, targets from `targetLangsFor` for the chosen source, refilled on every
   change of source, and no form at all with no rate. The lists are written with `innerHTML`, so a
   language goes through `escapeHtml`. The page is the only limit: the order route accepts any pair.
+- **A notification service says whether it emails** (issue #414, `portal-v0-spec.md` §5):
+  `NotificationService.sendsEmail` is required, `false` for the console one. The admin's order route
+  returns that one boolean and the deliver form words itself from it (anything but `true` is "mail is
+  off"). No SMTP setting goes to the browser; a screen that mentions a notice asks the service, never
+  `config.smtp`.
 - **The portal's pages were audited for accessibility once, by script** (issue #392,
   `planning/accessibility-audit.md` §7): a label names its field (`for` and `id`, or it wraps the
   field), an error is `role="alert"`, and a row that opens something holds a real button

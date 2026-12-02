@@ -209,6 +209,45 @@ describe('the admin order list names each client (issue #413)', () => {
   });
 });
 
+describe('the deliver form says whether the client is emailed (issue #414)', () => {
+  const deliverLabel = async (sendsEmail?: boolean) => {
+    const { renders, context } = await loadPage(
+      'admin.js',
+      {
+        '/api/admin/orders': { json: [order] },
+        '/api/admin/clients': { json: [] },
+        '/api/admin/orders/1': {
+          json: sendsEmail === undefined ? detail : { ...detail, sendsEmail },
+        },
+      },
+      { portal_admin_token: 't' },
+    );
+    const before = renders.length;
+    await (context.renderOrderDetail as (id: number) => Promise<void>)(1);
+    return renders.slice(before).join('\n');
+  };
+
+  it('says the client is notified when mail is on', async () => {
+    const page = await deliverLabel(true);
+    expect(page).toContain('Mark order delivered (notifies client)');
+    expect(page).not.toContain('mail is off');
+  });
+
+  it('says the client is not emailed when mail is off', async () => {
+    const page = await deliverLabel(false);
+    expect(page).toContain(
+      'Mark order delivered (mail is off: the client is not emailed)',
+    );
+    expect(page).not.toContain('notifies client');
+  });
+
+  it('claims no email when the order carries no answer', async () => {
+    const page = await deliverLabel();
+    expect(page).toContain('mail is off: the client is not emailed');
+    expect(page).not.toContain('notifies client');
+  });
+});
+
 describe('the admin deadlines screen and due date (issue #179)', () => {
   it('shows the deadline groups and an order’s due date as text', async () => {
     const due = { ...order, dueAt: PWN('due'), clientName: PWN('client') };

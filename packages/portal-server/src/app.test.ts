@@ -1925,6 +1925,67 @@ describe('the admin order list names each client (issue #413)', () => {
   });
 });
 
+describe('the admin is told whether a delivery emails the client (issue #414)', () => {
+  const detail = async (admin: string, orderId: number) =>
+    app.inject({
+      method: 'GET',
+      url: `/api/admin/orders/${orderId}`,
+      headers: auth(admin),
+    });
+
+  it('says no email is sent when the portal has no SMTP settings', async () => {
+    const { order } = await submitOrder(ada.accessToken, [{ name: 'a.txt', body: 'a' }]);
+    const res = await detail(await adminLogin(), order.id);
+    expect(res.statusCode, res.body).toBe(200);
+    expect((res.json() as { sendsEmail: unknown }).sendsEmail).toBe(false);
+  });
+
+  it('says an email is sent when it has them, and sends none of them to the browser', async () => {
+    const smtp = {
+      host: 'smtp-host-secret.example.test',
+      port: 2525,
+      secure: false,
+      user: 'smtp-user-secret',
+      pass: 'smtp-pass-secret',
+      from: 'sender-secret@example.test',
+      adminEmail: 'admin-secret@example.test',
+    };
+    await app.close();
+    app = await buildApp({ config: { ...config, smtp }, logger: false });
+    const { order } = await submitOrder(ada.accessToken, [{ name: 'a.txt', body: 'a' }]);
+    const admin = await adminLogin();
+    const res = await detail(admin, order.id);
+    expect(res.statusCode, res.body).toBe(200);
+    // One boolean: the page learns that mail is on and nothing about how.
+    expect((res.json() as { sendsEmail: unknown }).sendsEmail).toBe(true);
+    const page = await app.inject({ method: 'GET', url: '/admin.html' });
+    const script = await app.inject({ method: 'GET', url: '/admin.js' });
+    const list = await app.inject({
+      method: 'GET',
+      url: '/api/admin/orders',
+      headers: auth(admin),
+    });
+    for (const body of [res.body, page.body, script.body, list.body]) {
+      for (const value of [smtp.host, smtp.user, smtp.pass, smtp.from, smtp.adminEmail]) {
+        expect(body).not.toContain(value);
+      }
+      expect(body).not.toContain('2525');
+    }
+  });
+
+  it('takes the answer from the notification service, not from the settings', async () => {
+    await app.close();
+    app = await buildApp({
+      config,
+      logger: false,
+      notifications: { sendsEmail: true, notifyAdmin: () => {}, notifyClient: () => {} },
+    });
+    const { order } = await submitOrder(ada.accessToken, [{ name: 'a.txt', body: 'a' }]);
+    const res = await detail(await adminLogin(), order.id);
+    expect((res.json() as { sendsEmail: unknown }).sendsEmail).toBe(true);
+  });
+});
+
 describe('the admin enters an order for a client (issue #221)', () => {
   const enter = (
     adminToken: string,
@@ -2018,6 +2079,7 @@ describe('the admin enters an order for a client (issue #221)', () => {
       config,
       logger: false,
       notifications: {
+        sendsEmail: false,
         notifyAdmin: (n) => void sent.push(`admin:${n.kind}`),
         notifyClient: (n) => void sent.push(`client:${n.kind}`),
       },
