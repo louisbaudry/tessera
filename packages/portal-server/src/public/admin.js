@@ -198,7 +198,12 @@ async function renderOrderDetail(id) {
     suggestedFileWordCounts,
     deliveredFiles,
     events,
+    sendsEmail,
   } = await api(`/api/admin/orders/${id}`);
+  // Without mail the notice only reaches the server's log (issue #414). Anything but a plain
+  // `true` reads as off: the form must not promise an email it cannot vouch for.
+  const deliveredNote =
+    sendsEmail === true ? 'notifies client' : 'mail is off: the client is not emailed';
 
   app.innerHTML = `
     <button class="secondary" id="back">&larr; All orders</button>
@@ -264,7 +269,7 @@ async function renderOrderDetail(id) {
     <h2>Deliver final files</h2>
     <form id="deliver-form">
       <input type="file" aria-label="Final files to deliver" name="files" multiple />
-      <label><input type="checkbox" name="markDelivered" style="width:auto" /> Mark order delivered (notifies client)</label>
+      <label><input type="checkbox" name="markDelivered" style="width:auto" /> Mark order delivered (${deliveredNote})</label>
       <button type="submit">Upload</button>
       <p class="error" role="alert" id="deliver-error"></p>
     </form>

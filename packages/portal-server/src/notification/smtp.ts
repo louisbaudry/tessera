@@ -17,6 +17,8 @@ import nodemailer, { type Transporter } from 'nodemailer';
 import type { SmtpConfig } from '../config.js';
 
 export class SmtpNotificationService implements NotificationService {
+  /** Each notice is handed to the SMTP server; that says nothing about whether it arrives. */
+  readonly sendsEmail = true;
   private readonly transporter: Transporter;
 
   constructor(private readonly config: SmtpConfig) {

@@ -874,6 +874,10 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
       ),
       deliveredFiles: listDeliveredFiles(db, id).map(serializeFile),
       events: listOrderEvents(db, id),
+      // Whether marking the order delivered emails the client (issue #414), so the
+      // deliver form does not promise a notice that only reaches the log. One
+      // boolean from the service: no SMTP setting ever goes to the browser.
+      sendsEmail: notifications.sendsEmail,
     };
   });
 

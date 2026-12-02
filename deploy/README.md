@@ -64,7 +64,8 @@ Portal") and the currency of its prices (`PORTAL_CURRENCY`, an ISO 4217 code suc
 `USD`), then `docker compose up -d`. **Set the currency before the first order is priced**: once an order
 has a price the portal refuses to start in another currency, so an approved price is never relabelled. **Mail is off by default**: notifications go to the
 log (`docker compose logs portal`). To turn mail on set `PORTAL_SMTP_HOST`, `PORTAL_SMTP_FROM`
-and `PORTAL_ADMIN_EMAIL` together; a host without a sender refuses to start.
+and `PORTAL_ADMIN_EMAIL` together; a host without a sender refuses to start. The admin's deliver form
+says which it is: "notifies client" with mail on, "mail is off: the client is not emailed" without.
 
 **The admin and the first client.** Create the portal admin once, on the host. The password is read into a
 variable, so it appears in no command line or history; never put one in a chat, an issue or a file in the
