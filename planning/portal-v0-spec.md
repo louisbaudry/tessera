@@ -616,6 +616,10 @@ calls. The page gains a navigation bar and two screens over the routes that alre
   change under a link already sent, and a rate is one row per pair that saving overwrites. A client's own
   rates (§3a) are reached from the Clients screen and can be removed.
 - Not here: mailing the link, editing or deleting a client.
+- **The order list names each client** (issue #413, 2026-12-02). `GET /api/admin/orders` returns each
+  order with its `clientName`, as the Deadlines screen's route already did (§9e), from one helper so the
+  two lists cannot differ; the Orders screen prints the name, with `client #N` as the fallback. Before,
+  it printed only the number. A client's own routes never carry the field.
 
 ## 9c. The portal's currency (issue #327, 2026-11-02)
 

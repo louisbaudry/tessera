@@ -5128,6 +5128,24 @@ rate priced, and the order sat unpriced. A bug fix in a page script, so no Rust/
 - Not built: the server refusing an unpriced pair (the page is the only limit, §3b). Not verified: any
   browser but Chromium, and a phone.
 
+**#413 · ~~Admin Orders list shows 'client #N' instead of the client's name~~ · DONE — `portal-server/src/app.ts` (`ordersWithClientNames`), `portal-server/src/public/admin.js` (`clientLabel`), `portal-server/src/{app,pages}.test.ts`**
+(2026-12-02; Epic 10a, found in the first deployment's dry run; `portal-v0-spec.md` §9b)
+
+The Orders screen printed `client #7` where the Deadlines screen of the same page printed the name. A bug
+fix, so no Rust/Wasm question.
+
+- **One helper feeds both lists.** The deadlines route built the names inline; the order list route now
+  needs the same thing, so `ordersWithClientNames` is that code once and both routes call it. The page
+  has one `clientLabel` for the same reason: the name, escaped, else the number.
+- **A page test can fail for the wrong reason.** The first run of the new page tests was red because the
+  Orders screen also fetches the client list, which the test had not canned, so the screen showed an
+  error and never reached the table. Read why a new test is red before counting it as seen to fail.
+- The fallback test passed before the fix (the old code printed the number always), so it was checked
+  the other way: with the fallback removed it fails.
+- The route test also asserts a client's own order list has no `clientName`.
+- Not verified in a browser: the change is one table cell, covered by the page test with markup in the
+  name.
+
 ### Cross-cutting — Auditability (spec'd 2026-09-23, #55–#58 done 2026-09-24)
 
 Design in `planning/audit-spec.md`. Added "from the get-go", ahead of the

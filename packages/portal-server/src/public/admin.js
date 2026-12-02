@@ -405,6 +405,17 @@ async function renderOrderDetail(id) {
   });
 }
 
+/**
+ * An order's client as the admin's lists print it (issue #413): the client's name, escaped, or
+ * its number when the list carries no name.
+ *
+ * @param {{clientId: number, clientName?: string | null}} o an order from an admin list route
+ * @returns {string} HTML-safe text
+ */
+function clientLabel(o) {
+  return escapeHtml(o.clientName ?? `client #${o.clientId}`);
+}
+
 async function renderOrderList() {
   let orders;
   let clients;
@@ -429,7 +440,7 @@ async function renderOrderList() {
             (o) => `
         <tr data-open="${o.id}" style="cursor:pointer">
           <td>${openOrderButton(o.id)}</td>
-          <td>client #${o.clientId}</td>
+          <td>${clientLabel(o)}</td>
           <td>${escapeHtml(o.srcLang)} → ${escapeHtml(o.tgtLangs.join(', '))}</td>
           <td>${statusBadge(o.status)}</td>
           <td>${o.wordCount ?? 'pending'}</td>
@@ -523,7 +534,7 @@ async function renderDeadlines() {
         <tr data-open="${o.id}" style="cursor:pointer">
           <td>${escapeHtml(o.dueAt ?? '—')}</td>
           <td>${openOrderButton(o.id)}</td>
-          <td>${escapeHtml(o.clientName ?? `client #${o.clientId}`)}</td>
+          <td>${clientLabel(o)}</td>
           <td>${escapeHtml(o.srcLang)} → ${escapeHtml(o.tgtLangs.join(', '))}</td>
           <td>${statusBadge(o.status)}</td>
         </tr>`,

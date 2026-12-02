@@ -809,9 +809,20 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     return { ok: true };
   });
 
-  app.get('/api/admin/orders', async () => {
-    return listOrders(db).map(serializeOrder);
-  });
+  /**
+   * Every order as the admin's lists show it: the order, plus its client's name (issue #413).
+   * The name is `null` if no client has the order's id, and a page then falls back to the
+   * client's number. Admin routes only: a client's own orders never carry the field.
+   */
+  function ordersWithClientNames() {
+    const names = new Map(listClients(db).map((c) => [c.id, c.name]));
+    return listOrders(db).map((o) => ({
+      ...serializeOrder(o),
+      clientName: names.get(o.clientId) ?? null,
+    }));
+  }
+
+  app.get('/api/admin/orders', async () => ordersWithClientNames());
 
   // An order entered by the admin for a client whose request arrived by email
   // (issue #221, portal-v0-spec.md §2a): the client's own form, with the client
@@ -1092,15 +1103,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     if (typeof today !== 'string' || !isCalendarDate(today)) {
       return reply.code(400).send({ error: 'today must be a date written YYYY-MM-DD' });
     }
-    const names = new Map(listClients(db).map((c) => [c.id, c.name]));
-    const agenda = deadlineAgenda(
-      listOrders(db).map((o) => ({
-        ...serializeOrder(o),
-        clientName: names.get(o.clientId) ?? null,
-      })),
-      today,
-    );
-    return agenda;
+    return deadlineAgenda(ordersWithClientNames(), today);
   });
 
   app.get('/api/admin/clients', async () => listClients(db));
