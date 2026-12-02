@@ -182,6 +182,33 @@ describe('the admin page', () => {
   });
 });
 
+describe('the admin order list names each client (issue #413)', () => {
+  it('shows the client’s name, as text', async () => {
+    const { renders } = await loadPage(
+      'admin.js',
+      {
+        '/api/admin/orders': { json: [{ ...order, clientName: PWN('client') }] },
+        '/api/admin/clients': { json: [] },
+      },
+      { portal_admin_token: 't' },
+    );
+    expectOnlyText(renders, ['client']);
+    expect(renders.join('\n')).not.toContain('client #7');
+  });
+
+  it('falls back to the client’s number when the list carries no name', async () => {
+    const { renders } = await loadPage(
+      'admin.js',
+      {
+        '/api/admin/orders': { json: [{ ...order, clientName: null }, order] },
+        '/api/admin/clients': { json: [] },
+      },
+      { portal_admin_token: 't' },
+    );
+    expect(renders.join('\n').match(/<td>client #7<\/td>/g)).toHaveLength(2);
+  });
+});
+
 describe('the admin deadlines screen and due date (issue #179)', () => {
   it('shows the deadline groups and an order’s due date as text', async () => {
     const due = { ...order, dueAt: PWN('due'), clientName: PWN('client') };

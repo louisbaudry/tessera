@@ -1902,6 +1902,29 @@ describe('solo-translator mode: a quote and the translator’s own deadlines (is
   });
 });
 
+describe('the admin order list names each client (issue #413)', () => {
+  it('returns the client’s name on each order, and never to a client', async () => {
+    const { order } = await submitOrder(ada.accessToken, [{ name: 'a.txt', body: 'a' }]);
+    const admin = await adminLogin();
+    const res = await app.inject({
+      method: 'GET',
+      url: '/api/admin/orders',
+      headers: auth(admin),
+    });
+    expect(res.statusCode, res.body).toBe(200);
+    const listed = res.json() as Array<{ id: number; clientName: string | null }>;
+    expect(listed.find((o) => o.id === order.id)?.clientName).toBe('Ada');
+    // The name is the admin's view of its clients: a client's own list has no such field.
+    const own = await app.inject({
+      method: 'GET',
+      url: '/api/client/orders',
+      headers: auth(ada.accessToken),
+    });
+    expect(own.statusCode, own.body).toBe(200);
+    for (const o of own.json() as object[]) expect(o).not.toHaveProperty('clientName');
+  });
+});
+
 describe('the admin enters an order for a client (issue #221)', () => {
   const enter = (
     adminToken: string,
