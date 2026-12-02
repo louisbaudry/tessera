@@ -900,6 +900,10 @@ engine, but follows the same discipline:
   pair; `ratesForClient` puts it in place of the default, never field by field, and `listRatesForClient`
   is what the client's rates, its estimate and the admin's confirmation all read. Don't price a client
   from `listRates` alone.
+- **The client's order form offers only pairs its rates price** (issue #412, `portal-v0-spec.md` §3b):
+  sources from `sourceLangs`, targets from `targetLangsFor` for the chosen source, refilled on every
+  change of source, and no form at all with no rate. The lists are written with `innerHTML`, so a
+  language goes through `escapeHtml`. The page is the only limit: the order route accepts any pair.
 - **The portal's pages were audited for accessibility once, by script** (issue #392,
   `planning/accessibility-audit.md` §7): a label names its field (`for` and `id`, or it wraps the
   field), an error is `role="alert"`, and a row that opens something holds a real button

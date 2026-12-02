@@ -5104,6 +5104,30 @@ admin records must say how the client gave it; no email to the client when an or
 - Not built: a notice to the client (decided against), the client's email attached as evidence, a marker on the
   client's page. Not verified: the form with a real email attachment, and any browser but Chromium.
 
+**#412 · ~~Portal order form offers language pairs the portal has no rate for~~ · DONE — `portal-server/src/public/client.js` (`sourceLangs`, `targetLangsFor`, `updatableOrders`, `wireOrderForm`), `portal-server/src/pages.test.ts`**
+(2026-12-02; Epic 10a, found in the first deployment's dry run; `portal-v0-spec.md` §3b)
+
+The form filled both language lists from one set, so a client could order `en` to `en` or a direction no
+rate priced, and the order sat unpriced. A bug fix in a page script, so no Rust/Wasm question.
+
+- **Sources are where a rate starts, targets belong to the chosen source.** The target list is refilled
+  when the source changes. With no rate at all the page says so and prints no form.
+- **The lists are now written as markup, so they are escaped.** `new Option(text, value)` could not
+  inject anything; `innerHTML` can, and a rate's languages are text an admin typed. The gain is that the
+  page tests, which record every `innerHTML`, can read what a list holds. A test with markup in a
+  rate's languages holds the escaping.
+- **The test stub learned two things**: the page's root hands back the same element for the same
+  selector, and an element keeps the listeners registered on it. So a test sets the source, fires
+  `change` and reads the targets through the script's own wiring, not a copy of its logic.
+- **Setting a select's value fires no `change`.** Picking a delivered request to update sets the
+  source from code, so the targets are refilled there too, not left to the listener; a test picks a
+  delivered request and reads the list.
+- Seen fail first: the eight new tests against the old script. Seen in Chromium on two throwaway
+  portals (three rates, and none): the lists at load, after each change of source, and the no-rate
+  message.
+- Not built: the server refusing an unpriced pair (the page is the only limit, §3b). Not verified: any
+  browser but Chromium, and a phone.
+
 ### Cross-cutting — Auditability (spec'd 2026-09-23, #55–#58 done 2026-09-24)
 
 Design in `planning/audit-spec.md`. Added "from the get-go", ahead of the
