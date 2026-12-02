@@ -903,7 +903,9 @@ engine, but follows the same discipline:
 - **The client's order form offers only pairs its rates price** (issue #412, `portal-v0-spec.md` §3b):
   sources from `sourceLangs`, targets from `targetLangsFor` for the chosen source, refilled on every
   change of source, and no form at all with no rate. The lists are written with `innerHTML`, so a
-  language goes through `escapeHtml`. The page is the only limit: the order route accepts any pair.
+  language goes through `escapeHtml`. The client's route refuses the same pairs (issue #416,
+  `unpricedTargets`, a 400 that stores nothing), keyed on the actor's kind in `placeOrder`; the
+  admin's entry stays open on purpose. One meaning of "a pair has a rate": `findRate`'s.
 - **A notification service says whether it emails** (issue #414, `portal-v0-spec.md` §5):
   `NotificationService.sendsEmail` is required, `false` for the console one. The admin's order route
   returns that one boolean and the deliver form words itself from it (anything but `true` is "mail is

@@ -9,6 +9,7 @@ import {
   lineTotal,
   needsFileWordCounts,
   RateNotFoundError,
+  unpricedTargets,
   type LanguagePairRate,
 } from './pricing.js';
 
@@ -24,6 +25,50 @@ describe('findRate', () => {
 
   it('throws RateNotFoundError for an unconfigured pair', () => {
     expect(() => findRate(RATES, 'en', 'de')).toThrow(RateNotFoundError);
+  });
+});
+
+describe('unpricedTargets (issue #416)', () => {
+  const rates = [
+    { srcLang: 'en', tgtLang: 'es', ratePerWord: 0.1, minimumPrice: 0 },
+    { srcLang: 'en', tgtLang: 'fr', ratePerWord: 0.1, minimumPrice: 0 },
+    { srcLang: 'fr', tgtLang: 'en', ratePerWord: 0.1, minimumPrice: 0 },
+  ];
+
+  it('is empty when every requested target has a rate from the source', () => {
+    expect(unpricedTargets(rates, 'en', ['es', 'fr'])).toEqual([]);
+  });
+
+  it('names each target with no rate, in the order asked', () => {
+    expect(unpricedTargets(rates, 'en', ['de', 'es', 'it'])).toEqual(['de', 'it']);
+  });
+
+  it('does not read a rate backwards', () => {
+    // fr to en is priced; es to en is not, although en to es is
+    expect(unpricedTargets(rates, 'es', ['en'])).toEqual(['en']);
+  });
+
+  it('never prices a language into itself', () => {
+    expect(unpricedTargets(rates, 'en', ['en'])).toEqual(['en']);
+  });
+
+  it('agrees with findRate on what a pair is', () => {
+    for (const [src, tgt] of [
+      ['en', 'es'],
+      ['en', 'de'],
+      ['EN', 'es'],
+    ] as const) {
+      const priced = unpricedTargets(rates, src, [tgt]).length === 0;
+      const found = (() => {
+        try {
+          findRate(rates, src, tgt);
+          return true;
+        } catch {
+          return false;
+        }
+      })();
+      expect(priced, `${src} to ${tgt}`).toBe(found);
+    }
   });
 });
 

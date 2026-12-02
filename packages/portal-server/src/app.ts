@@ -91,6 +91,7 @@ import {
   OrderPricingError,
   OrderUpdateError,
   RateNotFoundError,
+  unpricedTargets,
   verifyPassword,
   type AuditActor,
   type LanguagePairRate,
@@ -588,6 +589,24 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
       return { refused: 'srcLang and at least one tgtLangs are required' };
     }
     if (files.length === 0) return { refused: 'at least one file is required' };
+
+    // A client orders only what its rates price (issue #416, §3b; Louis 2026-12-02).
+    // Its page offers nothing else, so this is for a request built by hand or sent
+    // from a page loaded before a rate was removed: such an order used to be stored
+    // and wait with no price. Keyed on the actor's kind, so the admin's entry (§2a),
+    // where the languages are typed, stays open whichever route calls this.
+    if (actor.actor.kind === 'client') {
+      const unpriced = unpricedTargets(
+        listRatesForClient(db, client.id),
+        srcLang,
+        tgtLangs,
+      );
+      if (unpriced.length > 0) {
+        return {
+          refused: `no rate for ${srcLang} to ${unpriced.join(', ')}: this language pair cannot be ordered here`,
+        };
+      }
+    }
 
     // Counted first, from the buffers already in memory, so a count that
     // goes wrong can never leave a committed order behind a 500. It is
