@@ -287,6 +287,53 @@ function resourcesSection(resources) {
   `;
 }
 
+/**
+ * The target languages a client can order from `src` (issue #412): those one of its rates prices
+ * from that source, sorted. Never `src` itself, and never a direction no rate covers, because an
+ * order for such a pair is accepted and then sits with no price.
+ *
+ * @param {{srcLang: string, tgtLang: string}[]} rates the client's rates (`/api/client/rates`)
+ * @param {string} src the chosen source language
+ * @returns {string[]}
+ */
+function targetLangsFor(rates, src) {
+  const targets = rates
+    .filter((r) => r.srcLang === src && r.tgtLang !== src)
+    .map((r) => r.tgtLang);
+  return [...new Set(targets)].sort();
+}
+
+/**
+ * The source languages a client can order from: each one some rate prices into another language,
+ * sorted. A language that is only ever a target is not a source.
+ *
+ * @param {{srcLang: string, tgtLang: string}[]} rates the client's rates
+ * @returns {string[]}
+ */
+function sourceLangs(rates) {
+  return [...new Set(rates.map((r) => r.srcLang))]
+    .filter((src) => targetLangsFor(rates, src).length > 0)
+    .sort();
+}
+
+/**
+ * The delivered requests the form offers to update (spec §4a). An update keeps its source
+ * language, so one whose source has no rate any more could not be priced and is left out.
+ *
+ * @param {{status: string, srcLang: string}[]} orders the client's orders
+ * @param {string[]} sources the source languages the form offers
+ */
+function updatableOrders(orders, sources) {
+  return orders.filter((o) => o.status === 'delivered' && sources.includes(o.srcLang));
+}
+
+/** The `<option>`s of a language list. A rate's languages are text an admin typed. */
+function langOptions(langs) {
+  return langs
+    .map((l) => `<option value="${escapeHtml(l)}">${escapeHtml(l)}</option>`)
+    .join('');
+}
+
 async function renderHome() {
   if (!token) return renderSignIn('');
 
@@ -309,11 +356,19 @@ async function renderHome() {
     return;
   }
 
+  // Only what a rate prices can be picked (issue #412). With no rate there is nothing to order,
+  // so the page says that instead of showing a form with two empty lists.
+  const sources = sourceLangs(rates);
+
   app.innerHTML = `
     <p>Welcome, ${escapeHtml(me.name)}.</p>
 
     <h2>New translation request</h2>
-    <form id="new-order">
+    ${
+      sources.length === 0
+        ? `<p class="muted">No language pair is priced for you yet, so a request cannot be placed
+            here. Please contact us to set one up.</p>`
+        : `<form id="new-order">
       <label for="order-src">Source language</label>
       <select id="order-src" name="srcLang" required></select>
 
@@ -340,7 +395,8 @@ async function renderHome() {
         You'll see an estimated price once we confirm the word count.
       </p>
       <p class="error" role="alert" id="new-order-error"></p>
-    </form>
+    </form>`
+    }
 
     <h2>Your requests</h2>
     <div id="orders"></div>
@@ -348,33 +404,7 @@ async function renderHome() {
   `;
   wireDownloads(app);
 
-  const langs = [...new Set(rates.flatMap((r) => [r.srcLang, r.tgtLang]))].sort();
-  const srcSelect = app.querySelector('select[name="srcLang"]');
-  const tgtSelect = app.querySelector('select[name="tgtLangs"]');
-  for (const lang of langs) {
-    srcSelect.add(new Option(lang, lang));
-    tgtSelect.add(new Option(lang, lang));
-  }
-
-  // A delivered request can be updated (spec §4a). Choosing one fixes the
-  // languages to its own: the server only accepts the same source language.
-  const delivered = orders.filter((o) => o.status === 'delivered');
-  const updateSelect = app.querySelector('select[name="updateOf"]');
-  if (delivered.length > 0) {
-    app.querySelector('#update-of-field').hidden = false;
-    for (const o of delivered) {
-      updateSelect.add(
-        new Option(`#${o.id} ${o.srcLang} → ${o.tgtLangs.join(', ')}`, o.id),
-      );
-    }
-    updateSelect.addEventListener('change', () => {
-      const picked = delivered.find((o) => String(o.id) === updateSelect.value);
-      if (!picked) return;
-      srcSelect.value = picked.srcLang;
-      for (const opt of tgtSelect.options)
-        opt.selected = picked.tgtLangs.includes(opt.value);
-    });
-  }
+  if (sources.length > 0) wireOrderForm(rates, sources, orders);
 
   const ordersDiv = app.querySelector('#orders');
   if (orders.length === 0) {
@@ -421,6 +451,49 @@ async function renderHome() {
           renderHome();
         }
       });
+    });
+  }
+}
+
+/**
+ * Fills and wires the new-request form `renderHome` printed: the language lists, the update
+ * choice and the submission. The target list always belongs to the chosen source (issue #412).
+ *
+ * @param {{srcLang: string, tgtLang: string}[]} rates the client's rates
+ * @param {string[]} sources `sourceLangs(rates)`, not empty
+ * @param {object[]} orders the client's orders
+ */
+function wireOrderForm(rates, sources, orders) {
+  const srcSelect = app.querySelector('select[name="srcLang"]');
+  const tgtSelect = app.querySelector('select[name="tgtLangs"]');
+  const showTargets = (src) => {
+    tgtSelect.innerHTML = langOptions(targetLangsFor(rates, src));
+  };
+  srcSelect.innerHTML = langOptions(sources);
+  // A single select shows its first option, so the targets start as that source's.
+  showTargets(sources[0]);
+  srcSelect.addEventListener('change', () => showTargets(srcSelect.value));
+
+  // A delivered request can be updated (spec §4a). Choosing one fixes the
+  // languages to its own: the server only accepts the same source language.
+  const delivered = updatableOrders(orders, sources);
+  const updateSelect = app.querySelector('select[name="updateOf"]');
+  if (delivered.length > 0) {
+    app.querySelector('#update-of-field').hidden = false;
+    for (const o of delivered) {
+      updateSelect.add(
+        new Option(`#${o.id} ${o.srcLang} → ${o.tgtLangs.join(', ')}`, o.id),
+      );
+    }
+    updateSelect.addEventListener('change', () => {
+      const picked = delivered.find((o) => String(o.id) === updateSelect.value);
+      if (!picked) return;
+      srcSelect.value = picked.srcLang;
+      // Setting a value fires no change event: the targets are refilled here. A target of
+      // the earlier request that has no rate now is not in the list, so it is not selected.
+      showTargets(picked.srcLang);
+      for (const opt of tgtSelect.options)
+        opt.selected = picked.tgtLangs.includes(opt.value);
     });
   }
 

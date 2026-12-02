@@ -33,10 +33,16 @@ async function loadPage(
 ): Promise<{
   renders: string[];
   context: Record<string, (...args: unknown[]) => unknown>;
+  /** The element the page got for `selector` under its root: the same one each time. */
+  select: (selector: string) => StubElement;
 }> {
   const renders: string[] = [];
   const element = (): unknown => {
     const own: Record<string | symbol, unknown> = {};
+    // A listener the script registers is kept, so a test can fire it as the browser would.
+    const listeners: Record<string, () => void> = {};
+    own.listeners = listeners;
+    own.addEventListener = (type: string, fn: () => void) => void (listeners[type] = fn);
     const stub: unknown = new Proxy(function () {}, {
       get(_t, prop) {
         if (prop === 'then' || typeof prop === 'symbol') return undefined;
@@ -56,6 +62,14 @@ async function loadPage(
     return stub;
   };
   const app = element();
+  // One element per selector under the page's root, so a test can reach the element the script
+  // wired (a real page re-queries after a render; the last render is what a test reads).
+  const selected = new Map<string, unknown>();
+  const select = (selector: string): unknown => {
+    if (!selected.has(selector)) selected.set(selector, element());
+    return selected.get(selector);
+  };
+  (app as { querySelector: unknown }).querySelector = select;
   const store = (init: Record<string, string>) => ({
     getItem: (k: string) => init[k] ?? null,
     setItem: (k: string, v: string) => void (init[k] = v),
@@ -86,7 +100,19 @@ async function loadPage(
   vm.runInContext(readFileSync(join(publicDir, file), 'utf8'), context);
   // the script starts rendering on load; let its awaits settle
   for (let i = 0; i < 10; i++) await new Promise((r) => setImmediate(r));
-  return { renders, context: context as never };
+  return { renders, context: context as never, select: select as never };
+}
+
+/** What a test reads from, and does to, an element the page script was handed. */
+interface StubElement {
+  innerHTML: string;
+  value: string;
+  listeners: Record<string, () => void>;
+}
+
+/** The values a `<select>` was last filled with, in order. */
+function optionValues(el: StubElement): string[] {
+  return [...String(el.innerHTML).matchAll(/<option value="([^"]*)"/g)].map((m) => m[1]!);
 }
 
 const order = {
@@ -277,6 +303,99 @@ describe('the client page', () => {
       { portal_client_token: 't' },
     );
     expectOnlyText(renders, ['err']);
+  });
+});
+
+describe('the client’s order form offers only pairs that have a rate (issue #412)', () => {
+  const rate = (srcLang: string, tgtLang: string) => ({
+    srcLang,
+    tgtLang,
+    ratePerWord: 0.1,
+  });
+  // en is priced into es and fr, fr into en; nothing is priced from es.
+  const rates = [rate('en', 'fr'), rate('en', 'es'), rate('fr', 'en')];
+  const delivered = (id: number, srcLang: string, tgtLangs: string[]) => ({
+    ...order,
+    id,
+    srcLang,
+    tgtLangs,
+    status: 'delivered',
+    notes: null,
+  });
+  const page = (clientRates: unknown[], orders: unknown[] = []) =>
+    loadPage(
+      'client.js',
+      {
+        '/api/client/me': { json: { id: 7, name: 'Client' } },
+        '/api/client/orders': { json: orders },
+        '/api/client/rates': { json: clientRates },
+        '/api/client/resources': { json: [] },
+      },
+      { portal_client_token: 't' },
+    );
+
+  it('lists as sources only the languages a rate starts from', async () => {
+    const { select } = await page(rates);
+    expect(optionValues(select('select[name="srcLang"]'))).toEqual(['en', 'fr']);
+  });
+
+  it('offers the first source’s priced targets, never the source itself', async () => {
+    const { select } = await page(rates);
+    expect(optionValues(select('select[name="tgtLangs"]'))).toEqual(['es', 'fr']);
+  });
+
+  it('changes the target list with the source, and never offers an unpriced direction', async () => {
+    const { select } = await page(rates);
+    const src = select('select[name="srcLang"]');
+    const tgt = select('select[name="tgtLangs"]');
+    src.value = 'fr';
+    src.listeners.change!();
+    // fr to en is priced; fr to es is not, and fr is never its own target
+    expect(optionValues(tgt)).toEqual(['en']);
+    src.value = 'en';
+    src.listeners.change!();
+    expect(optionValues(tgt)).toEqual(['es', 'fr']);
+  });
+
+  it('says so, with no form, when the client has no rate at all', async () => {
+    const { renders } = await page([]);
+    const all = renders.join('\n');
+    expect(all).toContain('No language pair is priced for you yet');
+    expect(all).not.toContain('id="new-order"');
+  });
+
+  it('ignores a rate from a language to itself', async () => {
+    const { select } = await page([rate('de', 'de'), rate('en', 'en'), rate('en', 'es')]);
+    expect(optionValues(select('select[name="srcLang"]'))).toEqual(['en']);
+    expect(optionValues(select('select[name="tgtLangs"]'))).toEqual(['es']);
+  });
+
+  it('shows a rate’s languages as text', async () => {
+    const { renders } = await page([rate(PWN('rsrc'), PWN('rtgt'))]);
+    expectOnlyText(renders, ['rsrc', 'rtgt']);
+  });
+
+  it('fills the targets of a delivered request’s source when it is picked for an update', async () => {
+    const { select } = await page(rates, [delivered(5, 'fr', ['en'])]);
+    const update = select('select[name="updateOf"]');
+    update.value = '5';
+    update.listeners.change!();
+    expect(select('select[name="srcLang"]').value).toBe('fr');
+    expect(optionValues(select('select[name="tgtLangs"]'))).toEqual(['en']);
+  });
+
+  it('offers an update only of a delivered request whose source still has a rate', async () => {
+    const { context } = await page(rates);
+    const updatable = context.updatableOrders as (
+      orders: unknown[],
+      sources: string[],
+    ) => { id: number }[];
+    const orders = [
+      delivered(5, 'fr', ['en']),
+      delivered(6, 'es', ['en']),
+      { ...delivered(7, 'en', ['es']), status: 'in_progress' },
+    ];
+    expect(updatable(orders, ['en', 'fr']).map((o) => o.id)).toEqual([5]);
   });
 });
 

@@ -205,6 +205,26 @@ profile shows a slow path.
   404, a bad rate a 400 from the same check as a default rate (`checkRateInput`, which now also checks
   `minWordsPerFile`).
 
+## 3b. What the client's order form offers (issue #412, 2026-12-02)
+
+The first deployment's dry run showed the form filling both language lists from one set, every
+language that was the source or the target of any rate. A client could then pick `en` to `en`, or
+`es` to `en` where only `en` to `es` was priced; the order was accepted and sat with no price until
+the admin sorted it out by hand.
+
+- **The form offers only what the client's rates price** (`listRatesForClient`, §3a, so a client's
+  own pair counts). The source list is the languages a rate starts from; the target list is the
+  targets priced from the chosen source and is refilled when the source changes. A source is never
+  its own target.
+- **No rate, no form.** A client with no rate at all is told that no pair is priced for it yet,
+  instead of being shown a form with two empty lists.
+- **An update keeps to the same rule.** The form offers to update only a delivered request whose
+  source still has a rate (an update keeps its source, §4a), and picking one selects only those of
+  its targets that are still priced.
+- **The page is the only limit.** `POST /api/client/orders` still accepts any pair, and so does the
+  admin's entry form (§2a), where the languages are typed. A request built by hand, or sent from a
+  page loaded before a rate was removed, is stored and waits for a price as before.
+
 ## 4. Word count
 
 **The count is advice, computed by `@cat-tool/core` (backlog `#62`,
