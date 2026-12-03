@@ -31,6 +31,7 @@ import {
   operandOfSource,
   plainText,
   PROMPT_LIMITS,
+  spendLimitReached,
   usageUnit,
   withoutHiddenTags,
   DRAFT_REJECTIONS,
@@ -49,6 +50,7 @@ import { existsSync } from 'node:fs';
 import { appendAuditEvent } from '../audit/events.js';
 import { listTermEntries } from '../glossary/terms.js';
 import { retrieveFuzzy } from '../tm/fuzzy.js';
+import { aiUnitsSpent, getAiSpendLimit } from './ai-limits.js';
 import { recordAiUsage } from './ai-usage.js';
 import { getDraftSuggestion, putDraftSuggestion } from './draft-suggestions.js';
 import { listGlossaryRefs } from './glossary-refs.js';
@@ -108,6 +110,11 @@ export type DraftStop =
   | 'gate_closed'
   /** The token ceiling was reached; a rerun resumes, as stored segments are skipped. */
   | 'ceiling'
+  /**
+   * The project has spent its limit in the engine's unit (spec D43). Unlike the ceiling, a
+   * rerun asks nothing until an admin raises or removes the limit.
+   */
+  | 'limit'
   | 'cancelled'
   /** The adapter threw; nothing is retried here, and `error` says why. */
   | 'engine_error';
@@ -188,6 +195,7 @@ export async function draftSuggestions(
   }
   const { srcLang, tgtLang } = project;
   const ceiling = options.tokenCeiling ?? DEFAULT_DRAFT_TOKEN_CEILING;
+  const unit = usageUnit(options.adapter.engine);
   const now = options.now ?? (() => new Date());
 
   // Before the gate, the candidates and any log entry: a pair the engine cannot
@@ -307,6 +315,16 @@ export async function draftSuggestions(
         summary.stop = 'gate_closed';
         break;
       }
+      // The project's own limit (D43), asked before every segment like the gate, so one
+      // set or raised during the run is seen by the next segment, and read from the
+      // rows each time, so another run's spend counts too. Before the ceiling: a rerun
+      // gets past a ceiling and not past a limit, so the limit is the one to report.
+      // The sum is only made for a project that has a limit.
+      const limit = getAiSpendLimit(db, unit);
+      if (limit !== null && spendLimitReached(aiUnitsSpent(db, unit), limit)) {
+        summary.stop = 'limit';
+        break;
+      }
       if (summary.tokens.input + summary.tokens.output >= ceiling) {
         summary.stop = 'ceiling';
         break;
@@ -364,7 +382,7 @@ export async function draftSuggestions(
           segmentId: segment.id,
           engine: options.adapter.engine,
           model: outcome.provenance.model,
-          unit: usageUnit(options.adapter.engine),
+          unit,
           inputUnits: outcome.usage.inputTokens,
           outputUnits: outcome.usage.outputTokens,
           outcome: kind,

@@ -25,9 +25,33 @@ export interface SpendUsage {
   readonly calls: number;
 }
 
-/** `GET /api/ai-spend`: the projects that spent something, and the tenant's total. */
+/** One unit's limit and what a project spent against it, as the server reports it. */
+export interface SpendUnitState {
+  /** The limit in that unit, or null for none. */
+  readonly limit: number | null;
+  /** Units spent so far, input and output together. */
+  readonly spent: number;
+  /** Whether the limit is reached: the server's answer, the draft run's own rule. */
+  readonly reached: boolean;
+}
+
+/** A project's limit and spend in each unit (`GET /api/projects/:name/ai-limit`). */
+export type SpendLimits = Readonly<Record<AiUsageUnit, SpendUnitState>>;
+
+/** A project of the view: its usage and its limits. */
+export interface SpendProject {
+  readonly name: string;
+  readonly usage: SpendUsage;
+  readonly limits: SpendLimits;
+}
+
+/**
+ * `GET /api/ai-spend`: the projects that spent something or have a limit, the names of the
+ * projects with neither, and the tenant's total.
+ */
 export interface SpendView {
-  readonly projects: Array<{ name: string; usage: SpendUsage }>;
+  readonly projects: SpendProject[];
+  readonly others: string[];
   readonly total: SpendUsage;
 }
 
@@ -112,4 +136,78 @@ export function callTime(at: string): string {
 export function appendPage(shown: readonly CallRow[], page: CallPage): CallRow[] {
   const seen = new Set(shown.map((c) => c.id));
   return [...shown, ...page.calls.filter((c) => !seen.has(c.id))];
+}
+
+/**
+ * The units a limit can be set in, and what each is called. A `Record` over core's units,
+ * so a new unit fails this typecheck until it is worded here.
+ */
+const UNIT_WORDS: Record<AiUsageUnit, { many: string; field: string; engine: string }> = {
+  tokens: { many: 'tokens', field: 'Token limit', engine: 'Tessera engine' },
+  characters: { many: 'characters', field: 'Character limit', engine: 'DeepL' },
+};
+
+/** The units, in the order the screen shows them. */
+export const SPEND_UNITS = Object.keys(UNIT_WORDS) as AiUsageUnit[];
+
+/**
+ * What a project used against its limit in one unit (spec D43): "12,345 of 50,000 tokens
+ * used", or with no limit "12,345 tokens used, no limit". Whether the limit is reached is the
+ * server's word (`reached`), never a comparison made here.
+ */
+export function limitLine(unit: AiUsageUnit, state: SpendUnitState): string {
+  const { many } = UNIT_WORDS[unit];
+  const spent = grouped.format(state.spent);
+  if (state.limit === null) return `${spent} ${many} used, no limit`;
+  const line = `${spent} of ${grouped.format(state.limit)} ${many} used`;
+  return state.reached ? `${line}: limit reached, drafting has stopped` : line;
+}
+
+/** The name of a unit's limit field for a project: what a screen reader announces. */
+export function limitFieldLabel(unit: AiUsageUnit, project: string): string {
+  const { field, engine } = UNIT_WORDS[unit];
+  return `${field} for ${project} (${engine})`;
+}
+
+/** A limit as its field shows it: plain digits, or empty for none. */
+export function limitText(limit: number | null): string {
+  return limit === null ? '' : String(limit);
+}
+
+/**
+ * What a typed limit means: a positive whole number of at most fifteen digits (grouping
+ * commas and spaces allowed), `null` for an empty field (no limit), or `undefined` for
+ * anything else. The server checks again (`isAiSpendLimit`); this only spares a round trip.
+ */
+export function parseLimit(text: string): number | null | undefined {
+  const trimmed = text.trim();
+  if (trimmed === '') return null;
+  const digits = trimmed.replace(/[ ,]/g, '');
+  if (!/^[1-9]\d{0,14}$/.test(digits)) return undefined;
+  return Number(digits);
+}
+
+/**
+ * The view after a project's limits changed: its line updated, or, for a project that was
+ * only named, added to the list in name order with no usage and taken off the names.
+ */
+export function withLimits(
+  view: SpendView,
+  name: string,
+  limits: SpendLimits,
+): SpendView {
+  if (view.projects.some((p) => p.name === name)) {
+    return {
+      ...view,
+      projects: view.projects.map((p) => (p.name === name ? { ...p, limits } : p)),
+    };
+  }
+  const added: SpendProject = { name, usage: { rows: [], calls: 0 }, limits };
+  return {
+    ...view,
+    projects: [...view.projects, added].sort((a, b) =>
+      a.name < b.name ? -1 : a.name > b.name ? 1 : 0,
+    ),
+    others: view.others.filter((other) => other !== name),
+  };
 }

@@ -106,7 +106,7 @@ findings went into `chat-connector-spec.md`, and #152 stays the card.
 | ----- | ---- | ------- |
 | #148 | Document-level context and a versioned style guide for AI pre-translate | Editor |
 | #149 | Propose glossary rulings from edits to AI output (builds on `segment_exception`) | Editor |
-| #150 | Show where each draft came from, and log AI spend (metadata only) (built: issue #150's owner half, the admin's spend view by project and its per-call log, units only; showing a translator the engine is decided against, spec D3; spend limits remain) | Editor |
+| #150 | Show where each draft came from, and log AI spend (metadata only) (built: issue #150's owner half, the admin's spend view by project and its per-call log, units only; showing a translator the engine is decided against, spec D3; a spend limit per project, spec D43) | Editor |
 | #151 | Fix or retire a TM unit, and add a term, without leaving the editor (half built: backlog `#129`, add a term from a selection; editing or retiring a unit needs a match panel the editor does not have) | Editor |
 | #152 | An MCP/agent endpoint over the headless core | All |
 | #153 | Payables ledger (built: backlog `#112`, screens `#113`) | LSP |

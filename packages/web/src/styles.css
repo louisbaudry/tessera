@@ -936,6 +936,12 @@ button.chip-button:hover {
   margin-top: 0.75rem;
 }
 
+/* A project's spend limit (issue #150): what was used on its own line, then the field. */
+.ai-limit p {
+  flex-basis: 100%;
+  margin: 0;
+}
+
 .add-files {
   display: flex;
   flex-wrap: wrap;
