@@ -190,6 +190,15 @@ describe('a project’s spend limit (D43)', () => {
     expect(changed.others).toEqual(['beta', 'quiet']);
     expect(view.projects[0]!.limits.tokens).toEqual(none);
 
+    // Two changes applied one on the other keep both: what the screen relies on when two
+    // saves are answered in turn.
+    const other = { tokens: none, characters: { limit: 9000, spent: 0, reached: false } };
+    const both = withLimits(withLimits(view, 'alpha', limits), 'beta', other);
+    expect(both.projects.map((p) => [p.name, p.limits])).toEqual([
+      ['alpha', limits],
+      ['beta', other],
+    ]);
+
     // A project that was only named joins the list, in name order, with no usage.
     const added = withLimits(changed, 'beta', limits);
     expect(added.projects.map((p) => p.name)).toEqual(['alpha', 'beta']);

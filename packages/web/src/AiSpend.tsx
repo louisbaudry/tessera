@@ -279,10 +279,13 @@ export function AiSpend() {
   const [changed, setChanged] = useState<SpendView | null>(null);
   if (spend.state === 'loading') return <p className="muted">Loading{'…'}</p>;
   if (spend.state === 'error') return <p className="error">{spend.message}</p>;
-  const view = changed ?? spend.data;
-  const { projects, others, total } = view;
+  const loaded = spend.data;
+  const { projects, others, total } = changed ?? loaded;
+  // Applied to the latest state, not to the view this render saw: two saves answered one
+  // after the other would otherwise each start from the same view, and the second would
+  // put the first project's old limit back on the screen.
   const setLimits = (name: string, limits: SpendLimits) =>
-    setChanged(withLimits(view, name, limits));
+    setChanged((latest) => withLimits(latest ?? loaded, name, limits));
 
   return (
     <div className="page ai-spend">

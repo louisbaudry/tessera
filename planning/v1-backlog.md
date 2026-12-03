@@ -5961,6 +5961,12 @@ profiled says the language matters here.
   fail; with the units summed together two fail (one only after the test was strengthened); with
   `?tenant=` unchecked the limit route's test fails only since it creates the asker's own project of
   the same name, as the per-call log's test does.
+- **A save was applied to the view its render saw** (found in review, before merge). Two limits
+  saved before the first answer came back each started from the same view, so the second put the
+  first project's old limit back on the screen; the server had both right. Reproduced in Chromium
+  by holding the two requests, then fixed with a state update that starts from the latest state.
+  No unit test can hold it (it is a closure in a component, and the suite has no DOM); a test of
+  `withLimits` applied twice holds the part that is pure.
 - Seen in Chromium on a throwaway server with usage recorded straight into a project's file: the
   lines at load, a limit above the usage, one at it ("limit reached, drafting has stopped"), a
   mistyped value, removing it, and a first limit for a project nothing was drafted in.
