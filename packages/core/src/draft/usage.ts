@@ -34,3 +34,36 @@ export type AiUsageOutcome = (typeof AI_USAGE_OUTCOMES)[number];
 export function usageUnit(engine: DraftEngine): AiUsageUnit {
   return engine === 'deepl' ? 'characters' : 'tokens';
 }
+
+/**
+ * The largest spend limit a project may be given: fifteen digits, which a JavaScript number
+ * holds exactly and which is far beyond any real use. A bound at all so a typo of twenty
+ * digits is refused, not rounded.
+ */
+export const AI_SPEND_LIMIT_MAX = 999_999_999_999_999;
+
+/**
+ * Whether `value` can be a project's spend limit (spec D43): a positive whole number of
+ * units, at most {@link AI_SPEND_LIMIT_MAX}. No limit is the absence of one, never zero.
+ */
+export function isAiSpendLimit(value: unknown): value is number {
+  return (
+    typeof value === 'number' &&
+    Number.isSafeInteger(value) &&
+    value >= 1 &&
+    value <= AI_SPEND_LIMIT_MAX
+  );
+}
+
+/**
+ * Whether a project that spent `spent` units has reached its limit (spec D43). Reached at
+ * the limit itself, not only beyond it, and never when there is no limit. The one
+ * definition: the draft run asks it before each send and the owner's screen words itself
+ * from the same two numbers.
+ *
+ * @param spent - Units the project's replies cost so far, input and output together.
+ * @param limit - The project's limit in that unit, or null for none.
+ */
+export function spendLimitReached(spent: number, limit: number | null): boolean {
+  return limit !== null && spent >= limit;
+}

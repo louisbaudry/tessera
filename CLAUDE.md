@@ -756,6 +756,14 @@ editor strip. The benchmark (slice 5) is not. Keep true:
   append-only, no text and no price; DeepL is `characters`, never added to tokens. It is admin
   only (`consent`), and what a translator sees did not change: a "translated via" column would
   reverse the next bullet.
+- **A project's spend limit is per unit, absence-based, and held by the run, never by a route**
+  (issue #150, spec D43, `db/project/ai-limits.ts`, `ai_spend_limit`, project v25). `draftSuggestions`
+  asks it before every segment, before the ceiling, from a sum over `ai_usage` read each time (no
+  running total: two runs at once must see each other's spend), and ends with the stop `limit`; the
+  reply that crosses it is made. `spendLimitReached` (`core/draft/usage.ts`) is the one definition,
+  and the server sends `reached` so the screen never compares the numbers. `GET`/`PUT
+/api/projects/:name/ai-limit` are admin only and never open through a grant; a change is a
+  `project.setting_changed`. A translator's request at the limit is `{ tokens: null }` like any other.
 - **The engine is invisible to whoever does the work.** Its routes are
   owner-only and `manage`; no route a vendor or grantee can reach returns an
   engine, model or prompt, and no screen shows a draft marker. The

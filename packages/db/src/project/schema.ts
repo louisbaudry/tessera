@@ -814,6 +814,27 @@ const v24: Migration = {
 };
 
 /**
+ * v25 (issue #150, `translation-engine-spec.md` D43): `ai_spend_limit` — the most a project's
+ * drafts may use, at most one row per unit. **Absence-based**: no row is no limit, so no
+ * existing project changes. A row per unit and not one number, because tokens and characters
+ * are never added (D42). Not append-only: it is a setting, and each change is a
+ * `project.setting_changed` in the project's log. The unit list is a frozen literal
+ * (`AI_USAGE_UNITS` as of this version).
+ */
+const v25: Migration = {
+  version: 25,
+  description: "ai_spend_limit — a project's AI spend limit per unit (issue #150)",
+  up: (db) => {
+    db.exec(`
+      CREATE TABLE ai_spend_limit (
+        unit        TEXT PRIMARY KEY CHECK (unit IN ('tokens', 'characters')),
+        limit_units INTEGER NOT NULL CHECK (limit_units >= 1)
+      );
+    `);
+  },
+};
+
+/**
  * `origin` has no CHECK constraint: it is a deliberately open string
  * (`v1-spec.md` §4.3) so a future match kind — `tm_fuzzy_85`, `tm_ice` —
  * is just a new value, never a migration.
@@ -843,4 +864,5 @@ export const PROJECT_MIGRATIONS: readonly Migration[] = [
   v22,
   v23,
   v24,
+  v25,
 ];

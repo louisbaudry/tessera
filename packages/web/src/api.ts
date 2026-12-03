@@ -4,6 +4,7 @@
  */
 import type {
   AccountRole,
+  AiUsageUnit,
   ConcordanceSide,
   FileKind,
   Project,
@@ -26,7 +27,7 @@ import type {
   VendorRecord,
 } from '@cat-tool/vendor-core';
 
-import type { CallPage, SpendView } from './ai-spend-view.js';
+import type { CallPage, SpendLimits, SpendView } from './ai-spend-view.js';
 import type { AuditEventView } from './audit-view.js';
 import type {
   ExceptionProposalView,
@@ -658,6 +659,19 @@ export const api = {
       token,
       { signal },
     ),
+  /**
+   * Sets a project's AI spend limit in one unit, or removes it with `null` (admin only,
+   * spec D43). Answers the project's limits and spend in every unit.
+   */
+  setAiLimit: (
+    token: string,
+    name: string,
+    body: { unit: AiUsageUnit; limit: number | null },
+  ) =>
+    call<SpendLimits>(`/api/projects/${encodeURIComponent(name)}/ai-limit`, token, {
+      method: 'PUT',
+      body,
+    }),
   /** The tenant's staff and its staff invitations (admin only, backlog #206). */
   staff: (token: string, signal?: AbortSignal) =>
     call<{ staff: StaffMember[]; invitations: StaffInvitationView[] }>(

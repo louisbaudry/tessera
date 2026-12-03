@@ -256,6 +256,34 @@ describe('asking for a draft for the open segment', () => {
     expect(leaksNothing(failing.body)).toEqual([]);
   });
 
+  it('answers {tokens: null} and sends nothing once the project has spent its limit (D43)', async () => {
+    const { a, b, ids } = await setup();
+    // The first draft spends 120 tokens; the admin then caps the project at 100.
+    const first = await post(b, `/api/projects/job/segments/${ids[0]}/suggestion${Q()}`);
+    expect((first.json() as { tokens: unknown }).tokens).not.toBeNull();
+    const limited = await put(a, '/api/projects/job/ai-limit', {
+      unit: 'tokens',
+      limit: 100,
+    });
+    expect(limited.statusCode, limited.body).toBe(200);
+
+    const res = await post(b, `/api/projects/job/segments/${ids[1]}/suggestion${Q()}`);
+    expect(res.statusCode).toBe(200);
+    // The translator cannot tell a reached limit from an engine with nothing to say.
+    expect(res.json()).toEqual({ tokens: null });
+    expect(leaksNothing(res.body)).toEqual([]);
+    expect(calls()).toHaveLength(1);
+    expect(sentLog()).toHaveLength(1);
+    // The translator has no way to read or change the limit.
+    expect((await get(b, `/api/projects/job/ai-limit${Q()}`)).statusCode).toBe(404);
+
+    // Raised, the same request drafts.
+    await put(a, '/api/projects/job/ai-limit', { unit: 'tokens', limit: 1000 });
+    const after = await post(b, `/api/projects/job/segments/${ids[1]}/suggestion${Q()}`);
+    expect((after.json() as { tokens: unknown }).tokens).not.toBeNull();
+    expect(calls()).toHaveLength(2);
+  });
+
   it('is for a segment of the project, and for someone with access', async () => {
     const { b } = await setup();
     expect(

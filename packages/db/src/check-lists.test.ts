@@ -75,6 +75,7 @@ const DATABASES: Readonly<Record<string, Case>> = {
       'ai_usage.engine': DRAFT_ENGINES,
       'ai_usage.unit': AI_USAGE_UNITS,
       'ai_usage.outcome': AI_USAGE_OUTCOMES,
+      'ai_spend_limit.unit': AI_USAGE_UNITS,
     },
   },
   glossary: {

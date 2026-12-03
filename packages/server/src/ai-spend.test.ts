@@ -14,6 +14,7 @@ import {
   createAccount,
   getTenantForAccount,
   grantProjectAuthorization,
+  listEvents,
   openPlatformDb,
   openProjectDb,
   recordAiUsage,
@@ -179,6 +180,8 @@ describe('GET /api/ai-spend', () => {
     await project(a, 'alpha');
     expect((await get(a)).json()).toEqual({
       projects: [],
+      // A project with no spend and no limit is only named (D43).
+      others: ['alpha'],
       total: { rows: [], calls: 0 },
     });
   });
@@ -204,7 +207,11 @@ describe('GET /api/ai-spend', () => {
     expect(pm.json()).toEqual({ error: 'only an admin can do that' });
     const vendor = await get(await login('bob'));
     expect(vendor.statusCode).toBe(200);
-    expect(vendor.json()).toEqual({ projects: [], total: { rows: [], calls: 0 } });
+    expect(vendor.json()).toEqual({
+      projects: [],
+      others: [],
+      total: { rows: [], calls: 0 },
+    });
     expect((await app.inject({ method: 'GET', url: '/api/ai-spend' })).statusCode).toBe(
       401,
     );
@@ -317,5 +324,193 @@ describe('GET /api/projects/:name/ai-calls', () => {
       (await app.inject({ method: 'GET', url: '/api/projects/alpha/ai-calls' }))
         .statusCode,
     ).toBe(401);
+  });
+});
+
+describe('a project’s AI spend limit (issue #150, D43)', () => {
+  const url = (name: string, query = '') => `/api/projects/${name}/ai-limit${query}`;
+  const read = (token: string, name = 'alpha', query = '') =>
+    app.inject({ method: 'GET', url: url(name, query), headers: as(token) });
+  const put = (token: string, payload: object, name = 'alpha', query = '') =>
+    app.inject({ method: 'PUT', url: url(name, query), headers: as(token), payload });
+  const NONE = {
+    tokens: { limit: null, spent: 0, reached: false },
+    characters: { limit: null, spent: 0, reached: false },
+  };
+
+  it('is none until set, then set, changed and removed per unit, with the spend against it', async () => {
+    const a = await login('alice');
+    await project(a, 'alpha');
+    expect((await read(a)).json()).toEqual(NONE);
+    spend(tenantA, 'alpha', [t(100, 20), t(100, 20, 'rejected')]);
+
+    const set = await put(a, { unit: 'tokens', limit: 1000 });
+    expect(set.statusCode, set.body).toBe(200);
+    // A refused reply was paid for, so it counts against the limit too.
+    expect(set.json()).toEqual({
+      ...NONE,
+      tokens: { limit: 1000, spent: 240, reached: false },
+    });
+    expect((await put(a, { unit: 'characters', limit: 5000 })).json()).toEqual({
+      tokens: { limit: 1000, spent: 240, reached: false },
+      characters: { limit: 5000, spent: 0, reached: false },
+    });
+    expect((await put(a, { unit: 'tokens', limit: 2000 })).statusCode).toBe(200);
+    expect((await put(a, { unit: 'tokens', limit: null })).json()).toEqual({
+      tokens: { limit: null, spent: 240, reached: false },
+      characters: { limit: 5000, spent: 0, reached: false },
+    });
+    expect((await read(a)).json()).toEqual({
+      tokens: { limit: null, spent: 240, reached: false },
+      characters: { limit: 5000, spent: 0, reached: false },
+    });
+  });
+
+  it('logs each change in the project, by the admin who made it', async () => {
+    const a = await login('alice');
+    await project(a, 'alpha');
+    await put(a, { unit: 'tokens', limit: 1000 });
+    await put(a, { unit: 'tokens', limit: 1000 });
+    await put(a, { unit: 'tokens', limit: null });
+    const db = openProjectDb(projectPath(config.storageRoot, tenantA, 'alpha'));
+    try {
+      const events = listEvents(db, { subjectType: 'project' }).filter(
+        (e) => e.action === 'project.setting_changed',
+      );
+      // Setting the same limit again changes nothing and logs nothing.
+      expect(events.map((e) => JSON.parse(String(e.detail)) as unknown)).toEqual([
+        { key: 'ai_spend_limit.tokens', from: null, to: 1000 },
+        { key: 'ai_spend_limit.tokens', from: 1000, to: null },
+      ]);
+      expect(events.map((e) => e.actor)).toEqual([
+        `account:${aliceId}`,
+        `account:${aliceId}`,
+      ]);
+    } finally {
+      db.close();
+    }
+  });
+
+  it('refuses a unit or a limit that is not one, and stores nothing', async () => {
+    const a = await login('alice');
+    await project(a, 'alpha');
+    for (const payload of [
+      { unit: 'dollars', limit: 10 },
+      { limit: 10 },
+      { unit: 'tokens' },
+      { unit: 'tokens', limit: 0 },
+      { unit: 'tokens', limit: -1 },
+      { unit: 'tokens', limit: 1.5 },
+      { unit: 'tokens', limit: '100' },
+      { unit: 'tokens', limit: 1e16 },
+      {},
+    ]) {
+      const res = await put(a, payload);
+      expect(res.statusCode, JSON.stringify(payload)).toBe(400);
+    }
+    expect((await read(a)).json()).toEqual(NONE);
+    expect((await put(a, { unit: 'tokens', limit: 10 }, 'Not A Slug')).statusCode).toBe(
+      400,
+    );
+  });
+
+  it('is a missing project’s 404 for another tenant’s, even through a grant', async () => {
+    const a = await login('alice');
+    const c = await login('carol');
+    await project(c, 'gamma');
+    const platform = openPlatformDb(config.dbPath);
+    try {
+      grantProjectAuthorization(platform, {
+        accountId: aliceId,
+        project: { tenantId: tenantB.id, name: 'gamma' },
+        scope: 'assigned_translator',
+        actor: SETUP,
+      });
+    } finally {
+      platform.close();
+    }
+    for (const [name, query] of [
+      ['ghost', ''],
+      ['gamma', ''],
+      ['gamma', `?tenant=${tenantB.id}`],
+    ] as const) {
+      expect((await read(a, name, query)).statusCode).toBe(404);
+      const res = await put(a, { unit: 'tokens', limit: 1 }, name, query);
+      expect(res.statusCode).toBe(404);
+      expect(res.json()).toEqual({ error: `no project named "${name}"` });
+    }
+    // Nothing was written to the other tenant's project; its own admin sets it.
+    expect((await read(c, 'gamma')).json()).toEqual(NONE);
+    expect((await put(c, { unit: 'tokens', limit: 7 }, 'gamma')).statusCode).toBe(200);
+    // Alice's own project of the same name is hers, but `?tenant=` never swaps it for B's.
+    await project(a, 'gamma');
+    expect((await read(a, 'gamma', `?tenant=${tenantB.id}`)).statusCode).toBe(404);
+    expect(
+      (await put(a, { unit: 'tokens', limit: 1 }, 'gamma', `?tenant=${tenantB.id}`))
+        .statusCode,
+    ).toBe(404);
+    expect((await read(a, 'gamma', `?tenant=${tenantA.id}`)).json()).toEqual(NONE);
+    expect((await read(c, 'gamma')).json()).toEqual({
+      ...NONE,
+      tokens: { limit: 7, spent: 0, reached: false },
+    });
+  });
+
+  it('refuses a pm with a 403, gives a vendor a 404, and needs a session', async () => {
+    const a = await login('alice');
+    await project(a, 'alpha');
+    const dave = await login('dave');
+    const bob = await login('bob');
+    expect((await read(dave)).statusCode).toBe(403);
+    expect((await put(dave, { unit: 'tokens', limit: 1 })).statusCode).toBe(403);
+    expect((await read(bob)).statusCode).toBe(404);
+    expect((await put(bob, { unit: 'tokens', limit: 1 })).statusCode).toBe(404);
+    expect((await app.inject({ method: 'GET', url: url('alpha') })).statusCode).toBe(401);
+    expect(
+      (
+        await app.inject({
+          method: 'PUT',
+          url: url('alpha'),
+          payload: { unit: 'tokens', limit: 1 },
+        })
+      ).statusCode,
+    ).toBe(401);
+    expect((await read(a)).json()).toEqual(NONE);
+  });
+
+  it('shows each project’s limit in the spend view, a limited project with no spend included', async () => {
+    const a = await login('alice');
+    await project(a, 'alpha');
+    await project(a, 'beta');
+    await project(a, 'quiet');
+    spend(tenantA, 'alpha', [t(100, 20)]);
+    await put(a, { unit: 'tokens', limit: 500 }, 'alpha');
+    await put(a, { unit: 'characters', limit: 9000 }, 'beta');
+    const body = (await get(a)).json() as {
+      projects: Array<{ name: string; usage: { calls: number }; limits: unknown }>;
+      others: string[];
+      total: { calls: number };
+    };
+    expect(body.projects.map((p) => [p.name, p.usage.calls, p.limits])).toEqual([
+      [
+        'alpha',
+        1,
+        {
+          tokens: { limit: 500, spent: 120, reached: false },
+          characters: { limit: null, spent: 0, reached: false },
+        },
+      ],
+      // No spend yet, but a limit: listed, so the admin sees and can change it.
+      [
+        'beta',
+        0,
+        {
+          tokens: { limit: null, spent: 0, reached: false },
+          characters: { limit: 9000, spent: 0, reached: false },
+        },
+      ],
+    ]);
+    expect(body.others).toEqual(['quiet']);
+    expect(body.total.calls).toBe(1);
   });
 });

@@ -2585,6 +2585,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
   registerAiSpendRoutes(app, {
     storageRoot: config.storageRoot,
     tenant: (req) => tenantFor(req, 'consent'),
+    sessionActor,
   });
 
   // --- a tenant's own slice of the platform log (backlog #211) -------------

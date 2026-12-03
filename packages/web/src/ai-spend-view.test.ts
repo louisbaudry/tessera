@@ -5,10 +5,17 @@ import {
   callOutcome,
   callTime,
   engineLabel,
+  limitFieldLabel,
+  limitLine,
+  limitText,
   outcomeSummary,
+  parseLimit,
+  SPEND_UNITS,
   unitsLabel,
+  withLimits,
   type CallRow,
   type SpendRow,
+  type SpendView,
 } from './ai-spend-view.js';
 
 const row = (over: Partial<SpendRow> = {}): SpendRow => ({
@@ -93,5 +100,104 @@ describe('the per-call log', () => {
     expect(
       appendPage(shown, { calls: [call(4), call(3)], next: null }).map((c) => c.id),
     ).toEqual([5, 4, 3]);
+  });
+});
+
+describe('a project’s spend limit (D43)', () => {
+  const none = { limit: null, spent: 0, reached: false };
+
+  it('says what was used against the limit, grouped, in the unit’s own word', () => {
+    expect(limitLine('tokens', { limit: 50000, spent: 12345, reached: false })).toBe(
+      '12,345 of 50,000 tokens used',
+    );
+    expect(limitLine('characters', { limit: 9000, spent: 0, reached: false })).toBe(
+      '0 of 9,000 characters used',
+    );
+  });
+
+  it('says there is no limit when there is none', () => {
+    expect(limitLine('tokens', { limit: null, spent: 12345, reached: false })).toBe(
+      '12,345 tokens used, no limit',
+    );
+  });
+
+  it('says drafting has stopped once the server says the limit is reached', () => {
+    expect(limitLine('tokens', { limit: 50000, spent: 50120, reached: true })).toBe(
+      '50,120 of 50,000 tokens used: limit reached, drafting has stopped',
+    );
+    // The page words what the server decided; it does not compare the numbers itself.
+    expect(limitLine('tokens', { limit: 50000, spent: 50120, reached: false })).toBe(
+      '50,120 of 50,000 tokens used',
+    );
+  });
+
+  it('reads a typed limit: a whole number, grouped or not, and empty for none', () => {
+    expect(parseLimit('50000')).toBe(50000);
+    expect(parseLimit(' 50,000 ')).toBe(50000);
+    expect(parseLimit('1 000 000')).toBe(1000000);
+    expect(parseLimit('')).toBeNull();
+    expect(parseLimit('   ')).toBeNull();
+  });
+
+  it('refuses what is not a positive whole number', () => {
+    for (const bad of [
+      '0',
+      '-5',
+      '1.5',
+      'ten',
+      '1e6',
+      '1234567890123456',
+      '50k',
+      '0,000',
+    ])
+      expect(parseLimit(bad), bad).toBeUndefined();
+  });
+
+  it('shows a limit in its field as plain digits, and nothing for none', () => {
+    expect(limitText(50000)).toBe('50000');
+    expect(limitText(null)).toBe('');
+    expect(parseLimit(limitText(50000))).toBe(50000);
+  });
+
+  it('names each unit’s field by the engine it limits, for every unit', () => {
+    expect(limitFieldLabel('tokens', 'alpha')).toBe(
+      'Token limit for alpha (Tessera engine)',
+    );
+    expect(limitFieldLabel('characters', 'alpha')).toBe(
+      'Character limit for alpha (DeepL)',
+    );
+    expect(SPEND_UNITS).toEqual(['tokens', 'characters']);
+  });
+
+  it('puts a project’s new limits into the view, and lists a project that had none', () => {
+    const view: SpendView = {
+      projects: [
+        {
+          name: 'alpha',
+          usage: { rows: [], calls: 0 },
+          limits: { tokens: none, characters: none },
+        },
+      ],
+      others: ['beta', 'quiet'],
+      total: { rows: [], calls: 0 },
+    };
+    const limits = {
+      tokens: { limit: 500, spent: 0, reached: false },
+      characters: none,
+    };
+    const changed = withLimits(view, 'alpha', limits);
+    expect(changed.projects[0]!.limits).toEqual(limits);
+    expect(changed.others).toEqual(['beta', 'quiet']);
+    expect(view.projects[0]!.limits.tokens).toEqual(none);
+
+    // A project that was only named joins the list, in name order, with no usage.
+    const added = withLimits(changed, 'beta', limits);
+    expect(added.projects.map((p) => p.name)).toEqual(['alpha', 'beta']);
+    expect(added.projects[1]).toEqual({
+      name: 'beta',
+      usage: { rows: [], calls: 0 },
+      limits,
+    });
+    expect(added.others).toEqual(['quiet']);
   });
 });

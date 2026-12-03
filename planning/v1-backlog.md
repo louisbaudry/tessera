@@ -5931,6 +5931,43 @@ taught:
   paragraph, with no windowing), a PPTX, XLSX or XLIFF file in a browser, and a screen reader.
 - Not built: layout fidelity, a whole-project view (side-by-side came next, the entry above).
 
+**#150 (spend limit) · ~~A spend limit per project~~ · DONE — `core/src/draft/usage.ts` (`isAiSpendLimit`, `spendLimitReached`), `db/src/project/ai-limits.ts` and project schema v25 (`ai_spend_limit`), the check in `db/src/project/draft.ts` (stop `limit`), `server/src/ai-spend.ts` (`GET`/`PUT /api/projects/:name/ai-limit`, limits in `GET /api/ai-spend`), `web/src/AiSpend.tsx` and `ai-spend-view.ts`** (2026-12-03; issue #150 closes with it; `translation-engine-spec.md` D43)
+
+The last part of #150. Louis chose the scope (per project, over the project's whole life) and
+TypeScript, both asked before any code: the work is one sum and one comparison, and nothing
+profiled says the language matters here.
+
+- **The limit is held where the send is, not in a route.** `draftSuggestions` asks it before every
+  segment, so the batch run and the editor's one-segment request stop on the same rule, and a
+  translator's request at the limit is the same `{ tokens: null }` as any other reason.
+- **Read each time, no running total.** A stored total would be a second copy of `ai_usage`, and a
+  batch run and an editor request at once would each miss the other's spend. Measured on a file of
+  usage rows (a lookup, then the sum): 0.13 ms at 1,000 rows, 0.85 ms at 10,000, 3.7 ms at 50,000,
+  15 ms at 150,000, each before a network call of a second or more. The plan is `SCAN ai_usage`,
+  as a sum must be; a project with no limit pays only the one-row lookup. If it ever matters, the
+  fix is an index or a total, and the tests fix the behaviour either must keep.
+- **Before the ceiling, on purpose.** When both are reached the run reports `limit`: a rerun gets
+  past a ceiling and not past a limit, so that is the one an admin has to act on.
+- **One definition of "reached".** `spendLimitReached` in `core`; the SPA cannot import it (core is
+  type-only there), so the server sends `reached` with each unit's limit and spend and the screen
+  words that, never comparing two numbers itself.
+- **A unit each.** Tokens and characters are never added (D42), so a project has a limit per unit
+  and a characters limit never stops the Tessera engine; a test spends two million characters
+  against a token limit to hold that.
+- **No audit migration.** A change is a `project.setting_changed` (`ai_spend_limit.tokens`, before
+  and after), the action the other project settings already use.
+- **A test passing at once proves nothing.** The db tests were written with the code and passed on
+  the first run, so the rule was then broken on purpose: with the check removed seven run tests
+  fail; with the units summed together two fail (one only after the test was strengthened); with
+  `?tenant=` unchecked the limit route's test fails only since it creates the asker's own project of
+  the same name, as the per-call log's test does.
+- Seen in Chromium on a throwaway server with usage recorded straight into a project's file: the
+  lines at load, a limit above the usage, one at it ("limit reached, drafting has stopped"), a
+  mistyped value, removing it, and a first limit for a project nothing was drafted in.
+- **Not built:** a limit per client or per month (D12), a warning before the limit, a notice to the
+  admin when a run stops on it. **Not verified:** a real engine run stopping on a limit (the fake
+  engine stands in, as in every draft test), a second browser, a screen reader.
+
 **#150 (call log) · ~~The per-call log behind the spend view~~ · DONE — `db/src/project/ai-usage.ts` (`listAiCalls`, `AI_CALL_PAGE_MAX`), `server/src/ai-spend.ts` (`GET /api/projects/:name/ai-calls`), `web/src/AiSpend.tsx` (`CallLog`) and `ai-spend-view.ts` (`callOutcome`, `callTime`, `appendPage`)** (2026-11-25; issue #150 stays open for spend limits; `translation-engine-spec.md` D42)
 
 Stayed in TypeScript (asked first, Louis chose it): a keyed read of a table with no compute in it. What it taught:

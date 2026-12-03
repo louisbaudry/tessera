@@ -766,11 +766,45 @@ Reopen that only by reopening D3. The second is:
   the segment's id, the engine and model, the units and what became of the reply: the row as it
   is, never text. The same admin rule, and never through a grant: `?tenant=` may name only the
   session's own tenant. On `#/ai-spend`, under each project, behind "Show each reply".
-- **Not built (still issue #150):** spend limits per project or client (D12's monthly cap is
-  still waiting for real spend to be seen, which this now lets someone do). Spend from before v24 is not
-  recorded and cannot be: a run's tokens used to live only in its summary.
+- **Built since:** a spend limit per project (D43). **Not built:** a limit per client or per month
+  (D12's monthly cap). Spend from before v24 is not recorded and cannot be: a run's tokens used to
+  live only in its summary.
 
 Stayed in TypeScript: a sum over a few thousand rows, behind a route; nothing to profile.
+
+**D43. A spend limit is per project, over the project's whole life, in units (Louis chose the scope
+and TypeScript, 2026-12-03).** The rest of issue #150. D12 deferred a monthly cap per client until
+real spend could be seen; D42 made it visible, and the first limit is the smallest one that caps a
+cost before real use. A cap per client across projects, and a monthly period, are not built: each
+needs every project file of a client read before a send.
+
+- **What it is.** `ai_spend_limit` (project schema v25): at most one row per unit (`tokens`,
+  `characters`), a positive whole number. **Absence-based**: no row is no limit, so no existing
+  project changes. Two rows and not one because a unit is never added to another (D42): the
+  Tessera engine's tokens and DeepL's characters each have their own limit.
+- **What it counts.** Everything `ai_usage` holds for that unit, input and output together, every
+  engine and model, every outcome: a refused or dropped reply was paid for (D42). Spend from before
+  v24 is not recorded and so is not counted.
+- **Where it holds.** In `draftSuggestions`, asked before every segment like the gate and the
+  per-run ceiling, so both a run and the editor's request for one segment stop on it, and a limit
+  changed during a run is seen by the next segment. The run ends with the stop reason `limit`;
+  raising or removing the limit lets a rerun resume, since a segment with a current suggestion is
+  skipped. As with the ceiling (D27), the request that crosses the limit is made: the overshoot is
+  one reply per run in flight. Nothing is sent and no `ai.requested` is written once it is reached.
+- **Read each time, not kept as a running total.** The sum is one query over the project's rows
+  before each send. A stored total would be a second copy of what the rows already say, and two
+  runs at once (a batch and the editor) would each miss the other's spend. Its cost is measured in
+  the backlog entry.
+- **Who sets it.** `GET` and `PUT /api/projects/:name/ai-limit`, admin only through the `consent`
+  action, and never through a grant, as the per-call log (D42). A change is one
+  `project.setting_changed` in the project's log (`ai_spend_limit.tokens` or `.characters`, the value
+  before and after), like the other project settings. On `#/ai-spend` each project shows what it
+  used against its limit, with a field to set or remove it; a project with a limit and no spend yet
+  is listed too, and a project with neither can be given one from the same screen.
+- **What a translator sees.** Nothing new: asking for a draft still answers `{ tokens: null }`
+  whatever the reason (D34), a reached limit included.
+- **Not built:** a limit per client or per month (D12), a warning before the limit, a notice to the
+  admin when a run stops on it, and money: a limit is in units because Tessera holds no price.
 
 ### Still open
 
