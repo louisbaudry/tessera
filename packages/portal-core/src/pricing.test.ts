@@ -8,7 +8,11 @@ import {
   findRate,
   lineTotal,
   needsFileWordCounts,
+  isRushPercent,
+  priceWithRush,
   RateNotFoundError,
+  RUSH_PERCENT_MAX,
+  rushSurcharge,
   unpricedTargets,
   type LanguagePairRate,
 } from './pricing.js';
@@ -253,5 +257,40 @@ describe('ratesForClient (issue #331)', () => {
       'pt',
       'pt-BR',
     ]);
+  });
+});
+
+describe('a rush surcharge (issue #160)', () => {
+  it('is a whole percentage from 1 to the maximum', () => {
+    for (const ok of [1, 25, 100, RUSH_PERCENT_MAX]) expect(isRushPercent(ok)).toBe(true);
+    for (const bad of [0, -10, 12.5, RUSH_PERCENT_MAX + 1, NaN, Infinity, '25', null])
+      expect(isRushPercent(bad), String(bad)).toBe(false);
+  });
+
+  it('is that percentage of the total, to the cent', () => {
+    expect(rushSurcharge(200, 25)).toBe(50);
+    expect(rushSurcharge(123.45, 25)).toBe(30.86); // 30.8625
+    expect(rushSurcharge(19.99, 50)).toBe(10); // 9.995 rounds up
+    expect(rushSurcharge(0, 25)).toBe(0);
+  });
+
+  it('is nothing when the order is not rush', () => {
+    expect(rushSurcharge(200, null)).toBe(0);
+  });
+
+  it('adds the surcharge to the total, and leaves a total with no rush exactly as it was', () => {
+    expect(priceWithRush(200, 25)).toBe(250);
+    expect(priceWithRush(123.45, 25)).toBe(154.31);
+    // 0.1 * 3 is 0.30000000000000004: with no rush the price is the total, untouched.
+    expect(priceWithRush(0.1 * 3, null)).toBe(0.1 * 3);
+    // 100.1 + 25.03 would carry float noise; a rush price is rounded to the cent.
+    expect(priceWithRush(100.1, 25)).toBe(125.13);
+  });
+
+  it('refuses a percentage that is not one, and a total that is not an amount', () => {
+    expect(() => rushSurcharge(200, 0)).toThrow(RangeError);
+    expect(() => rushSurcharge(200, 12.5)).toThrow(RangeError);
+    expect(() => rushSurcharge(-1, 25)).toThrow(RangeError);
+    expect(() => priceWithRush(200, 301)).toThrow(RangeError);
   });
 });

@@ -116,7 +116,7 @@ findings went into `chat-connector-spec.md`, and #152 stays the card.
 | #157 | Vendor scorecard from data already held, with decline reasons (built: backlog `#123`, acceptance and on-time counts on the roster; the rest is the follow-up) | LSP |
 | #158 | Vendor-confirmed payable statement, then self-billing and e-invoice | LSP |
 | #159 | Portal quote reflecting the client's TM, and a no-login price calculator | Client |
-| #160 | Delivery date, rush tier and an on-time promise | Client |
+| #160 | Delivery date, rush tier and an on-time promise (built: a delivery date and a rush surcharge the admin sets, portal-v0-spec.md §2b; no tier the client picks, no promise on a missed date) | Client |
 | #161 | Certified translation as an order type | Client |
 | #162 | Client self-serve export of their own TM and glossary (built: backlog `#127`, a linked memory as TMX and glossary as CSV; the base memory is never linkable by a request) | Client |
 | #163 | Update orders priced only on new or changed segments (built: backlog `#131`, a new version of a delivered order compared sentence by sentence with the admin's total pre-filled; leverage from the client's own TM is not, that is #159) | Client |

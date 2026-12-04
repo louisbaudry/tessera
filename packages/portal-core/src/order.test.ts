@@ -73,12 +73,52 @@ describe('pricing rules (backlog #63)', () => {
     }
   });
 
+  // The signature changed with issue #160: an approval is now consent to a price and a date.
+  const order = (price: number | null, deliveryDate: string | null = null) => ({
+    price,
+    deliveryDate,
+  });
+
   it('approves only a priced order, and only at the price seen', () => {
-    expect(() => assertCanApprove(null)).toThrow(OrderPricingError);
-    expect(() => assertCanApprove(null, 120)).toThrow(OrderPricingError);
-    expect(() => assertCanApprove(120)).not.toThrow();
-    expect(() => assertCanApprove(120, 120)).not.toThrow();
-    expect(() => assertCanApprove(150, 120)).toThrow(/reload/);
+    expect(() => assertCanApprove(order(null))).toThrow(OrderPricingError);
+    expect(() => assertCanApprove(order(null), { price: 120 })).toThrow(
+      OrderPricingError,
+    );
+    expect(() => assertCanApprove(order(120))).not.toThrow();
+    expect(() => assertCanApprove(order(120), { price: 120 })).not.toThrow();
+    expect(() => assertCanApprove(order(150), { price: 120 })).toThrow(/reload/);
+  });
+
+  it('approves only at the delivery date seen (issue #160)', () => {
+    const dated = order(120, '2026-12-20');
+    expect(() =>
+      assertCanApprove(dated, { price: 120, deliveryDate: '2026-12-20' }),
+    ).not.toThrow();
+    // The date moved after the page loaded.
+    expect(() =>
+      assertCanApprove(dated, { price: 120, deliveryDate: '2026-12-18' }),
+    ).toThrow(/delivery date is now 2026-12-20, not the 2026-12-18 shown/);
+    // A page that showed a price and no date saw no date: the order has one now.
+    expect(() => assertCanApprove(dated, { price: 120 })).toThrow(OrderPricingError);
+    expect(() => assertCanApprove(dated, { price: 120, deliveryDate: null })).toThrow(
+      /not the none shown/,
+    );
+    // And the other way round: a date was shown, and the order has none any more.
+    expect(() =>
+      assertCanApprove(order(120), { price: 120, deliveryDate: '2026-12-20' }),
+    ).toThrow(/is now not set/);
+    expect(() =>
+      assertCanApprove(order(120), { price: 120, deliveryDate: null }),
+    ).not.toThrow();
+  });
+
+  it('checks nothing it was not told was seen', () => {
+    // An approval that says nothing of what it saw (the admin's older request) is not held to a date.
+    expect(() => assertCanApprove(order(120, '2026-12-20'))).not.toThrow();
+    // Naming only the date still holds it to the date.
+    expect(() =>
+      assertCanApprove(order(120, '2026-12-20'), { deliveryDate: '2026-12-19' }),
+    ).toThrow(OrderPricingError);
   });
 });
 

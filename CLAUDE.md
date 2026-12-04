@@ -1008,6 +1008,14 @@ engine, but follows the same discipline:
   up to the price, else one line; the quote is HTML the browser prints, so no PDF library. `due_at`
   (portal v13) is dropped from every client route by name (`clientOrder`) and leaves `updated_at`
   alone. A solo translator is a tenant with one admin, never a flag.
+- **A delivery date and a rush surcharge are terms of the price** (issue #160, `portal-v0-spec.md`
+  §2b, portal v15). `requested_date` is the client's wish from the order form and only that;
+  `delivery_date` and `rush_percent` are written by `setWordCountAndPrice` with the price, logged in
+  the same `order.priced`, and settled with it. Every pricing states its terms: none given clears
+  them. Rush is `priceWithRush` on the computed total, never a second rate; the order keeps its own
+  percentage, so `rush_setting` (absence-based) is only the form's default. An approval names the
+  date it saw (`assertCanApprove`): a page that showed a price and no date saw none. Nothing computes
+  a date or does anything about a missed one.
 - **A price is set only while `submitted`, and approval is consent to
   that price** (backlog `#63`, `portal-v0-spec.md` §2–§3). The rules
   are `assertCanPrice`/`assertCanApprove` in `portal-core`, run by

@@ -5931,6 +5931,44 @@ taught:
   paragraph, with no windowing), a PPTX, XLSX or XLIFF file in a browser, and a screen reader.
 - Not built: layout fidelity, a whole-project view (side-by-side came next, the entry above).
 
+**#160 · ~~A delivery date and a rush surcharge in the portal~~ · DONE — `portal-core/src/{pricing,order,quote}.ts` (`priceWithRush`, `rushSurcharge`, `isRushPercent`, `assertCanApprove` with a date), portal schema v15 and `db/src/portal/{orders,rush-settings}.ts`, `portal-server/src/{app,quote-page}.ts` (`GET`/`PUT /api/admin/rush`), `public/{admin,client}.js`** (2026-12-04; Epic 10a; `portal-v0-spec.md` §2b)
+
+Louis answered three questions before any code: the stack (TypeScript), the scope (a date and a rush
+surcharge the admin applies, not a tier the client picks) and the percentage's source (a portal
+default the admin may change per order).
+
+- **The date is typed, never computed.** The card warned against promising a date without capacity
+  data, and the portal has none: the client's requested date is shown beside the admin's field and
+  deliberately not copied into it.
+- **Terms of the price, not a second write.** The delivery date and the rush percentage travel in
+  `setWordCountAndPrice` and its one `order.priced`, so they inherit the price's rule (only while
+  `submitted`) with no new check, no new audit action and no CHECK migration. Every pricing states
+  its terms, so pricing again without them clears them, and the log names a cleared term as `null`;
+  an order that never had either is logged exactly as before.
+- **Approval covers the date.** `assertCanApprove` now takes what the page showed. The trap was the
+  default: a client page sends the price and, before #160, no date, so "no date sent" must mean "saw
+  none", or an order dated after the page loaded would be approved unseen. An approval that names
+  nothing (the admin's older request shape) is held to nothing, as before.
+- **Rounding.** A surcharge is rounded half up to the cent, after cutting binary noise: 19.99 × 50
+  is 999.4999999999999 in floating point, which a plain `Math.round` takes down. A price with no rush
+  is the computed total untouched, so no existing price moves.
+- **The quote's breakdown must still add up.** A rush line is shown only when the lines and the
+  surcharge make the stored price; a rush order priced at the plain total, or a plain order priced at
+  the rush one, falls back to one line.
+- **Two older page fixtures changed**: the default rates screen now also reads the rush default, so
+  three tests that canned only the rates had to answer that route too. Their assertions are unchanged.
+- Rules broken on purpose: with approval no longer checking the date, six tests fail across
+  portal-core, db and the server; with the surcharge left out of the price, three server tests fail.
+- Seen in Chromium on a throwaway portal (EUR): a client asks for 20 December, the admin sets a 25%
+  default, prices 1,000 words for 22 December with rush (pre-filled 25%) at €125.00, the client sees
+  the date and the surcharge on the approve button and approves; the quote shows the rush line and
+  the delivery date. The first layout put the pricing button above the date fields; moved after
+  seeing it.
+- **Not built:** a rush tier the client chooses, a lead time from capacity, a percentage per pair or
+  client, changing an agreed date, and anything about a missed date (Louis's call: a refund is a
+  commercial promise). **Not verified:** a phone, a second browser, a screen reader, and a real
+  client's reading of the wording.
+
 **#150 (spend limit) · ~~A spend limit per project~~ · DONE — `core/src/draft/usage.ts` (`isAiSpendLimit`, `spendLimitReached`), `db/src/project/ai-limits.ts` and project schema v25 (`ai_spend_limit`), the check in `db/src/project/draft.ts` (stop `limit`), `server/src/ai-spend.ts` (`GET`/`PUT /api/projects/:name/ai-limit`, limits in `GET /api/ai-spend`), `web/src/AiSpend.tsx` and `ai-spend-view.ts`** (2026-12-03; issue #150 closes with it; `translation-engine-spec.md` D43)
 
 The last part of #150. Louis chose the scope (per project, over the project's whole life) and

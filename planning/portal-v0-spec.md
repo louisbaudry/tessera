@@ -126,6 +126,48 @@ against, above); the admin attaching the client's email as evidence; entering an
 order for a client that does not exist yet (add the client first, §9b); a marker
 in the client's own page that an order was entered for them.
 
+## 2b. A delivery date and a rush surcharge (issue #160, 2026-12-04)
+
+Until now an order had no date the client could see. The translator's own due date (§9e,
+`solo-translator-spec.md` D4) is a planning day kept off every client route on purpose, so that this
+section could decide what a client is told. Louis decided three things on 2026-12-04, each asked
+before any code: the stack (TypeScript: a few fields, one pricing rule and two forms, nothing
+profiled), the scope (a date and a rush surcharge the admin applies, not a tier the client picks)
+and where the percentage comes from (a portal default the admin may change for one order).
+
+- **Three facts on an order** (portal schema v15). `requested_date`: the day the client asked for,
+  optional, given on the order form and never changed afterwards. `delivery_date`: the day the
+  admin commits to, set with the price. `rush_percent`: the surcharge applied, or none. All three
+  are sent to the client; the translator's `due_at` still is not.
+- **The date is the admin's, typed by hand.** Nothing computes or promises a date: the card's own
+  warning is that a date must not be promised without capacity data, and the portal has none. The
+  client's requested date only pre-fills the admin's field.
+- **Set with the price, settled with the price.** The delivery date and the rush surcharge are
+  part of the pricing write (`setWordCountAndPrice`, one `order.priced` event that now carries
+  both), so they follow the price's rule (§3): they change only while the order is `submitted`.
+  After approval the date the client agreed to is the date. Moving it later is not built: it
+  would need the client's consent again.
+- **Approval is consent to the price and the date.** The approve request already carries the
+  price the page showed (§2); it now carries the delivery date it showed too, and a different
+  stored date is the same 409 as a different price. An approval that says what price it saw and
+  names no date is saying it saw none. The admin's recorded approval (§2a) carries both in the
+  same way.
+- **Rush is a percentage on top of the computed price**, never a second rate:
+  `price = total + rushSurcharge(total, percent)`, where `total` is §3's order total and the
+  surcharge is rounded to the cent. The percentage is a whole number from 1 to 300 and is stored
+  on the order, so changing the portal's default later never moves a price already quoted. The
+  quote (§9e) shows it as its own line, and its breakdown still has to add up to the stored price.
+- **The default is one setting per portal** (`rush_setting`, absence-based: no row is no
+  default, and the admin types a percentage each time). `GET` and `PUT /api/admin/rush`. Like
+  rates, changing it is not audited; the percentage an order was priced with is, in
+  `order.priced`.
+- **A missed date changes nothing by itself.** No refund, credit or notice is built: what a late
+  delivery costs is a commercial and legal promise, and none has been made. The date is recorded
+  and shown, and the order's history says when it was delivered.
+- **Not built:** a rush tier the client chooses, a lead time computed from capacity, a rush
+  percentage per language pair or per client, changing an agreed date, and any rule for a missed
+  date.
+
 ## 3. Pricing
 
 Simple and isolated on purpose (explicitly out of scope for v0: discounts,
@@ -754,7 +796,8 @@ the balance, so most of the design is about keeping the balance honest.
   (`source_file.confirmed_word_count`). Open here: whether a plan draws a file's
   billed words (the minimum applied) or its actual words, and what an order with
   no per-file rate draws.
-- **Rush** (`#160`): is a rush surcharge a charge on top, or extra words drawn?
+- **Rush** (`#160`, built as a percentage on top of the computed price, §2b): does a plan draw
+  the rush surcharge, or only the words while the surcharge is charged on top?
 - **Orders created by an admin** (`#221`): the draw is written at approval, so
   the actor on the draw is whoever recorded that approval.
 

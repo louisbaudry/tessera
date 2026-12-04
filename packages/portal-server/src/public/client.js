@@ -215,6 +215,34 @@ function fileRows(files, downloadPath) {
     .join('');
 }
 
+/**
+ * The terms beside a price (issue #160, portal-v0-spec.md §2b): the delivery date confirmed and any
+ * rush surcharge, or, while no date is confirmed, the date the client asked for, so the page never
+ * reads as if it promised one. Escaped text, or empty.
+ */
+function termsLine(order) {
+  const parts = [];
+  if (order.deliveryDate != null)
+    parts.push(`Delivery by ${escapeHtml(order.deliveryDate)}`);
+  else if (order.requestedDate != null)
+    parts.push(`You asked for delivery by ${escapeHtml(order.requestedDate)}`);
+  if (order.rushPercent != null)
+    parts.push(`includes a ${escapeHtml(order.rushPercent)}% rush surcharge`);
+  return parts.join(' · ');
+}
+
+/**
+ * What an approval sends: the price and the delivery date its button showed (§2b). A button that
+ * showed no date says so with `null`, so an order dated since the page loaded is refused, not
+ * approved unseen.
+ *
+ * @param price the button's `data-price`
+ * @param delivery the button's `data-delivery`, empty for none
+ */
+function approvalOf(price, delivery) {
+  return { price: Number(price), deliveryDate: delivery === '' ? null : delivery };
+}
+
 async function renderOrderDetail(id) {
   let detail;
   try {
@@ -231,6 +259,7 @@ async function renderOrderDetail(id) {
     <p>${escapeHtml(order.srcLang)} &rarr; ${escapeHtml(order.tgtLangs.join(', '))}</p>
     ${order.previousOrderId == null ? '' : `<p class="muted">A new version of request #${order.previousOrderId}: only new or changed text is quoted.</p>`}
     <p class="muted">Words: ${order.wordCount ?? 'estimate pending'} · Price: ${money(order.price)}</p>
+    ${termsLine(order) === '' ? '' : `<p>${termsLine(order)}</p>`}
     ${order.notes ? `<p class="muted">${escapeHtml(order.notes)}</p>` : ''}
 
     <h2>Your translation</h2>
@@ -387,6 +416,10 @@ async function renderHome() {
       <input id="order-files" type="file" name="files" multiple required
         accept=".docx,.pptx,.xlsx,.pdf,.txt" />
 
+      <label for="order-date">Delivery date you would like (optional)</label>
+      <input id="order-date" type="date" name="requestedDate" />
+      <p class="muted">We confirm the delivery date with the price, before you approve.</p>
+
       <label for="order-notes">Notes (optional)</label>
       <textarea id="order-notes" name="notes" rows="3"></textarea>
 
@@ -417,9 +450,15 @@ async function renderHome() {
         <strong>#${o.id}</strong> ${escapeHtml(o.srcLang)} → ${escapeHtml(o.tgtLangs.join(', '))}
         ${statusBadge(o.status)}${o.previousOrderId == null ? '' : ` <span class="muted">update of #${o.previousOrderId}</span>`}
         <div class="muted">Words: ${o.wordCount ?? 'estimate pending'} · Price: ${money(o.price)}</div>
+        ${termsLine(o) === '' ? '' : `<div>${termsLine(o)}</div>`}
         ${
+          // The button names the price and the date it approves, and carries both (§2b).
           o.status === 'submitted'
-            ? `<button data-approve="${o.id}" data-price="${o.price}" ${o.price == null ? 'disabled title="Waiting on a word-count estimate before you can approve."' : ''}>${o.price == null ? 'Approve' : `Approve ${escapeHtml(money(o.price))}`}</button>`
+            ? `<button data-approve="${o.id}" data-price="${o.price}" data-delivery="${escapeHtml(o.deliveryDate ?? '')}" ${o.price == null ? 'disabled title="Waiting on a word-count estimate before you can approve."' : ''}>${
+                o.price == null
+                  ? 'Approve'
+                  : `Approve ${escapeHtml(money(o.price))}${o.deliveryDate == null ? '' : `, delivery by ${escapeHtml(o.deliveryDate)}`}`
+              }</button>`
             : ''
         }
         <button class="secondary" data-detail="${o.id}">${
@@ -437,12 +476,12 @@ async function renderHome() {
       btn.addEventListener('click', async () => {
         btn.disabled = true;
         try {
-          // The price shown is part of the approval: if the order was
-          // re-priced since this page loaded, the server refuses (409).
+          // The price and the date shown are the approval: if the order was re-priced or
+          // re-dated since this page loaded, the server refuses (409).
           await api(`/api/client/orders/${btn.dataset.approve}/approve`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ price: Number(btn.dataset.price) }),
+            body: JSON.stringify(approvalOf(btn.dataset.price, btn.dataset.delivery)),
           });
           renderHome();
         } catch (err) {
@@ -507,6 +546,7 @@ function wireOrderForm(rates, sources, orders) {
     data.append('srcLang', form.srcLang.value);
     for (const opt of form.tgtLangs.selectedOptions) data.append('tgtLangs', opt.value);
     data.append('notes', form.notes.value);
+    if (form.requestedDate.value) data.append('requestedDate', form.requestedDate.value);
     if (form.updateOf.value) data.append('updateOf', form.updateOf.value);
     for (const file of form.files.files) data.append('files', file, file.name);
 

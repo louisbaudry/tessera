@@ -96,3 +96,42 @@ describe('quoteFor (issue #179, solo-translator-spec D3)', () => {
     expect(quote.lines?.[0]).toMatchObject({ billedWords: 1250, price: 125 });
   });
 });
+
+describe('a rush surcharge in a quote (issue #160)', () => {
+  const input = {
+    srcLang: 'en',
+    tgtLangs: ['de', 'fr'],
+    wordCount: 1000,
+    fileWordCounts: [],
+    rates: [de, fr],
+  };
+
+  it('is its own line when the breakdown and the surcharge add up to the stored price', () => {
+    const quote = quoteFor({ ...input, price: 275, rushPercent: 25 });
+    expect(quote.total).toBe(275);
+    expect(quote.lines?.map((l) => l.price)).toEqual([100, 120]);
+    expect(quote.rushPercent).toBe(25);
+    expect(quote.rushAmount).toBe(55);
+  });
+
+  it('has no rush line for an order that is not rush', () => {
+    const quote = quoteFor({ ...input, price: 220 });
+    expect(quote.rushPercent).toBeNull();
+    expect(quote.rushAmount).toBeNull();
+    expect(quote.lines).toHaveLength(2);
+    expect(quoteFor({ ...input, price: 220, rushPercent: null }).rushAmount).toBeNull();
+  });
+
+  it('is one line, still naming the percentage, when the price is not explained', () => {
+    // The lines add up to 220 and 25% makes 275: a stored 300 is explained by neither.
+    const quote = quoteFor({ ...input, price: 300, rushPercent: 25 });
+    expect(quote.total).toBe(300);
+    expect(quote.lines).toBeNull();
+    expect(quote.rushPercent).toBe(25);
+    expect(quote.rushAmount).toBeNull();
+    // A rush order whose price is the plain total is not explained either.
+    expect(quoteFor({ ...input, price: 220, rushPercent: 25 }).lines).toBeNull();
+    // Nor a plain order whose price happens to be the rush one.
+    expect(quoteFor({ ...input, price: 275 }).lines).toBeNull();
+  });
+});

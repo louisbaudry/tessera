@@ -21,6 +21,8 @@ export interface QuotePageInput {
   readonly currency: string;
   /** The day the quote is printed, `YYYY-MM-DD`. */
   readonly issuedOn: string;
+  /** The day the admin commits to (issue #160, spec §2b), or absent or `null` for none. */
+  readonly deliveryDate?: string | null;
   readonly quote: Quote;
 }
 
@@ -55,6 +57,21 @@ export function renderQuoteHtml(input: QuotePageInput): string {
               `<td class="n">${escapeHtml(money.format(line.price))}</td></tr>`,
           )
           .join('');
+  // Rush is its own line after the breakdown, only when the lines and it add up to the total
+  // (`quoteFor`); a one-line quote names the percentage in its note instead.
+  const rushRow =
+    quote.rushAmount === null || quote.rushPercent === null
+      ? ''
+      : `<tr><td colspan="3">Rush surcharge (${quote.rushPercent}%)</td>` +
+        `<td class="n">${escapeHtml(money.format(quote.rushAmount))}</td></tr>`;
+  const rushNote =
+    quote.rushPercent !== null && quote.rushAmount === null
+      ? ` The price includes a rush surcharge of ${quote.rushPercent}%.`
+      : '';
+  const delivery =
+    input.deliveryDate == null
+      ? ''
+      : `<br>Delivery by: ${escapeHtml(input.deliveryDate)}`;
   const title = `Quote for order ${input.orderId}`;
   return `<!doctype html>
 <html lang="en">
@@ -77,13 +94,13 @@ export function renderQuoteHtml(input: QuotePageInput): string {
 <body>
 <p class="noprint">Print this page, or save it as PDF, from your browser's Print command.</p>
 <h1>${escapeHtml(input.portalName)}</h1>
-<p class="meta">${escapeHtml(title)}<br>For: ${escapeHtml(input.clientName)}<br>Date: ${escapeHtml(input.issuedOn)}</p>
+<p class="meta">${escapeHtml(title)}<br>For: ${escapeHtml(input.clientName)}<br>Date: ${escapeHtml(input.issuedOn)}${delivery}</p>
 <table>
 <thead><tr><th>Item</th><th class="n">Words</th><th class="n">Rate per word</th><th class="n">Price</th></tr></thead>
-<tbody>${rows}</tbody>
+<tbody>${rows}${rushRow}</tbody>
 <tfoot><tr><td colspan="3">Total (${escapeHtml(input.currency)})</td><td class="n">${escapeHtml(money.format(quote.total))}</td></tr></tfoot>
 </table>
-<p class="note">Source words: ${words.format(quote.wordCount)}. This is a quote, not an invoice.</p>
+<p class="note">Source words: ${words.format(quote.wordCount)}.${rushNote} This is a quote, not an invoice.</p>
 </body>
 </html>
 `;

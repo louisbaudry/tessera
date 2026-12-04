@@ -35,7 +35,10 @@ async function loadPage(
   context: Record<string, (...args: unknown[]) => unknown>;
   /** The element the page got for `selector` under its root: the same one each time. */
   select: (selector: string) => StubElement;
+  /** Every request the page made, in order, with the body it sent. */
+  requests: Array<{ path: string; method: string; body: unknown }>;
 }> {
+  const requests: Array<{ path: string; method: string; body: unknown }> = [];
   const renders: string[] = [];
   const element = (): unknown => {
     const own: Record<string | symbol, unknown> = {};
@@ -90,7 +93,8 @@ async function loadPage(
     location: { hash: '', origin: 'https://portal.test' },
     Option: class {},
     console,
-    fetch: async (path: string) => {
+    fetch: async (path: string, init?: { method?: string; body?: unknown }) => {
+      requests.push({ path, method: init?.method ?? 'GET', body: init?.body });
       const hit = canned[path.split('?')[0]!];
       const status = hit?.status ?? (hit ? 200 : 404);
       return { ok: status < 400, status, json: async () => hit?.json ?? {} };
@@ -100,14 +104,16 @@ async function loadPage(
   vm.runInContext(readFileSync(join(publicDir, file), 'utf8'), context);
   // the script starts rendering on load; let its awaits settle
   for (let i = 0; i < 10; i++) await new Promise((r) => setImmediate(r));
-  return { renders, context: context as never, select: select as never };
+  return { renders, context: context as never, select: select as never, requests };
 }
 
 /** What a test reads from, and does to, an element the page script was handed. */
 interface StubElement {
   innerHTML: string;
   value: string;
-  listeners: Record<string, () => void>;
+  checked: boolean;
+  hidden: boolean;
+  listeners: Record<string, (event?: unknown) => unknown>;
 }
 
 /** The values a `<select>` was last filled with, in order. */
@@ -294,6 +300,8 @@ describe('the admin clients and rates screens (issue #328)', () => {
   const canned: Canned = {
     '/api/admin/clients': { json: [pwnClient] },
     '/api/admin/rates': { json: [pwnRate] },
+    // The default rates screen also shows the portal's rush default (issue #160).
+    '/api/admin/rush': { json: { defaultPercent: null } },
   };
 
   it('shows a client as text, and a new client’s link built from the page’s address and the token', async () => {
@@ -465,6 +473,281 @@ describe('the client’s order form offers only pairs that have a rate (issue #4
   });
 });
 
+describe('a delivery date and a rush surcharge (issue #160)', () => {
+  const dated = {
+    ...order,
+    srcLang: 'en',
+    tgtLangs: ['es'],
+    notes: null,
+    wordCount: 1000,
+    price: 125,
+    requestedDate: '2026-12-20',
+    deliveryDate: '2026-12-22',
+    rushPercent: 25,
+  };
+  const plain = {
+    ...dated,
+    price: 100,
+    requestedDate: null,
+    deliveryDate: null,
+    rushPercent: null,
+  };
+  const adminDetail = (o: object, defaultRushPercent: number | null = null) =>
+    loadPage(
+      'admin.js',
+      {
+        '/api/admin/orders': { json: [o] },
+        '/api/admin/clients': { json: [] },
+        '/api/admin/orders/1': {
+          json: { ...detail, order: o, events: [], defaultRushPercent },
+        },
+      },
+      { portal_admin_token: 't' },
+    );
+  const openDetail = async (o: object, defaultRushPercent: number | null = null) => {
+    const page = await adminDetail(o, defaultRushPercent);
+    const before = page.renders.length;
+    await (page.context.renderOrderDetail as (id: number) => Promise<void>)(1);
+    return { ...page, html: page.renders.slice(before).join('\n') };
+  };
+
+  describe('the admin’s pricing form', () => {
+    it('shows what the client asked for, and the terms the order has', async () => {
+      const { html } = await openDetail(dated);
+      expect(html).toContain('Client asked for delivery by 2026-12-20');
+      expect(html).toMatch(/id="delivery-date"[^>]*value="2026-12-22"/);
+      expect(html).toMatch(/id="rush"[^>]*checked/);
+      expect(html).toMatch(/id="rush-percent"[^>]*value="25"/);
+      expect(html).toContain('Delivery by 2026-12-22');
+      expect(html).toContain('includes a 25% rush surcharge');
+    });
+
+    it('never copies the client’s date into the field: a date is promised only when typed', async () => {
+      const { html } = await openDetail({ ...plain, requestedDate: '2026-12-20' });
+      expect(html).toContain('Client asked for delivery by 2026-12-20');
+      expect(html).toMatch(/id="delivery-date"[^>]*value=""/);
+      expect(html).not.toMatch(/id="rush"[^>]*checked/);
+      expect(html).not.toContain('rush surcharge)');
+      expect(html).not.toContain('Delivery by');
+    });
+
+    it('shows the dates as text', async () => {
+      const { renders } = await openDetail({
+        ...dated,
+        requestedDate: PWN('asked'),
+        deliveryDate: PWN('promised'),
+      });
+      expectOnlyText(renders, ['asked', 'promised']);
+    });
+
+    it('reads the terms from the form: no date and no rush unless given', async () => {
+      const { context } = await adminDetail(plain);
+      const terms = context.pricingTerms as (
+        date: string,
+        rush: boolean,
+        percent: string,
+      ) => unknown;
+      expect(terms('', false, '')).toEqual({ deliveryDate: null, rushPercent: null });
+      expect(terms('2026-12-22', true, '25')).toEqual({
+        deliveryDate: '2026-12-22',
+        rushPercent: 25,
+      });
+      // The box decides: a percentage left in the field of an order that is not rush is ignored.
+      expect(terms('', false, '25')).toEqual({ deliveryDate: null, rushPercent: null });
+      for (const bad of ['', '0', '12.5', '301', 'ten', '-5']) {
+        expect(terms('', true, bad), bad).toEqual({
+          error: 'A rush surcharge is a whole percentage from 1 to 300.',
+        });
+      }
+    });
+
+    it('sends the date and the rush percentage with the word count', async () => {
+      const { select, requests } = await openDetail(plain, 25);
+      select('#delivery-date').value = '2026-12-22';
+      select('#rush').checked = true;
+      select('#rush-percent').value = '40';
+      await select('#wc-form').listeners.submit!({
+        preventDefault: () => {},
+        target: { wordCount: { value: '1000' }, querySelectorAll: () => [] },
+      });
+      const sent = requests.filter((r) => r.method === 'PATCH');
+      expect(sent).toHaveLength(1);
+      expect(JSON.parse(String(sent[0]!.body))).toEqual({
+        wordCount: 1000,
+        deliveryDate: '2026-12-22',
+        rushPercent: 40,
+      });
+    });
+
+    it('sends nothing and says why when the rush percentage is not one', async () => {
+      const { select, requests } = await openDetail(plain);
+      select('#delivery-date').value = '';
+      select('#rush').checked = true;
+      select('#rush-percent').value = '';
+      await select('#wc-form').listeners.submit!({
+        preventDefault: () => {},
+        target: { wordCount: { value: '1000' }, querySelectorAll: () => [] },
+      });
+      expect(requests.filter((r) => r.method === 'PATCH')).toEqual([]);
+    });
+
+    it('fills the portal’s default when an order is marked rush, and leaves a typed value alone', async () => {
+      const { select } = await openDetail(plain, 25);
+      const rush = select('#rush');
+      const percent = select('#rush-percent');
+      percent.value = '';
+      rush.checked = true;
+      rush.listeners.change!();
+      expect(percent.value).toBe('25');
+      expect(select('#rush-field').hidden).toBe(false);
+      // Unticked, the field goes away; ticked again, what was typed stays.
+      rush.checked = false;
+      rush.listeners.change!();
+      expect(select('#rush-field').hidden).toBe(true);
+      percent.value = '40';
+      rush.checked = true;
+      rush.listeners.change!();
+      expect(percent.value).toBe('40');
+    });
+
+    it('fills nothing when the portal has no default', async () => {
+      const { select } = await openDetail(plain, null);
+      const percent = select('#rush-percent');
+      percent.value = '';
+      select('#rush').checked = true;
+      select('#rush').listeners.change!();
+      expect(percent.value).toBe('');
+    });
+
+    it('records an approval for the price and the date the page showed', async () => {
+      const { context } = await adminDetail(dated);
+      const payload = context.approvalPayload as (o: object, how: string) => unknown;
+      expect(payload(dated, 'by email')).toEqual({
+        note: 'by email',
+        price: 125,
+        deliveryDate: '2026-12-22',
+      });
+      expect(payload(plain, 'by phone')).toEqual({
+        note: 'by phone',
+        price: 100,
+        deliveryDate: null,
+      });
+    });
+  });
+
+  describe('the admin’s rates screen', () => {
+    const rates = (defaultPercent: number | null) =>
+      loadPage(
+        'admin.js',
+        {
+          '/api/admin/orders': { json: [] },
+          '/api/admin/clients': { json: [] },
+          '/api/admin/rates': { json: [] },
+          '/api/admin/rush': { json: { defaultPercent } },
+        },
+        { portal_admin_token: 't' },
+      );
+
+    it('shows the portal’s default rush percentage in a field of its own', async () => {
+      const { renders, context } = await rates(25);
+      await (context.renderRates as () => Promise<void>)();
+      expect(renders.at(-1)).toMatch(/id="rush-default"[^>]*value="25"/);
+      const none = await rates(null);
+      await (none.context.renderRates as () => Promise<void>)();
+      expect(none.renders.at(-1)).toMatch(/id="rush-default"[^>]*value=""/);
+    });
+
+    it('keeps it off a client’s own rates screen: it is the portal’s, not a client’s', async () => {
+      const client = { id: 3, name: 'Client', email: 'c@example.com', accessToken: 't' };
+      const { renders, context } = await loadPage(
+        'admin.js',
+        {
+          '/api/admin/orders': { json: [] },
+          '/api/admin/clients': { json: [client] },
+          '/api/admin/clients/3/rates': { json: { own: [], effective: [] } },
+        },
+        { portal_admin_token: 't' },
+      );
+      await (context.renderRates as (c: unknown) => Promise<void>)(client);
+      expect(renders.at(-1)).not.toContain('rush-default');
+    });
+  });
+
+  it('asks for the client’s date when the admin enters an order for them', async () => {
+    const { renders } = await loadPage(
+      'admin.js',
+      {
+        '/api/admin/orders': { json: [] },
+        '/api/admin/clients': {
+          json: [{ id: 3, name: 'Client', email: 'c@example.com', accessToken: 't' }],
+        },
+      },
+      { portal_admin_token: 't' },
+    );
+    expect(renders.join('\n')).toMatch(/id="enter-date"[^>]*name="requestedDate"/);
+  });
+
+  describe('the client page', () => {
+    const client = (orders: object[]) =>
+      loadPage(
+        'client.js',
+        {
+          '/api/client/me': { json: { id: 7, name: 'Client' } },
+          '/api/client/orders': { json: orders },
+          '/api/client/rates': {
+            json: [{ srcLang: 'en', tgtLang: 'es', ratePerWord: 0.1 }],
+          },
+          '/api/client/resources': { json: [] },
+          '/api/client/orders/1': {
+            json: { ...detail, order: orders[0], events: [] },
+          },
+        },
+        { portal_client_token: 't' },
+      );
+
+    it('asks for a delivery date on the order form, as a wish', async () => {
+      const { renders } = await client([]);
+      const all = renders.join('\n');
+      expect(all).toMatch(/id="order-date"[^>]*name="requestedDate"/);
+      expect(all).toContain('We confirm the delivery date with the price');
+    });
+
+    it('shows the delivery date and the rush surcharge with the price, and puts the date on the approval', async () => {
+      const { renders } = await client([dated]);
+      const all = renders.join('\n');
+      expect(all).toContain('Delivery by 2026-12-22');
+      expect(all).toContain('includes a 25% rush surcharge');
+      expect(all).toMatch(/data-approve="1"[^>]*data-delivery="2026-12-22"/);
+      expect(all).toMatch(/Approve [^<]*, delivery by 2026-12-22</);
+    });
+
+    it('says what was asked for while no date is confirmed, and promises none', async () => {
+      const { renders } = await client([{ ...plain, requestedDate: '2026-12-20' }]);
+      const all = renders.join('\n');
+      expect(all).toContain('You asked for delivery by 2026-12-20');
+      expect(all).not.toContain('Delivery by');
+      expect(all).toMatch(/data-approve="1"[^>]*data-delivery=""/);
+    });
+
+    it('approves the price and the date the button showed', async () => {
+      const { context } = await client([dated]);
+      const approval = context.approvalOf as (price: string, delivery: string) => unknown;
+      expect(approval('125', '2026-12-22')).toEqual({
+        price: 125,
+        deliveryDate: '2026-12-22',
+      });
+      // No date on the button is no date seen, said outright.
+      expect(approval('100', '')).toEqual({ price: 100, deliveryDate: null });
+    });
+
+    it('shows the terms in the order too, as text', async () => {
+      const page = await client([{ ...dated, deliveryDate: PWN('promised') }]);
+      await (page.context.renderOrderDetail as (id: number) => Promise<void>)(1);
+      expectOnlyText(page.renders, ['promised']);
+    });
+  });
+});
+
 describe('prices, in the portal’s currency (issue #327)', () => {
   const priced = {
     ...order,
@@ -525,6 +808,7 @@ describe('prices, in the portal’s currency (issue #327)', () => {
             },
           ],
         },
+        '/api/admin/rush': { json: { defaultPercent: null } },
       },
       { portal_admin_token: 't' },
       'JPY',
