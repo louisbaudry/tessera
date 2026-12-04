@@ -301,7 +301,7 @@ describe('the admin clients and rates screens (issue #328)', () => {
     '/api/admin/clients': { json: [pwnClient] },
     '/api/admin/rates': { json: [pwnRate] },
     // The default rates screen also shows the portal's rush default (issue #160).
-    '/api/admin/rush': { json: { defaultPercent: null } },
+    '/api/admin/rush': { json: { defaultPercent: null, maxPercent: 300 } },
   };
 
   it('shows a client as text, and a new client’s link built from the page’s address and the token', async () => {
@@ -499,7 +499,13 @@ describe('a delivery date and a rush surcharge (issue #160)', () => {
         '/api/admin/orders': { json: [o] },
         '/api/admin/clients': { json: [] },
         '/api/admin/orders/1': {
-          json: { ...detail, order: o, events: [], defaultRushPercent },
+          json: {
+            ...detail,
+            order: o,
+            events: [],
+            defaultRushPercent,
+            rushPercentMax: 300,
+          },
         },
       },
       { portal_admin_token: 't' },
@@ -546,19 +552,38 @@ describe('a delivery date and a rush surcharge (issue #160)', () => {
         date: string,
         rush: boolean,
         percent: string,
+        max: number,
       ) => unknown;
-      expect(terms('', false, '')).toEqual({ deliveryDate: null, rushPercent: null });
-      expect(terms('2026-12-22', true, '25')).toEqual({
+      expect(terms('', false, '', 300)).toEqual({
+        deliveryDate: null,
+        rushPercent: null,
+      });
+      expect(terms('2026-12-22', true, '25', 300)).toEqual({
         deliveryDate: '2026-12-22',
         rushPercent: 25,
       });
       // The box decides: a percentage left in the field of an order that is not rush is ignored.
-      expect(terms('', false, '25')).toEqual({ deliveryDate: null, rushPercent: null });
+      expect(terms('', false, '25', 300)).toEqual({
+        deliveryDate: null,
+        rushPercent: null,
+      });
       for (const bad of ['', '0', '12.5', '301', 'ten', '-5']) {
-        expect(terms('', true, bad), bad).toEqual({
+        expect(terms('', true, bad, 300), bad).toEqual({
           error: 'A rush surcharge is a whole percentage from 1 to 300.',
         });
       }
+      // The limit is the one the server sent; the page holds no copy of it.
+      expect(terms('', true, '150', 100)).toEqual({
+        error: 'A rush surcharge is a whole percentage from 1 to 100.',
+      });
+    });
+
+    it('takes the percentage field’s limit from the server, and disables it while not rush', async () => {
+      const off = await openDetail(plain);
+      expect(off.html).toMatch(/id="rush-percent"[^>]*max="300"[^>]*disabled/);
+      const on = await openDetail(dated);
+      expect(on.html).toMatch(/id="rush-percent"[^>]*max="300"/);
+      expect(on.html).not.toMatch(/id="rush-percent"[^>]*disabled/);
     });
 
     it('sends the date and the rush percentage with the word count', async () => {
@@ -600,10 +625,13 @@ describe('a delivery date and a rush surcharge (issue #160)', () => {
       rush.listeners.change!();
       expect(percent.value).toBe('25');
       expect(select('#rush-field').hidden).toBe(false);
+      expect((percent as unknown as { disabled: boolean }).disabled).toBe(false);
       // Unticked, the field goes away; ticked again, what was typed stays.
       rush.checked = false;
       rush.listeners.change!();
+      // Hidden and disabled, so a bad value left in it cannot block the browser's own check.
       expect(select('#rush-field').hidden).toBe(true);
+      expect((percent as unknown as { disabled: boolean }).disabled).toBe(true);
       percent.value = '40';
       rush.checked = true;
       rush.listeners.change!();
@@ -643,7 +671,7 @@ describe('a delivery date and a rush surcharge (issue #160)', () => {
           '/api/admin/orders': { json: [] },
           '/api/admin/clients': { json: [] },
           '/api/admin/rates': { json: [] },
-          '/api/admin/rush': { json: { defaultPercent } },
+          '/api/admin/rush': { json: { defaultPercent, maxPercent: 300 } },
         },
         { portal_admin_token: 't' },
       );
@@ -808,7 +836,7 @@ describe('prices, in the portal’s currency (issue #327)', () => {
             },
           ],
         },
-        '/api/admin/rush': { json: { defaultPercent: null } },
+        '/api/admin/rush': { json: { defaultPercent: null, maxPercent: 300 } },
       },
       { portal_admin_token: 't' },
       'JPY',

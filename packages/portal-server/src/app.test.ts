@@ -2261,23 +2261,25 @@ describe('a delivery date and a rush surcharge (issue #160)', () => {
         })
       ).json() as { defaultRushPercent: number | null };
 
-    expect((await rush('GET')).json()).toEqual({ defaultPercent: null });
+    // The limit travels with the default, so the page keeps no copy of RUSH_PERCENT_MAX.
+    expect((await rush('GET')).json()).toEqual({ defaultPercent: null, maxPercent: 300 });
     expect((await detail()).defaultRushPercent).toBeNull();
+    expect((await detail()) as unknown).toMatchObject({ rushPercentMax: 300 });
     const set = await rush('PUT', { defaultPercent: 25 });
     expect(set.statusCode, set.body).toBe(200);
-    expect(set.json()).toEqual({ defaultPercent: 25 });
+    expect(set.json()).toEqual({ defaultPercent: 25, maxPercent: 300 });
     expect((await detail()).defaultRushPercent).toBe(25);
 
     for (const bad of [0, 12.5, 301, '25', undefined]) {
       const res = await rush('PUT', { defaultPercent: bad });
       expect(res.statusCode, String(bad)).toBe(400);
     }
-    expect((await rush('GET')).json()).toEqual({ defaultPercent: 25 });
+    expect((await rush('GET')).json()).toEqual({ defaultPercent: 25, maxPercent: 300 });
 
     // The default is only a default: an order takes the percentage it was priced with.
     await patch(admin, order.id, { wordCount: 1000, rushPercent: 50 });
     await rush('PUT', { defaultPercent: null });
-    expect((await rush('GET')).json()).toEqual({ defaultPercent: null });
+    expect((await rush('GET')).json()).toEqual({ defaultPercent: null, maxPercent: 300 });
     expect((await clientView(order.id)).order).toMatchObject({
       price: 150,
       rushPercent: 50,

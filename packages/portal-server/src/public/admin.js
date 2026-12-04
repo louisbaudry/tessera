@@ -189,9 +189,6 @@ async function openQuote(orderId) {
   }
 }
 
-/** The largest rush surcharge, in percent; the server's `RUSH_PERCENT_MAX` checks it again. */
-const RUSH_PERCENT_MAX = 300;
-
 /**
  * The delivery date and rush surcharge the pricing form says (issue #160, portal-v0-spec.md §2b):
  * no date and no rush unless given. The box decides whether the order is rush, so a percentage
@@ -200,17 +197,17 @@ const RUSH_PERCENT_MAX = 300;
  * @param date the date field's value, `YYYY-MM-DD` or empty
  * @param rush whether the rush box is ticked
  * @param percent the percentage field's value
+ * @param max the largest percentage, as the server sent it (portal-core's `RUSH_PERCENT_MAX`;
+ *   the page keeps no copy, so the two cannot disagree)
  * @returns `{ deliveryDate, rushPercent }`, or `{ error }` for a percentage that is not one
  */
-function pricingTerms(date, rush, percent) {
+function pricingTerms(date, rush, percent, max) {
   const deliveryDate = date.trim() === '' ? null : date.trim();
   if (!rush) return { deliveryDate, rushPercent: null };
   const text = String(percent).trim();
   const n = /^[0-9]+$/.test(text) ? Number(text) : NaN;
-  if (!Number.isInteger(n) || n < 1 || n > RUSH_PERCENT_MAX) {
-    return {
-      error: `A rush surcharge is a whole percentage from 1 to ${RUSH_PERCENT_MAX}.`,
-    };
+  if (!Number.isInteger(n) || n < 1 || n > max) {
+    return { error: `A rush surcharge is a whole percentage from 1 to ${max}.` };
   }
   return { deliveryDate, rushPercent: n };
 }
@@ -245,6 +242,7 @@ async function renderOrderDetail(id) {
     events,
     sendsEmail,
     defaultRushPercent,
+    rushPercentMax,
   } = await api(`/api/admin/orders/${id}`);
   // Without mail the notice only reaches the server's log (issue #414). Anything but a plain
   // `true` reads as off: the form must not promise an email it cannot vouch for.
@@ -271,7 +269,7 @@ async function renderOrderDetail(id) {
       <label><input type="checkbox" id="rush" form="wc-form" style="width:auto"${order.rushPercent == null ? '' : ' checked'} /> Rush: add a surcharge to the price</label>
       <div id="rush-field"${order.rushPercent == null ? ' hidden' : ''}>
         <label for="rush-percent">Rush surcharge, percent of the price</label>
-        <input type="number" id="rush-percent" form="wc-form" min="1" max="${RUSH_PERCENT_MAX}" step="1" value="${escapeHtml(order.rushPercent ?? '')}" style="width:6rem" />
+        <input type="number" id="rush-percent" form="wc-form" min="1" max="${escapeHtml(rushPercentMax)}" step="1" value="${escapeHtml(order.rushPercent ?? '')}" style="width:6rem"${order.rushPercent == null ? ' disabled' : ''} />
       </div>
       <p class="muted">The date and the surcharge are set with the price when you click Set &amp; price below, and settled once the client approves.</p>
       <label${needsFileWordCounts ? '' : ' for="word-count"'}>Word count</label>
@@ -424,6 +422,9 @@ async function renderOrderDetail(id) {
   const rushPercentInput = app.querySelector('#rush-percent');
   rushBox.addEventListener('change', () => {
     app.querySelector('#rush-field').hidden = !rushBox.checked;
+    // Disabled as well as hidden: the browser still validates a hidden field, so a bad
+    // percentage left behind would block an ordinary pricing it cannot even show.
+    rushPercentInput.disabled = !rushBox.checked;
     if (rushBox.checked && rushPercentInput.value === '' && defaultRushPercent != null) {
       rushPercentInput.value = String(defaultRushPercent);
     }
@@ -437,6 +438,7 @@ async function renderOrderDetail(id) {
       app.querySelector('#delivery-date').value,
       rushBox.checked,
       rushPercentInput.value,
+      rushPercentMax,
     );
     if (terms.error) {
       errorEl.textContent = terms.error;
@@ -824,12 +826,12 @@ async function renderRates(client) {
   let own = [];
   // The portal's default rush percentage (issue #160, §2b): the portal's, so shown with the
   // default rates and never on a client's own.
-  let rushDefault = null;
+  let rush = null;
   try {
     const answer = await api(base);
     rates = client ? answer.effective : answer;
     if (client) own = answer.own;
-    else rushDefault = (await api('/api/admin/rush')).defaultPercent;
+    else rush = await api('/api/admin/rush');
   } catch (err) {
     app.innerHTML = `<p class="error" role="alert">${escapeHtml(err.message)}</p>`;
     return;
@@ -885,7 +887,7 @@ async function renderRates(client) {
         : `<h3>Rush surcharge</h3>
     <form id="rush-form" class="card" style="max-width:28rem">
       <label for="rush-default">Default rush surcharge, percent (optional)</label>
-      <input type="number" id="rush-default" name="defaultPercent" min="1" max="${RUSH_PERCENT_MAX}" step="1" value="${escapeHtml(rushDefault ?? '')}" />
+      <input type="number" id="rush-default" name="defaultPercent" min="1" max="${escapeHtml(rush.maxPercent)}" step="1" value="${escapeHtml(rush.defaultPercent ?? '')}" />
       <p class="muted">Pre-filled when you mark an order rush; you can change it for that order. Leave it empty for no default. An order keeps the percentage it was priced with.</p>
       <button type="submit">Save default</button>
       <p class="error" role="alert" id="rush-error"></p>

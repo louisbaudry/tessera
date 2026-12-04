@@ -96,6 +96,7 @@ import {
   isRushPercent,
   priceWithRush,
   RateNotFoundError,
+  RUSH_PERCENT_MAX,
   unpricedTargets,
   verifyPassword,
   type AuditActor,
@@ -922,8 +923,10 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
       // deliver form does not promise a notice that only reaches the log. One
       // boolean from the service: no SMTP setting ever goes to the browser.
       sendsEmail: notifications.sendsEmail,
-      // What the pricing form pre-fills when the admin marks the order rush (§2b).
+      // What the pricing form pre-fills when the admin marks the order rush (§2b), and the
+      // largest percentage it accepts: portal-core's, so the page holds no copy of it.
       defaultRushPercent: getDefaultRushPercent(db),
+      rushPercentMax: RUSH_PERCENT_MAX,
     };
   });
 
@@ -1178,7 +1181,10 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
 
   // The portal's default rush percentage (issue #160, §2b): what the pricing form pre-fills.
   // Only a default; the percentage an order was priced with is stored on the order.
-  app.get('/api/admin/rush', async () => ({ defaultPercent: getDefaultRushPercent(db) }));
+  app.get('/api/admin/rush', async () => ({
+    defaultPercent: getDefaultRushPercent(db),
+    maxPercent: RUSH_PERCENT_MAX,
+  }));
 
   // Body: `{ defaultPercent: <whole percentage> | null }`; null removes the default.
   app.put('/api/admin/rush', async (req, reply) => {
@@ -1186,7 +1192,10 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     if (value !== null && !isRushPercent(value)) {
       return reply.code(400).send({ error: RUSH_PERCENT_MESSAGE });
     }
-    return { defaultPercent: setDefaultRushPercent(db, value) };
+    return {
+      defaultPercent: setDefaultRushPercent(db, value),
+      maxPercent: RUSH_PERCENT_MAX,
+    };
   });
 
   // The translator's own due date on an order (issue #179, solo-translator-spec.md D4).

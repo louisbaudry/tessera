@@ -5959,6 +5959,12 @@ default the admin may change per order).
   three tests that canned only the rates had to answer that route too. Their assertions are unchanged.
 - Rules broken on purpose: with approval no longer checking the date, six tests fail across
   portal-core, db and the server; with the surcharge left out of the price, three server tests fail.
+- **Two findings in review, both real, fixed before merge.** The page kept its own copy of the 300%
+  maximum, a second definition of `RUSH_PERCENT_MAX`: the server now sends it (`rushPercentMax` with
+  the order, `maxPercent` with the default) and the page holds none. And a bad percentage left in the
+  field after unticking Rush blocked Set & price, since a browser validates a hidden field it
+  cannot focus: reproduced in Chromium (nothing sent), fixed by disabling the field whenever Rush is
+  unticked.
 - Seen in Chromium on a throwaway portal (EUR): a client asks for 20 December, the admin sets a 25%
   default, prices 1,000 words for 22 December with rush (pre-filled 25%) at €125.00, the client sees
   the date and the surcharge on the approve button and approves; the quote shows the rush line and
