@@ -2058,6 +2058,288 @@ describe('a client orders only a pair that has a rate (issue #416)', () => {
   });
 });
 
+describe('a delivery date and a rush surcharge (issue #160)', () => {
+  const place = (
+    token: string,
+    fields: Record<string, string>,
+    url = '/api/client/orders',
+  ) => {
+    const form = new FormData();
+    form.append('srcLang', 'en');
+    form.append('tgtLangs', 'es');
+    for (const [name, value] of Object.entries(fields)) form.append(name, value);
+    form.append('files', new Blob(['one two three'], { type: 'text/plain' }), 'a.txt');
+    return app.inject({ method: 'POST', url, headers: auth(token), payload: form });
+  };
+  const patch = (admin: string, orderId: number, payload: object) =>
+    app.inject({
+      method: 'PATCH',
+      url: `/api/admin/orders/${orderId}`,
+      headers: auth(admin),
+      payload,
+    });
+  const approve = (token: string, orderId: number, payload: object) =>
+    app.inject({
+      method: 'POST',
+      url: `/api/client/orders/${orderId}/approve`,
+      headers: auth(token),
+      payload,
+    });
+  const clientView = async (orderId: number) =>
+    (
+      await app.inject({
+        method: 'GET',
+        url: `/api/client/orders/${orderId}`,
+        headers: auth(ada.accessToken),
+      })
+    ).json() as { order: Record<string, unknown> };
+  type Order = {
+    id: number;
+    status: string;
+    price: number | null;
+    requestedDate: string | null;
+    deliveryDate: string | null;
+    rushPercent: number | null;
+  };
+
+  it('keeps the date a client asks for, and refuses one that is not a date', async () => {
+    const res = await place(ada.accessToken, { requestedDate: '2026-12-20' });
+    expect(res.statusCode, res.body).toBe(201);
+    const { order } = res.json() as { order: Order };
+    expect(order.requestedDate).toBe('2026-12-20');
+    expect(order.deliveryDate).toBeNull();
+    expect((await clientView(order.id)).order.requestedDate).toBe('2026-12-20');
+
+    // No date, or an empty field, is no request.
+    expect(
+      ((await place(ada.accessToken, {})).json() as { order: Order }).order.requestedDate,
+    ).toBeNull();
+    expect(
+      ((await place(ada.accessToken, { requestedDate: '' })).json() as { order: Order })
+        .order.requestedDate,
+    ).toBeNull();
+
+    const before = storedFiles().length;
+    for (const bad of ['20/12/2026', '2026-02-30', 'soon']) {
+      const refused = await place(ada.accessToken, { requestedDate: bad });
+      expect(refused.statusCode, bad).toBe(400);
+      expect(refused.json()).toEqual({
+        error: 'requestedDate must be a date written YYYY-MM-DD',
+      });
+    }
+    expect(storedFiles()).toHaveLength(before);
+  });
+
+  it('prices with a delivery date and a rush percentage, and shows the client all three', async () => {
+    const { order } = (
+      await place(ada.accessToken, { requestedDate: '2026-12-20' })
+    ).json() as {
+      order: Order;
+    };
+    const admin = await adminLogin();
+    // en to es is 0.1 a word: 1,000 words are 100, and 25% rush makes 125.
+    const res = await patch(admin, order.id, {
+      wordCount: 1000,
+      deliveryDate: '2026-12-22',
+      rushPercent: 25,
+    });
+    expect(res.statusCode, res.body).toBe(200);
+    expect(res.json()).toMatchObject({
+      price: 125,
+      deliveryDate: '2026-12-22',
+      rushPercent: 25,
+      requestedDate: '2026-12-20',
+    });
+    const seen = (await clientView(order.id)).order;
+    expect(seen).toMatchObject({
+      price: 125,
+      deliveryDate: '2026-12-22',
+      rushPercent: 25,
+    });
+    // The translator's own planning date is still not the client's to see.
+    expect(seen).not.toHaveProperty('dueAt');
+
+    // Priced again with no rush and no date, it is the plain price with neither.
+    const plain = await patch(admin, order.id, { wordCount: 1000 });
+    expect(plain.json()).toMatchObject({
+      price: 100,
+      deliveryDate: null,
+      rushPercent: null,
+    });
+  });
+
+  it('refuses a date or a percentage that is not one, or either with no word count', async () => {
+    const { order } = (await place(ada.accessToken, {})).json() as { order: Order };
+    const admin = await adminLogin();
+    for (const payload of [
+      { wordCount: 1000, deliveryDate: '22/12/2026' },
+      { wordCount: 1000, deliveryDate: 20261222 },
+      { wordCount: 1000, rushPercent: 0 },
+      { wordCount: 1000, rushPercent: 12.5 },
+      { wordCount: 1000, rushPercent: 301 },
+      { wordCount: 1000, rushPercent: '25' },
+      { deliveryDate: '2026-12-22' },
+      { rushPercent: 25 },
+    ]) {
+      const res = await patch(admin, order.id, payload);
+      expect(res.statusCode, JSON.stringify(payload)).toBe(400);
+    }
+    expect((await clientView(order.id)).order).toMatchObject({
+      price: null,
+      deliveryDate: null,
+      rushPercent: null,
+    });
+  });
+
+  it('takes a client’s approval only for the price and the date its page showed', async () => {
+    const { order } = (await place(ada.accessToken, {})).json() as { order: Order };
+    const admin = await adminLogin();
+    await patch(admin, order.id, { wordCount: 1000, deliveryDate: '2026-12-22' });
+
+    // A page that showed the price and no date, or another date, is out of date.
+    for (const payload of [
+      { price: 100 },
+      { price: 100, deliveryDate: null },
+      { price: 100, deliveryDate: '2026-12-20' },
+    ]) {
+      const res = await approve(ada.accessToken, order.id, payload);
+      expect(res.statusCode, JSON.stringify(payload)).toBe(409);
+      expect((res.json() as { error: string }).error).toContain('delivery date is now');
+    }
+    const ok = await approve(ada.accessToken, order.id, {
+      price: 100,
+      deliveryDate: '2026-12-22',
+    });
+    expect(ok.statusCode, ok.body).toBe(200);
+    expect((ok.json() as Order).status).toBe('approved');
+
+    // Agreed, the date is settled with the price.
+    const moved = await patch(admin, order.id, {
+      wordCount: 1000,
+      deliveryDate: '2026-12-31',
+    });
+    expect(moved.statusCode).toBe(409);
+    expect((await clientView(order.id)).order.deliveryDate).toBe('2026-12-22');
+  });
+
+  it('holds an approval the admin records to the same date', async () => {
+    const { order } = (await place(ada.accessToken, {})).json() as { order: Order };
+    const admin = await adminLogin();
+    await patch(admin, order.id, { wordCount: 1000, deliveryDate: '2026-12-22' });
+    const stale = await patch(admin, order.id, {
+      status: 'approved',
+      note: 'by email',
+      price: 100,
+      deliveryDate: '2026-12-20',
+    });
+    expect(stale.statusCode).toBe(409);
+    const ok = await patch(admin, order.id, {
+      status: 'approved',
+      note: 'by email',
+      price: 100,
+      deliveryDate: '2026-12-22',
+    });
+    expect(ok.statusCode, ok.body).toBe(200);
+  });
+
+  it('keeps one default rush percentage for the portal, and hands it to the pricing form', async () => {
+    const { order } = (await place(ada.accessToken, {})).json() as { order: Order };
+    const admin = await adminLogin();
+    const rush = (method: 'GET' | 'PUT', payload?: object) =>
+      app.inject({
+        method,
+        url: '/api/admin/rush',
+        headers: auth(admin),
+        ...(payload ? { payload } : {}),
+      });
+    const detail = async () =>
+      (
+        await app.inject({
+          method: 'GET',
+          url: `/api/admin/orders/${order.id}`,
+          headers: auth(admin),
+        })
+      ).json() as { defaultRushPercent: number | null };
+
+    // The limit travels with the default, so the page keeps no copy of RUSH_PERCENT_MAX.
+    expect((await rush('GET')).json()).toEqual({ defaultPercent: null, maxPercent: 300 });
+    expect((await detail()).defaultRushPercent).toBeNull();
+    expect((await detail()) as unknown).toMatchObject({ rushPercentMax: 300 });
+    const set = await rush('PUT', { defaultPercent: 25 });
+    expect(set.statusCode, set.body).toBe(200);
+    expect(set.json()).toEqual({ defaultPercent: 25, maxPercent: 300 });
+    expect((await detail()).defaultRushPercent).toBe(25);
+
+    for (const bad of [0, 12.5, 301, '25', undefined]) {
+      const res = await rush('PUT', { defaultPercent: bad });
+      expect(res.statusCode, String(bad)).toBe(400);
+    }
+    expect((await rush('GET')).json()).toEqual({ defaultPercent: 25, maxPercent: 300 });
+
+    // The default is only a default: an order takes the percentage it was priced with.
+    await patch(admin, order.id, { wordCount: 1000, rushPercent: 50 });
+    await rush('PUT', { defaultPercent: null });
+    expect((await rush('GET')).json()).toEqual({ defaultPercent: null, maxPercent: 300 });
+    expect((await clientView(order.id)).order).toMatchObject({
+      price: 150,
+      rushPercent: 50,
+    });
+
+    // A client's link opens neither route.
+    for (const method of ['GET', 'PUT'] as const) {
+      const asClient = await app.inject({
+        method,
+        url: '/api/admin/rush',
+        headers: auth(ada.accessToken),
+        ...(method === 'PUT' ? { payload: { defaultPercent: 10 } } : {}),
+      });
+      expect(asClient.statusCode).toBe(401);
+    }
+  });
+
+  it('shows the rush surcharge as its own line of the quote, with the delivery date', async () => {
+    const { order } = (await place(ada.accessToken, {})).json() as { order: Order };
+    const admin = await adminLogin();
+    await patch(admin, order.id, {
+      wordCount: 1000,
+      deliveryDate: '2026-12-22',
+      rushPercent: 25,
+    });
+    const quote = await app.inject({
+      method: 'GET',
+      url: `/api/admin/orders/${order.id}/quote?today=2026-12-04`,
+      headers: auth(admin),
+    });
+    expect(quote.statusCode, quote.body).toBe(200);
+    expect(quote.body).toContain('Rush surcharge (25%)');
+    expect(quote.body).toContain('$25.00');
+    expect(quote.body).toContain('$125.00');
+    expect(quote.body).toContain('Delivery by: 2026-12-22');
+
+    // An order with neither says nothing of either.
+    const plain = (await place(ada.accessToken, {})).json() as { order: Order };
+    await patch(admin, plain.order.id, { wordCount: 1000 });
+    const plainQuote = await app.inject({
+      method: 'GET',
+      url: `/api/admin/orders/${plain.order.id}/quote?today=2026-12-04`,
+      headers: auth(admin),
+    });
+    expect(plainQuote.body).not.toContain('Rush');
+    expect(plainQuote.body).not.toContain('Delivery by');
+  });
+
+  it('lets the admin record a requested date when entering an order for a client', async () => {
+    const admin = await adminLogin();
+    const res = await place(
+      admin,
+      { clientId: String(ada.id), requestedDate: '2026-12-20' },
+      '/api/admin/orders',
+    );
+    expect(res.statusCode, res.body).toBe(201);
+    expect((res.json() as { order: Order }).order.requestedDate).toBe('2026-12-20');
+  });
+});
+
 describe('the admin enters an order for a client (issue #221)', () => {
   const enter = (
     adminToken: string,

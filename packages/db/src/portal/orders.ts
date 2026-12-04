@@ -23,7 +23,9 @@ import {
   assertCanPrice,
   assertValidTransition,
   isCalendarDate,
+  isRushPercent,
   recordedApprovalNote,
+  RUSH_PERCENT_MAX,
   type OrderStatus,
 } from '@cat-tool/portal-core';
 import type Database from 'better-sqlite3';
@@ -47,6 +49,18 @@ export interface TranslationOrder {
    * D4). An admin's planning date: never sent on a client route.
    */
   readonly dueAt: string | null;
+  /**
+   * The day the client asked for on the order form, `YYYY-MM-DD`, or `null` (issue #160,
+   * portal-v0-spec.md §2b). A request, never changed after the order is placed.
+   */
+  readonly requestedDate: string | null;
+  /**
+   * The day the admin committed to, `YYYY-MM-DD`, or `null`. Written with the price and
+   * settled with it: part of what the client approves, and shown to them.
+   */
+  readonly deliveryDate: string | null;
+  /** The rush surcharge the price includes, in percent, or `null` for an order that is not rush. */
+  readonly rushPercent: number | null;
   readonly createdAt: string;
   readonly updatedAt: string;
 }
@@ -74,6 +88,9 @@ interface OrderRow {
   price: number | null;
   previous_order_id: number | null;
   due_at: string | null;
+  requested_date: string | null;
+  delivery_date: string | null;
+  rush_percent: number | null;
   created_at: string;
   updated_at: string;
 }
@@ -97,6 +114,9 @@ function withTgtLangs(db: Database.Database, row: OrderRow): TranslationOrder {
     price: row.price,
     previousOrderId: row.previous_order_id,
     dueAt: row.due_at,
+    requestedDate: row.requested_date,
+    deliveryDate: row.delivery_date,
+    rushPercent: row.rush_percent,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -109,6 +129,8 @@ export interface NewOrder {
   readonly notes?: string | null;
   /** Makes this an update of that order; the caller has run `assertCanUpdate` on it. */
   readonly previousOrderId?: number | null;
+  /** The day the client asked for, `YYYY-MM-DD` (spec §2b); absent or `null` for none. */
+  readonly requestedDate?: string | null;
 }
 
 export interface OrderWriteOptions {
@@ -153,27 +175,38 @@ function creationNote(order: NewOrder, actor: AuditActor): string {
     : `${what} as an update of order #${order.previousOrderId}`;
 }
 
-/** Creates an order in `submitted` status, plus its creation `order_event`. */
+/**
+ * Creates an order in `submitted` status, plus its creation `order_event`.
+ *
+ * @throws RangeError if `order.requestedDate` is given and is not a calendar date.
+ */
 export function createOrder(
   db: Database.Database,
   order: NewOrder,
   options: OrderWriteOptions,
 ): TranslationOrder {
+  const requestedDate = order.requestedDate ?? null;
+  if (requestedDate !== null && !isCalendarDate(requestedDate)) {
+    throw new RangeError(
+      `a requested date must be a calendar date (YYYY-MM-DD), got ${requestedDate}`,
+    );
+  }
   return db.transaction((): TranslationOrder => {
     const now = new Date().toISOString();
     const info = db
       .prepare(
         `INSERT INTO translation_order
            (client_id, src_lang, notes, status, word_count, price, previous_order_id,
-            created_at, updated_at)
+            requested_date, created_at, updated_at)
          VALUES (@client_id, @src_lang, @notes, 'submitted', NULL, NULL, @previous_order_id,
-                 @now, @now)`,
+                 @requested_date, @now, @now)`,
       )
       .run({
         client_id: order.clientId,
         src_lang: order.srcLang,
         notes: order.notes ?? null,
         previous_order_id: order.previousOrderId ?? null,
+        requested_date: requestedDate,
         now,
       });
     const id = info.lastInsertRowid as number;
@@ -204,6 +237,9 @@ export function createOrder(
       price: null,
       previous_order_id: order.previousOrderId ?? null,
       due_at: null,
+      requested_date: requestedDate,
+      delivery_date: null,
+      rush_percent: null,
       created_at: now,
       updated_at: now,
     });
@@ -245,6 +281,11 @@ export interface SetStatusOptions extends OrderWriteOptions {
    * refused rather than approved unseen (portal-v0-spec.md §2).
    */
   readonly seenPrice?: number;
+  /**
+   * For an approval: the delivery date the approver was shown, or `null` for none (issue
+   * #160, spec §2b). Beside a `seenPrice`, leaving it out says none was shown.
+   */
+  readonly seenDeliveryDate?: string | null;
 }
 
 /**
@@ -275,7 +316,15 @@ export function setStatus(
     assertValidTransition(current.status, toStatus);
     let note = options.note ?? null;
     if (toStatus === 'approved') {
-      assertCanApprove(current.price, options.seenPrice);
+      assertCanApprove(
+        { price: current.price, deliveryDate: current.deliveryDate },
+        {
+          ...(options.seenPrice === undefined ? {} : { price: options.seenPrice }),
+          ...(options.seenDeliveryDate === undefined
+            ? {}
+            : { deliveryDate: options.seenDeliveryDate }),
+        },
+      );
       if (options.actor.actor.kind !== 'client') {
         note = recordedApprovalNote(options.note);
       }
@@ -306,6 +355,17 @@ export interface PriceOrderOptions extends OrderWriteOptions {
    * Omitted, any per-file counts the order already holds are cleared.
    */
   readonly fileWordCounts?: ReadonlyMap<number, number>;
+  /**
+   * The day the admin commits to, `YYYY-MM-DD` (issue #160, spec §2b). A pricing states every
+   * term: left out or `null`, the order has no delivery date after it.
+   */
+  readonly deliveryDate?: string | null;
+  /**
+   * The rush surcharge `price` includes, in percent. The caller computed `price` with it
+   * (`priceWithRush`); this records which percentage that was. Left out or `null`, the order
+   * is not rush after this write.
+   */
+  readonly rushPercent?: number | null;
 }
 
 /**
@@ -321,9 +381,15 @@ export interface PriceOrderOptions extends OrderWriteOptions {
  * sum: the actual words, not the billed ones (§4b). Without it, any counts the
  * order already holds are cleared, so none can contradict the new total.
  *
+ * The delivery date and the rush percentage are terms of the same write (issue
+ * #160, spec §2b): stored with the price, logged in the same `order.priced`
+ * whenever the order has or had either, and bound by the same rule, so neither
+ * moves once the order is approved.
+ *
  * @throws RangeError for a count that is not a non-negative integer, counts
- *   that miss a file of the order or name another order's, or a total that is
- *   not their sum.
+ *   that miss a file of the order or name another order's, a total that is
+ *   not their sum, a delivery date that is not a calendar date, or a rush
+ *   percentage out of range.
  */
 export function setWordCountAndPrice(
   db: Database.Database,
@@ -332,6 +398,18 @@ export function setWordCountAndPrice(
   price: number,
   options: PriceOrderOptions,
 ): TranslationOrder {
+  const deliveryDate = options.deliveryDate ?? null;
+  if (deliveryDate !== null && !isCalendarDate(deliveryDate)) {
+    throw new RangeError(
+      `a delivery date must be a calendar date (YYYY-MM-DD), got ${deliveryDate}`,
+    );
+  }
+  const rushPercent = options.rushPercent ?? null;
+  if (rushPercent !== null && !isRushPercent(rushPercent)) {
+    throw new RangeError(
+      `a rush surcharge must be a whole percentage from 1 to ${RUSH_PERCENT_MAX}, got ${rushPercent}`,
+    );
+  }
   return db.transaction((): TranslationOrder => {
     const current = getOrder(db, orderId);
     if (!current) {
@@ -349,15 +427,23 @@ export function setWordCountAndPrice(
     const sameCounts = files.every(
       (f) => f.confirmedWordCount === (counts ? (counts.get(f.id) ?? null) : null),
     );
-    if (current.wordCount === wordCount && current.price === price && sameCounts) {
+    if (
+      current.wordCount === wordCount &&
+      current.price === price &&
+      sameCounts &&
+      current.deliveryDate === deliveryDate &&
+      current.rushPercent === rushPercent
+    ) {
       return current;
     }
     assertCanPrice(current.status, current.price);
 
     const now = new Date().toISOString();
     db.prepare(
-      'UPDATE translation_order SET word_count = ?, price = ?, updated_at = ? WHERE id = ?',
-    ).run(wordCount, price, now, orderId);
+      `UPDATE translation_order
+          SET word_count = ?, price = ?, delivery_date = ?, rush_percent = ?, updated_at = ?
+        WHERE id = ?`,
+    ).run(wordCount, price, deliveryDate, rushPercent, now, orderId);
     const setConfirmed = db.prepare(
       'UPDATE source_file SET confirmed_word_count = ? WHERE id = ? AND order_id = ?',
     );
@@ -369,13 +455,21 @@ export function setWordCountAndPrice(
       action: 'order.priced',
       subjectType: 'translation_order',
       subjectId: String(orderId),
-      detail: counts
-        ? {
-            word_count: wordCount,
-            price,
-            files: Object.fromEntries(files.map((f) => [f.id, counts.get(f.id)!])),
-          }
-        : { word_count: wordCount, price },
+      detail: {
+        word_count: wordCount,
+        price,
+        ...(counts
+          ? { files: Object.fromEntries(files.map((f) => [f.id, counts.get(f.id)!])) }
+          : {}),
+        // Each term is named when the order has or had it, so removing one is on the record
+        // as null; an order that never had either is logged as it was before #160.
+        ...(deliveryDate !== null || current.deliveryDate !== null
+          ? { delivery_date: deliveryDate }
+          : {}),
+        ...(rushPercent !== null || current.rushPercent !== null
+          ? { rush_percent: rushPercent }
+          : {}),
+      },
     });
     return getOrder(db, orderId)!;
   })();

@@ -154,6 +154,65 @@ export function lineTotal(rate: LanguagePairRate, wordCount: number): number {
   return Math.max(wordCount * rate.ratePerWord, rate.minimumPrice);
 }
 
+/** The largest rush surcharge an order may carry, in percent: three times the price on top. */
+export const RUSH_PERCENT_MAX = 300;
+
+/**
+ * Whether `value` can be an order's rush surcharge (issue #160, portal-v0-spec.md §2b): a whole
+ * percentage from 1 to {@link RUSH_PERCENT_MAX}. An order that is not rush has none, never zero.
+ */
+export function isRushPercent(value: unknown): value is number {
+  return (
+    typeof value === 'number' &&
+    Number.isInteger(value) &&
+    value >= 1 &&
+    value <= RUSH_PERCENT_MAX
+  );
+}
+
+/**
+ * `hundredths` rounded to a whole number of cents, half up. The product is first cut to six
+ * places: amounts are decimal numbers, and binary arithmetic turns 19.99 * 50 into
+ * 999.4999999999999, which would round a true half-cent down.
+ */
+const roundCents = (hundredths: number): number =>
+  Math.round(Number(hundredths.toFixed(6))) / 100;
+
+const toCent = (amount: number): number => roundCents(amount * 100);
+
+/**
+ * What rush adds to an order's computed total: `percent` of it, rounded to the cent. Nothing
+ * for an order that is not rush (`null`).
+ *
+ * @param total - The order total the rates give ({@link estimateOrder}).
+ * @param percent - The order's rush percentage, or `null` for none.
+ * @throws RangeError for a percentage that is not one, or a negative or non-finite total.
+ */
+export function rushSurcharge(total: number, percent: number | null): number {
+  if (total < 0 || !Number.isFinite(total)) {
+    throw new RangeError(`total must be a non-negative finite number, got ${total}`);
+  }
+  if (percent === null) return 0;
+  if (!isRushPercent(percent)) {
+    throw new RangeError(
+      `a rush surcharge must be a whole percentage from 1 to ${RUSH_PERCENT_MAX}, got ${percent}`,
+    );
+  }
+  return roundCents(total * percent);
+}
+
+/**
+ * An order's price: its computed total, plus the rush surcharge when it has one. With no rush
+ * the total is returned exactly as it was, so an order that is not rush is priced as before
+ * #160; a rush price is rounded to the cent, since it is a sum of two amounts.
+ *
+ * @throws RangeError as {@link rushSurcharge}.
+ */
+export function priceWithRush(total: number, percent: number | null): number {
+  const surcharge = rushSurcharge(total, percent);
+  return percent === null ? total : toCent(total + surcharge);
+}
+
 export interface OrderEstimate {
   readonly total: number;
   readonly lines: ReadonlyArray<{

@@ -26,6 +26,7 @@ import {
   ContactTakenError,
   createContact,
   getClient,
+  getDefaultRushPercent,
   getClientByContactSession,
   issueContactSigninLink,
   LinkSwitchError,
@@ -61,6 +62,8 @@ import {
   setClientRate,
   setRate,
   setStatus,
+  RUSH_PERCENT_MESSAGE,
+  setDefaultRushPercent,
   setOrderDue,
   setWordCountAndPrice,
   suggestedFileWordCount,
@@ -90,7 +93,10 @@ import {
   needsFileWordCounts,
   OrderPricingError,
   OrderUpdateError,
+  isRushPercent,
+  priceWithRush,
   RateNotFoundError,
+  RUSH_PERCENT_MAX,
   unpricedTargets,
   verifyPassword,
   type AuditActor,
@@ -538,6 +544,8 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     readonly tgtLangs: readonly string[];
     readonly notes?: string;
     readonly updateOf?: string;
+    /** The day the client asks for, `YYYY-MM-DD` (issue #160, spec §2b); empty is none. */
+    readonly requestedDate?: string;
     readonly files: readonly UploadedPart[];
   }
 
@@ -549,6 +557,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
       tgtLangs: string[];
       notes?: string;
       updateOf?: string;
+      requestedDate?: string;
       files: UploadedPart[];
     } = { tgtLangs: [], files: [] };
     for await (const part of req.parts()) {
@@ -568,6 +577,8 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
         form.updateOf = String(part.value);
       } else if (part.fieldname === 'clientId') {
         form.clientId = String(part.value);
+      } else if (part.fieldname === 'requestedDate') {
+        form.requestedDate = String(part.value);
       }
     }
     return form;
@@ -589,6 +600,15 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
       return { refused: 'srcLang and at least one tgtLangs are required' };
     }
     if (files.length === 0) return { refused: 'at least one file is required' };
+    // The day the client asks for (issue #160, §2b): a request the admin reads when
+    // setting the delivery date, never a promise. An empty field is no request.
+    const requestedDate =
+      form.requestedDate === undefined || form.requestedDate.trim() === ''
+        ? null
+        : form.requestedDate.trim();
+    if (requestedDate !== null && !isCalendarDate(requestedDate)) {
+      return { refused: 'requestedDate must be a date written YYYY-MM-DD' };
+    }
 
     // A client orders only what its rates price (issue #416, §3b; Louis 2026-12-02).
     // Its page offers nothing else, so this is for a request built by hand or sent
@@ -638,7 +658,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
 
     const order = createOrder(
       db,
-      { clientId: client.id, srcLang, tgtLangs, notes, previousOrderId },
+      { clientId: client.id, srcLang, tgtLangs, notes, previousOrderId, requestedDate },
       { actor },
     );
 
@@ -768,7 +788,10 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     // The price the client's page showed: an approval is consent to it,
     // so a price changed since then is a 409, not an approval
     // (portal-v0-spec.md §2).
-    const { price } = (req.body ?? {}) as { price?: unknown };
+    const { price, deliveryDate } = (req.body ?? {}) as {
+      price?: unknown;
+      deliveryDate?: unknown;
+    };
     if (typeof price !== 'number') {
       return reply.code(400).send({ error: 'price (the price shown) is required' });
     }
@@ -777,6 +800,9 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
         actor: clientActor(client),
         note: 'approved by client',
         seenPrice: price,
+        // The date is part of what is approved (issue #160, §2b). A page that sends none
+        // showed none, so an order that has one since then is a 409 like a changed price.
+        seenDeliveryDate: typeof deliveryDate === 'string' ? deliveryDate : null,
       });
     } catch (err) {
       if (err instanceof InvalidTransitionError || err instanceof OrderPricingError) {
@@ -897,6 +923,10 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
       // deliver form does not promise a notice that only reaches the log. One
       // boolean from the service: no SMTP setting ever goes to the browser.
       sendsEmail: notifications.sendsEmail,
+      // What the pricing form pre-fills when the admin marks the order rush (§2b), and the
+      // largest percentage it accepts: portal-core's, so the page holds no copy of it.
+      defaultRushPercent: getDefaultRushPercent(db),
+      rushPercentMax: RUSH_PERCENT_MAX,
     };
   });
 
@@ -928,13 +958,51 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
       wordCount?: number;
       /** Source file id to confirmed count, for an order a per-file minimum applies to (§4b). */
       fileWordCounts?: unknown;
+      /**
+       * With a word count: the day the admin commits to (issue #160, §2b); `null` or absent
+       * for none. With an approval: the delivery date the admin's page showed.
+       */
+      deliveryDate?: unknown;
+      /** With a word count: the rush surcharge in percent; `null` or absent for none. */
+      rushPercent?: unknown;
     };
     const order = getOrder(db, id);
     if (!order) return reply.code(404).send({ error: 'order not found' });
 
     let updated = order;
+    const pricing = body.wordCount !== undefined || body.fileWordCounts !== undefined;
 
-    if (body.wordCount !== undefined || body.fileWordCounts !== undefined) {
+    // The date and the rush surcharge are terms of a pricing (§2b): checked before anything
+    // is written. A rush surcharge means nothing without a word count to price; a date
+    // without one is only the date an approval says it saw.
+    let deliveryDate: string | null = null;
+    if (body.deliveryDate != null) {
+      if (typeof body.deliveryDate !== 'string' || !isCalendarDate(body.deliveryDate)) {
+        return reply
+          .code(400)
+          .send({ error: 'deliveryDate must be a date written YYYY-MM-DD, or null' });
+      }
+      deliveryDate = body.deliveryDate;
+    }
+    let rushPercent: number | null = null;
+    if (body.rushPercent != null) {
+      if (!isRushPercent(body.rushPercent)) {
+        return reply.code(400).send({ error: RUSH_PERCENT_MESSAGE });
+      }
+      rushPercent = body.rushPercent;
+    }
+    if (!pricing && rushPercent !== null) {
+      return reply
+        .code(400)
+        .send({ error: 'a rush surcharge is set with the word count' });
+    }
+    if (!pricing && body.status === undefined && deliveryDate !== null) {
+      return reply
+        .code(400)
+        .send({ error: 'a delivery date is set with the word count' });
+    }
+
+    if (pricing) {
       try {
         const rates = listRatesForClient(db, order.clientId);
         let wordCount = body.wordCount;
@@ -961,9 +1029,13 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
         } else {
           estimate = estimateOrder(rates, order.srcLang, order.tgtLangs, wordCount!);
         }
-        updated = setWordCountAndPrice(db, id, wordCount!, estimate.total, {
+        // Rush is a percentage on top of the computed total, never a second rate (§2b).
+        const price = priceWithRush(estimate.total, rushPercent);
+        updated = setWordCountAndPrice(db, id, wordCount!, price, {
           actor: adminSessionActor(req),
           fileWordCounts,
+          deliveryDate,
+          rushPercent,
         });
       } catch (err) {
         if (
@@ -985,6 +1057,9 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
           actor: adminSessionActor(req),
           note: typeof body.note === 'string' ? body.note : undefined,
           ...(typeof body.price === 'number' ? { seenPrice: body.price } : {}),
+          // An approval that names the date it saw is held to it; one that names a price
+          // and no date saw none (§2b).
+          ...(body.deliveryDate === undefined ? {} : { seenDeliveryDate: deliveryDate }),
         });
       } catch (err) {
         if (err instanceof InvalidTransitionError || err instanceof OrderPricingError) {
@@ -1083,6 +1158,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
       price: order.price,
       fileWordCounts: perFile ? files.map((f) => f.confirmedWordCount!) : [],
       rates: listRatesForClient(db, order.clientId),
+      rushPercent: order.rushPercent,
     });
     return reply
       .header('content-type', 'text/html; charset=utf-8')
@@ -1097,9 +1173,29 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
           issuedOn: isCalendarDate(String((req.query as { today?: unknown }).today))
             ? String((req.query as { today?: unknown }).today)
             : new Date().toISOString().slice(0, 10),
+          deliveryDate: order.deliveryDate,
           quote,
         }),
       );
+  });
+
+  // The portal's default rush percentage (issue #160, §2b): what the pricing form pre-fills.
+  // Only a default; the percentage an order was priced with is stored on the order.
+  app.get('/api/admin/rush', async () => ({
+    defaultPercent: getDefaultRushPercent(db),
+    maxPercent: RUSH_PERCENT_MAX,
+  }));
+
+  // Body: `{ defaultPercent: <whole percentage> | null }`; null removes the default.
+  app.put('/api/admin/rush', async (req, reply) => {
+    const value = ((req.body ?? {}) as { defaultPercent?: unknown }).defaultPercent;
+    if (value !== null && !isRushPercent(value)) {
+      return reply.code(400).send({ error: RUSH_PERCENT_MESSAGE });
+    }
+    return {
+      defaultPercent: setDefaultRushPercent(db, value),
+      maxPercent: RUSH_PERCENT_MAX,
+    };
   });
 
   // The translator's own due date on an order (issue #179, solo-translator-spec.md D4).

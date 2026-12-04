@@ -79,6 +79,8 @@ shown to the client.**
   needs its own decisions.
 - Keeping the field off every client route means #160 can later decide what the
   client sees, without having to take back a date that clients have already read.
+- #160 is built (portal-v0-spec.md §2b, 2026-12-04): the client's own date is a separate
+  `delivery_date` set with the price, and `due_at` stays the translator's, off every client route.
 
 **D5. The deadline view lists open orders by due date.** "Open" means not
 `delivered` and not `cancelled`. Each order is in one of three groups: overdue

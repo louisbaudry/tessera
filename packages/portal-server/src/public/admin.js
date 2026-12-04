@@ -189,6 +189,48 @@ async function openQuote(orderId) {
   }
 }
 
+/**
+ * The delivery date and rush surcharge the pricing form says (issue #160, portal-v0-spec.md §2b):
+ * no date and no rush unless given. The box decides whether the order is rush, so a percentage
+ * left in the field of an order that is not rush is ignored. The server checks both again.
+ *
+ * @param date the date field's value, `YYYY-MM-DD` or empty
+ * @param rush whether the rush box is ticked
+ * @param percent the percentage field's value
+ * @param max the largest percentage, as the server sent it (portal-core's `RUSH_PERCENT_MAX`;
+ *   the page keeps no copy, so the two cannot disagree)
+ * @returns `{ deliveryDate, rushPercent }`, or `{ error }` for a percentage that is not one
+ */
+function pricingTerms(date, rush, percent, max) {
+  const deliveryDate = date.trim() === '' ? null : date.trim();
+  if (!rush) return { deliveryDate, rushPercent: null };
+  const text = String(percent).trim();
+  const n = /^[0-9]+$/.test(text) ? Number(text) : NaN;
+  if (!Number.isInteger(n) || n < 1 || n > max) {
+    return { error: `A rush surcharge is a whole percentage from 1 to ${max}.` };
+  }
+  return { deliveryDate, rushPercent: n };
+}
+
+/**
+ * What the admin's approval of an order sends: how the client gave it, and the price and the
+ * delivery date this page showed, as the client's own approval carries what theirs showed (§2a,
+ * §2b). A date of `null` says the page showed none.
+ */
+function approvalPayload(order, how) {
+  return { note: how, price: order.price, deliveryDate: order.deliveryDate ?? null };
+}
+
+/** The terms beside a price: the delivery date and any rush surcharge, as escaped text. */
+function termsLine(order) {
+  const parts = [];
+  if (order.deliveryDate != null)
+    parts.push(`Delivery by ${escapeHtml(order.deliveryDate)}`);
+  if (order.rushPercent != null)
+    parts.push(`includes a ${escapeHtml(order.rushPercent)}% rush surcharge`);
+  return parts.join(', ');
+}
+
 async function renderOrderDetail(id) {
   const {
     order,
@@ -199,6 +241,8 @@ async function renderOrderDetail(id) {
     deliveredFiles,
     events,
     sendsEmail,
+    defaultRushPercent,
+    rushPercentMax,
   } = await api(`/api/admin/orders/${id}`);
   // Without mail the notice only reaches the server's log (issue #414). Anything but a plain
   // `true` reads as off: the form must not promise an email it cannot vouch for.
@@ -213,6 +257,21 @@ async function renderOrderDetail(id) {
     <p class="muted">${escapeHtml(order.notes || '')}</p>
 
     <div class="card">
+      ${
+        // The client's wish, shown and never copied into the field: a date is promised only
+        // when the admin types it (§2b).
+        order.requestedDate == null
+          ? ''
+          : `<p>Client asked for delivery by ${escapeHtml(order.requestedDate)}.</p>`
+      }
+      <label for="delivery-date">Delivery date you commit to (optional; shown to the client with the price)</label>
+      <input type="date" id="delivery-date" form="wc-form" value="${escapeHtml(order.deliveryDate ?? '')}" style="width:12rem" />
+      <label><input type="checkbox" id="rush" form="wc-form" style="width:auto"${order.rushPercent == null ? '' : ' checked'} /> Rush: add a surcharge to the price</label>
+      <div id="rush-field"${order.rushPercent == null ? ' hidden' : ''}>
+        <label for="rush-percent">Rush surcharge, percent of the price</label>
+        <input type="number" id="rush-percent" form="wc-form" min="1" max="${escapeHtml(rushPercentMax)}" step="1" value="${escapeHtml(order.rushPercent ?? '')}" style="width:6rem"${order.rushPercent == null ? ' disabled' : ''} />
+      </div>
+      <p class="muted">The date and the surcharge are set with the price when you click Set &amp; price below, and settled once the client approves.</p>
       <label${needsFileWordCounts ? '' : ' for="word-count"'}>Word count</label>
       ${
         needsFileWordCounts
@@ -231,7 +290,7 @@ async function renderOrderDetail(id) {
             : ''
       }</p>`
       }
-      <p>Price: <strong>${money(order.price)}</strong>
+      <p>Price: <strong>${money(order.price)}</strong>${termsLine(order) === '' ? '' : ` (${termsLine(order)})`}
         ${order.price == null ? '' : '<button class="secondary" id="quote" type="button">Quote</button>'}</p>
       <p class="error" role="alert" id="wc-error"></p>
     </div>
@@ -342,7 +401,7 @@ async function renderOrderDetail(id) {
       // client's own approval carries the price theirs showed.
       const approval =
         status === 'approved'
-          ? { note: app.querySelector('#approval-how')?.value ?? '', price: order.price }
+          ? approvalPayload(order, app.querySelector('#approval-how')?.value ?? '')
           : {};
       try {
         await api(`/api/admin/orders/${id}`, {
@@ -357,10 +416,34 @@ async function renderOrderDetail(id) {
     });
   });
 
+  // Marking an order rush pre-fills the portal's default (§2b), and never overwrites a value
+  // the admin already typed.
+  const rushBox = app.querySelector('#rush');
+  const rushPercentInput = app.querySelector('#rush-percent');
+  rushBox.addEventListener('change', () => {
+    app.querySelector('#rush-field').hidden = !rushBox.checked;
+    // Disabled as well as hidden: the browser still validates a hidden field, so a bad
+    // percentage left behind would block an ordinary pricing it cannot even show.
+    rushPercentInput.disabled = !rushBox.checked;
+    if (rushBox.checked && rushPercentInput.value === '' && defaultRushPercent != null) {
+      rushPercentInput.value = String(defaultRushPercent);
+    }
+  });
+
   app.querySelector('#wc-form').addEventListener('submit', async (e) => {
     e.preventDefault();
     const errorEl = app.querySelector('#wc-error');
     errorEl.textContent = '';
+    const terms = pricingTerms(
+      app.querySelector('#delivery-date').value,
+      rushBox.checked,
+      rushPercentInput.value,
+      rushPercentMax,
+    );
+    if (terms.error) {
+      errorEl.textContent = terms.error;
+      return;
+    }
     let payload;
     if (needsFileWordCounts) {
       // A blank is not a zero: a file nobody counted must stop the price (§4b).
@@ -376,6 +459,13 @@ async function renderOrderDetail(id) {
     } else {
       payload = { wordCount: Number(e.target.wordCount.value) };
     }
+    // Every pricing states its terms: none given is none, so a price set without them
+    // leaves the order with no date and no rush (§2b).
+    payload = {
+      ...payload,
+      deliveryDate: terms.deliveryDate,
+      rushPercent: terms.rushPercent,
+    };
     try {
       await api(`/api/admin/orders/${id}`, {
         method: 'PATCH',
@@ -472,6 +562,8 @@ async function renderOrderList() {
       <input id="enter-tgt" type="text" name="tgtLangs" required />
       <label for="enter-files">Files</label>
       <input id="enter-files" type="file" name="files" multiple required />
+      <label for="enter-date">Delivery date the client asked for (optional)</label>
+      <input id="enter-date" type="date" name="requestedDate" style="width:12rem" />
       <label for="enter-notes">Note (optional)</label>
       <textarea id="enter-notes" name="notes" rows="2"></textarea>
       <button type="submit">Enter order</button>
@@ -494,6 +586,8 @@ async function renderOrderList() {
       if (lang.trim() !== '') data.append('tgtLangs', lang.trim());
     }
     if (form.notes.value.trim() !== '') data.append('notes', form.notes.value.trim());
+    if (form.requestedDate.value !== '')
+      data.append('requestedDate', form.requestedDate.value);
     for (const file of form.files.files) data.append('files', file, file.name);
     try {
       // `api` sets the session header and reads the error; the browser sets the form's type.
@@ -730,10 +824,14 @@ async function renderRates(client) {
     : '/api/admin/rates';
   let rates;
   let own = [];
+  // The portal's default rush percentage (issue #160, §2b): the portal's, so shown with the
+  // default rates and never on a client's own.
+  let rush = null;
   try {
     const answer = await api(base);
     rates = client ? answer.effective : answer;
     if (client) own = answer.own;
+    else rush = await api('/api/admin/rush');
   } catch (err) {
     app.innerHTML = `<p class="error" role="alert">${escapeHtml(err.message)}</p>`;
     return;
@@ -783,6 +881,18 @@ async function renderRates(client) {
       <button type="submit">Save rate</button>
       <p class="error" role="alert" id="rate-error"></p>
     </form>
+    ${
+      client
+        ? ''
+        : `<h3>Rush surcharge</h3>
+    <form id="rush-form" class="card" style="max-width:28rem">
+      <label for="rush-default">Default rush surcharge, percent (optional)</label>
+      <input type="number" id="rush-default" name="defaultPercent" min="1" max="${escapeHtml(rush.maxPercent)}" step="1" value="${escapeHtml(rush.defaultPercent ?? '')}" />
+      <p class="muted">Pre-filled when you mark an order rush; you can change it for that order. Leave it empty for no default. An order keeps the percentage it was priced with.</p>
+      <button type="submit">Save default</button>
+      <p class="error" role="alert" id="rush-error"></p>
+    </form>`
+    }
   `;
   wireNav();
   app.querySelectorAll('[data-remove-src]').forEach((btn) => {
@@ -813,6 +923,22 @@ async function renderRates(client) {
       body.minWordsPerFile = Number(f.minWordsPerFile.value);
     try {
       await postJson(base, body);
+      renderRates(client);
+    } catch (err) {
+      errorEl.textContent = err.message;
+    }
+  });
+  app.querySelector('#rush-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const errorEl = app.querySelector('#rush-error');
+    errorEl.textContent = '';
+    const text = e.target.defaultPercent.value.trim();
+    try {
+      await api('/api/admin/rush', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ defaultPercent: text === '' ? null : Number(text) }),
+      });
       renderRates(client);
     } catch (err) {
       errorEl.textContent = err.message;

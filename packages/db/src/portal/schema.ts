@@ -532,6 +532,39 @@ const v14: Migration = {
   },
 };
 
+/**
+ * v15 — a delivery date and a rush surcharge (issue #160, `planning/portal-v0-spec.md` §2b).
+ * `requested_date` is the day the client asked for on the order form; `delivery_date` the day the
+ * admin commits to and `rush_percent` the surcharge applied, both written with the price. All
+ * three are absent on every existing order, so none changes. `rush_setting` is the portal's
+ * default rush percentage, one row at most and **absence-based**: no row is no default. The
+ * range is a frozen literal (`RUSH_PERCENT_MAX` as of this version; `order-delivery.test.ts`
+ * ties it to the constant). No new audit action: the terms an order was priced with go in
+ * `order.priced`.
+ */
+const v15: Migration = {
+  version: 15,
+  description:
+    'translation_order.requested_date, delivery_date, rush_percent and rush_setting (issue #160)',
+  up: (db) => {
+    db.exec(`
+      ALTER TABLE translation_order ADD COLUMN requested_date TEXT
+        CHECK (requested_date IS NULL
+          OR requested_date GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]');
+      ALTER TABLE translation_order ADD COLUMN delivery_date TEXT
+        CHECK (delivery_date IS NULL
+          OR delivery_date GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]');
+      ALTER TABLE translation_order ADD COLUMN rush_percent INTEGER
+        CHECK (rush_percent IS NULL OR rush_percent BETWEEN 1 AND 300);
+
+      CREATE TABLE rush_setting (
+        id              INTEGER PRIMARY KEY CHECK (id = 1),
+        default_percent INTEGER NOT NULL CHECK (default_percent BETWEEN 1 AND 300)
+      );
+    `);
+  },
+};
+
 export const PORTAL_MIGRATIONS: readonly Migration[] = [
   v1,
   v2,
@@ -547,4 +580,5 @@ export const PORTAL_MIGRATIONS: readonly Migration[] = [
   v12,
   v13,
   v14,
+  v15,
 ];

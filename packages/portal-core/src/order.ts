@@ -75,19 +75,43 @@ export function assertCanPrice(status: OrderStatus, currentPrice: number | null)
   );
 }
 
+/** What an order holds that an approval is consent to (portal-v0-spec.md §2, §2b). */
+export interface ApprovableTerms {
+  readonly price: number | null;
+  /** The day the admin committed to, `YYYY-MM-DD`, or `null` for none. */
+  readonly deliveryDate: string | null;
+}
+
+/** What the approver's page showed, as far as the request says. */
+export interface SeenTerms {
+  readonly price?: number;
+  /** The delivery date shown; `null` or absent beside a price means none was shown. */
+  readonly deliveryDate?: string | null;
+}
+
 /**
- * Approval needs a price, and, when the approver says which price it saw
- * (the client does), that price. A mismatch means the order was re-priced
- * after the approver's page loaded: approving it would record consent to
- * a price nobody showed them.
+ * Approval needs a price, and, when the approver says what it saw (the client always does),
+ * that price and that delivery date (issue #160). A mismatch means the order was re-priced or
+ * re-dated after the approver's page loaded: approving it would record consent to terms nobody
+ * showed them. An approver who names a price and no date saw no date, so an order that has one
+ * is a mismatch too. An approval that says nothing of what it saw is held to neither.
+ *
+ * @throws {OrderPricingError} for an order with no price, or terms other than the ones seen.
  */
-export function assertCanApprove(price: number | null, seenPrice?: number): void {
-  if (price === null) {
+export function assertCanApprove(order: ApprovableTerms, seen: SeenTerms = {}): void {
+  if (order.price === null) {
     throw new OrderPricingError('cannot approve an order that has no price yet');
   }
-  if (seenPrice !== undefined && seenPrice !== price) {
+  if (seen.price !== undefined && seen.price !== order.price) {
     throw new OrderPricingError(
-      `the order's price is now ${price}, not the ${seenPrice} shown: reload and approve again`,
+      `the order's price is now ${order.price}, not the ${seen.price} shown: reload and approve again`,
+    );
+  }
+  if (seen.price === undefined && seen.deliveryDate === undefined) return;
+  const shown = seen.deliveryDate ?? null;
+  if (shown !== order.deliveryDate) {
+    throw new OrderPricingError(
+      `the order's delivery date is now ${order.deliveryDate ?? 'not set'}, not the ${shown ?? 'none'} shown: reload and approve again`,
     );
   }
 }

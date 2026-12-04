@@ -11,6 +11,8 @@
 import {
   billableWords,
   estimateOrder,
+  priceWithRush,
+  rushSurcharge,
   type LanguagePairRate,
   type OrderEstimate,
 } from './pricing.js';
@@ -35,6 +37,13 @@ export interface Quote {
   readonly total: number;
   /** The breakdown, or `null` when it does not add up to `total` and the quote is one line. */
   readonly lines: readonly QuoteLine[] | null;
+  /** The order's rush percentage (issue #160), or `null` for an order that is not rush. */
+  readonly rushPercent: number | null;
+  /**
+   * What rush adds, as its own line after `lines`: set only when the lines and this amount add
+   * up to `total`, so `null` whenever `lines` is.
+   */
+  readonly rushAmount: number | null;
 }
 
 /** What a quote is made from: the order as stored, and the client's rates (spec §3a). */
@@ -46,6 +55,8 @@ export interface QuoteInput {
   /** Each source file's confirmed count, when the order was priced per file (§4b); else empty. */
   readonly fileWordCounts: readonly number[];
   readonly rates: readonly LanguagePairRate[];
+  /** The rush percentage the order was priced with (§2b); absent or `null` for none. */
+  readonly rushPercent?: number | null;
 }
 
 /** Prices are compared to the cent: a breakdown off by rounding noise still adds up. */
@@ -58,11 +69,14 @@ const sameAmount = (a: number, b: number) => Math.abs(a - b) < 0.005;
  * @returns The quote; `lines` is `null` when the rates no longer explain the price.
  */
 export function quoteFor(input: QuoteInput): Quote {
+  const rushPercent = input.rushPercent ?? null;
   const base = {
     srcLang: input.srcLang,
     tgtLangs: input.tgtLangs,
     wordCount: input.wordCount,
     total: input.price,
+    rushPercent,
+    rushAmount: null,
   };
   let estimate: OrderEstimate;
   try {
@@ -77,9 +91,14 @@ export function quoteFor(input: QuoteInput): Quote {
     // stands and the breakdown cannot be shown.
     return { ...base, lines: null };
   }
-  if (!sameAmount(estimate.total, input.price)) return { ...base, lines: null };
+  // The lines must explain the stored price together with the rush surcharge, if there is one:
+  // a rush order priced at the plain total is no more explained than a plain one priced higher.
+  if (!sameAmount(priceWithRush(estimate.total, rushPercent), input.price)) {
+    return { ...base, lines: null };
+  }
   return {
     ...base,
+    rushAmount: rushPercent === null ? null : rushSurcharge(estimate.total, rushPercent),
     lines: estimate.lines.map((line) => {
       const billedWords =
         input.fileWordCounts.length > 0
