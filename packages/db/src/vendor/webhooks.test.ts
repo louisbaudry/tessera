@@ -420,7 +420,7 @@ describe('an endpoint’s event filter (issue #206)', () => {
     const log = listEvents(db, { subjectType: 'webhook_endpoint' }).filter((e) =>
       e.action.startsWith('webhook.'),
     );
-    expect(log.map((e) => [e.action, JSON.parse(e.detail)])).toEqual([
+    expect(log.map((e) => [e.action, JSON.parse(e.detail ?? 'null')])).toEqual([
       [
         'webhook.created',
         { host: 'hooks.example.com', events: ['assignment.offered', 'payable.locked'] },
@@ -546,7 +546,7 @@ describe('failed deliveries and sending them again (issue #206)', () => {
     const log = listEvents(db, { subjectType: 'webhook_endpoint' }).filter(
       (e) => e.action === 'webhook.redelivered',
     );
-    expect(log.map((e) => [e.subjectId, JSON.parse(e.detail)])).toEqual([
+    expect(log.map((e) => [e.subjectId, JSON.parse(e.detail ?? 'null')])).toEqual([
       [String(made.id), { count: 1, delivery: id }],
     ]);
   });
@@ -614,7 +614,7 @@ describe('failed deliveries and sending them again (issue #206)', () => {
     const log = listEvents(db, { subjectType: 'webhook_endpoint' }).filter(
       (e) => e.action === 'webhook.redelivered',
     );
-    expect(log.map((e) => JSON.parse(e.detail))).toEqual([{ count: 2 }]);
+    expect(log.map((e) => JSON.parse(e.detail ?? 'null'))).toEqual([{ count: 2 }]);
   });
 
   it('sends a failed row again even when the filter now leaves its event out', () => {
