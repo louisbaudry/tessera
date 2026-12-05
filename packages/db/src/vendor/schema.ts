@@ -21,6 +21,7 @@ import type {
   DeadlineNoticeKind,
   PaymentKind,
   RateTier,
+  WebhookFilterableEvent,
 } from '@cat-tool/vendor-core';
 import type {
   WebhookDeliveryStatus,
@@ -636,6 +637,50 @@ const v11: Migration = {
   },
 };
 
+/** `webhook_endpoint_event.event_type` since v12: `WEBHOOK_FILTERABLE_EVENTS` as of issue #206. */
+const V12_FILTERABLE_EVENTS = [
+  'assignment.offered',
+  'assignment.pool_open',
+  'assignment.claimed',
+  'assignment.accepted',
+  'assignment.declined',
+  'assignment.in_progress',
+  'assignment.delivered',
+  'assignment.reviewed',
+  'assignment.deadline_soon',
+  'assignment.overdue',
+  'payable.locked',
+] as const satisfies readonly WebhookFilterableEvent[];
+
+/** `audit_event.action` since v12: `VENDOR_AUDIT_ACTIONS` as of issue #206. */
+const V12_AUDIT_ACTIONS = [
+  ...V10_AUDIT_ACTIONS,
+  'webhook.events_changed',
+  'webhook.redelivered',
+] as const satisfies readonly VendorAuditAction[];
+
+/**
+ * v12 (issue #206, vendor-spec.md's #206 note): an endpoint's event filter,
+ * **absence-based** (an endpoint with no rows is sent every event, so no existing
+ * endpoint changes). `ping` is not a choice: a test is always sent. `audit_event`
+ * is rebuilt for `webhook.events_changed` and `webhook.redelivered`
+ * (`rebuildTable`, backlog #64).
+ */
+const v12: Migration = {
+  version: 12,
+  description: 'webhook_endpoint_event — an endpoint’s event filter (issue #206)',
+  up: (db) => {
+    db.exec(`
+      CREATE TABLE webhook_endpoint_event (
+        endpoint_id INTEGER NOT NULL REFERENCES webhook_endpoint(id),
+        event_type  TEXT    NOT NULL CHECK (event_type IN (${sqlList(V12_FILTERABLE_EVENTS)})),
+        PRIMARY KEY (endpoint_id, event_type)
+      ) WITHOUT ROWID;
+    `);
+    rebuildTable(db, 'audit_event', auditEventDdl(V12_AUDIT_ACTIONS));
+  },
+};
+
 export const VENDOR_MIGRATIONS: readonly Migration[] = [
   v1,
   v2,
@@ -648,4 +693,5 @@ export const VENDOR_MIGRATIONS: readonly Migration[] = [
   v9,
   v10,
   v11,
+  v12,
 ];

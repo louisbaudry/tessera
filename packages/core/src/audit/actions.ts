@@ -101,6 +101,8 @@ export const VENDOR_AUDIT_ACTIONS = [
   'webhook.reminder_changed',
   'client_pool.changed',
   'client_pool.overridden',
+  'webhook.events_changed',
+  'webhook.redelivered',
 ] as const;
 
 export type ProjectAuditAction = (typeof PROJECT_AUDIT_ACTIONS)[number];
@@ -480,9 +482,10 @@ export interface AuditDetail {
   'payables.exported': { readonly rows: number; readonly sha256: string };
   /**
    * A webhook endpoint was registered or removed (backlog #125). The host only:
-   * the path and query may carry a token, and the secret is never logged.
+   * the path and query may carry a token, and the secret is never logged. A
+   * registration with an event filter names its events (issue #206).
    */
-  'webhook.created': { readonly host: string };
+  'webhook.created': { readonly host: string; readonly events?: readonly string[] };
   'webhook.deleted': { readonly host: string };
   /** The owner's deadline-reminder lead in hours, before and after (backlog #125, issue #155). */
   'webhook.reminder_changed': { readonly from: number; readonly to: number };
@@ -504,6 +507,19 @@ export interface AuditDetail {
     readonly client_id: number;
     readonly vendor_ids: readonly number[];
   };
+  /**
+   * An endpoint's event filter changed (issue #206): the event names before and
+   * after, null for every event. Names from a closed list, nothing personal.
+   */
+  'webhook.events_changed': {
+    readonly from: readonly string[] | null;
+    readonly to: readonly string[] | null;
+  };
+  /**
+   * Failed deliveries were sent again by hand (issue #206): how many, and the
+   * delivery's random id when one row was named. Never a body or a URL.
+   */
+  'webhook.redelivered': { readonly count: number; readonly delivery?: string };
 }
 
 /** An order's price and the word count it was computed from (spec §2.6). */

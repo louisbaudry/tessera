@@ -4499,7 +4499,8 @@ rest of that range:
     delivered, a failing receiver left waiting with its status, removal). Not verified: delivery
     to a real third-party endpoint from a deployment, and a roster with many thousands of queued rows.
   - Not built: the portal's order events, a per-event filter, a manual
-    redelivery of a failed row, extra ports.
+    redelivery of a failed row, extra ports (the filter and redelivery came with issue #206; the
+    rest is #425).
 
 - **#126 · ~~The deadline clock: reminders and overdue notices~~ · DONE — `vendor-core/src/deadline.ts`, `.ctv` schema v7 and `db/src/vendor/deadlines.ts`, the clock in `WebhookDispatcher` and `GET/PUT /api/webhooks/reminders` (`server/src/webhooks.ts`), a reminder field in `web/src/Webhooks.tsx`.**
   The part of issue #155 that needed no further decision; cascading offers stayed out (a time-driven
@@ -4559,7 +4560,7 @@ rest of that range:
   - Verified: 4 + 7 repository tests, 3 route tests (the pool narrows, lists, refusals, a stranger), the pure
     rule's cases. Three existing tests changed on purpose: the `.ctv` `user_version` is now 8 (twice) and the
     project table list gains `portal_client_setting`. Not verified: any screen (none exists).
-  - Not built: cascading offers, reminders to vendors (no channel), a per-event filter (issue #206), a
+  - Not built: cascading offers, reminders to vendors (no channel), a per-event filter (built later, issue #206), a
     badge on the owner's list for a late job.
 - **#156 · ~~A vendor's time off, named in the eligibility read~~ · DONE — `vendor-core/src/eligibility.ts` (`parseTimeOff`, `time_off`), `db/src/vendor/capacity.ts` (`.ctv` v9, `setTimeOff`, `getTimeOff`), `PUT /api/vendor/time-off` and the eligibility read's `deadline` in `server/src/assignments.ts`, `web/src/Capacity.tsx`, `core/src/model/calendar.ts`**
   (2026-11-23; design note: `vendor-spec.md`, the #156 time-off note.) The card's last slice; Louis chose
@@ -4617,6 +4618,31 @@ rest of that range:
     functional test. Not verified: a roster with hundreds of vendors; a real owner reading the figures.
   - Not built, filed as #423: the record per specialty, rework rounds, decline reasons, and a sort or
     filter on an offer screen (none exists).
+
+- **Issue #206 · ~~An event filter per webhook endpoint, and sending a failed delivery again~~ · DONE — `vendor-core/src/webhook-events.ts` (`WEBHOOK_FILTERABLE_EVENTS`, `parseEventFilter`, `filterAllows`), `.ctv` v12 (`webhook_endpoint_event`, two audit actions), `db/src/vendor/webhooks.ts` (`setWebhookEvents`, `listFailedWebhooks`, `redeliverWebhooks`), three routes in `server/src/webhooks.ts`, `web/src/{webhooks.ts,Webhooks.tsx}`**
+  (2026-12-05; design note: `vendor-spec.md`, the issue #206 note, written before the code.) Louis chose
+  this card and TypeScript (asked first). Of its five items, `assignment.overdue` had been built with the
+  deadline clock (#126) and two were filed as #425. What it taught:
+  - **The filter decides at queueing, in the event's transaction, never at sending.** A change applies to
+    events from then on, so a row already queued keeps its retries whatever the owner ticks later, and a
+    redelivery sends what was queued under the rules of its time even if the filter now leaves it out.
+  - **The filter is absence-based, and `ping` is not a choice.** No rows is every event, as before, so no
+    existing endpoint changed and "every event" keeps meaning new ones too; an empty list is refused
+    (remove the endpoint instead). The event list moved to a module the package index exports, so the SPA
+    offers the server's own list rather than a copy (`webhook.ts` re-exports it).
+  - **A redelivery is the same delivery, from the start of its schedule.** Same id and body, attempts from
+    0, due at once, so a receiver that got it after all dedupes it as a retry; the pending ceiling still
+    holds, so "all" requeues what fits and says how many are left, and one row with no room is a 409.
+  - **The screen kept its last list while reloading.** The endpoint list became empty during each reload,
+    which tore down every line and lost what it had just said ("sent again"); seen in Chromium, fixed by
+    keeping the last list read on screen until the next one arrives.
+  - Verified: the filter's parsing in node; the outbox (filtered queueing, a test always sent, a queued
+    row untouched by a change, the log entries, the failed list, a single and an "all" redelivery under the
+    ceiling), with the filter and the attempt reset each seen to fail when removed; the routes through
+    Fastify's `inject`, including a vendor's 403 and another tenant's 404, and the isolation walk; the
+    Webhooks section in Chromium against a real server with a failing fake receiver. Not verified: a real
+    receiver, and a roster with hundreds of failed rows (the list shows the newest 50).
+  - Not built, filed as #425: the portal's order events, ports other than 443.
 
 ### Epic 14 — Tenancy (spec'd 2026-10-23, not started)
 

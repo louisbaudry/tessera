@@ -15,19 +15,26 @@ import {
   fireDeadlineNotices,
   getTenantById,
   getReminderLead,
+  listFailedWebhooks,
   listTenants,
   listWebhookEndpoints,
   nextNoticeAt,
   nextWebhookDue,
   pruneWebhooks,
+  redeliverWebhooks,
   setReminderLead,
+  setWebhookEvents,
   settleWebhook,
   VendorError,
   type openPlatformDb,
   type Tenant,
 } from '@cat-tool/db';
 import type { AuditActor } from '@cat-tool/core';
-import { DEFAULT_REMINDER_LEAD_HOURS, isReminderLead } from '@cat-tool/vendor-core';
+import {
+  DEFAULT_REMINDER_LEAD_HOURS,
+  isReminderLead,
+  parseEventFilter,
+} from '@cat-tool/vendor-core';
 import { validateWebhookUrl } from '@cat-tool/vendor-core/webhook';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 
@@ -254,7 +261,7 @@ export function registerWebhookRoutes(
     }
   });
 
-  app.post<{ Body: { url?: unknown } | undefined }>(
+  app.post<{ Body: { url?: unknown; events?: unknown } | undefined }>(
     '/api/webhooks',
     async (req, reply) => {
       const tenant = deps.tenant(req);
@@ -264,6 +271,8 @@ export function registerWebhookRoutes(
         return reply.code(400).send({ error: 'url must be text' });
       const shape = validateWebhookUrl(url.trim());
       if (!shape.ok) return reply.code(400).send({ error: shape.reason });
+      const filter = parseEventFilter(req.body?.events);
+      if (!filter.ok) return reply.code(400).send({ error: filter.reason });
       // A courtesy at registration: a typo or a private name is refused now, not
       // discovered as six failed deliveries. The address is checked again on
       // every attempt, which is the check that counts.
@@ -281,7 +290,11 @@ export function registerWebhookRoutes(
       }
       const roster = openOrCreateRoster(storageRoot, tenant);
       try {
-        const made = addWebhookEndpoint(roster, { url, actor: deps.sessionActor(req) });
+        const made = addWebhookEndpoint(roster, {
+          url,
+          events: filter.events,
+          actor: deps.sessionActor(req),
+        });
         // The secret is in this response and no other.
         return reply
           .code(201)
@@ -372,4 +385,97 @@ export function registerWebhookRoutes(
     deps.dispatcher.nudge(tenant.id);
     return reply.code(202).send({ queued: true });
   });
+
+  // Which events an endpoint is sent (issue #206): a list, or null for every one.
+  app.put<{ Params: { id: string }; Body: { events?: unknown } | undefined }>(
+    '/api/webhooks/:id/events',
+    async (req, reply) => {
+      const tenant = deps.tenant(req);
+      if (!tenant) return reply.code(403).send(forbidden);
+      const id = idOf(req.params.id);
+      const roster = id === null ? null : openRoster(storageRoot, tenant);
+      if (!roster || id === null)
+        return reply.code(404).send({ error: 'no such webhook' });
+      try {
+        // `events` must be there: an absent field is a mistake, not "every event".
+        if (req.body === undefined || !('events' in req.body)) {
+          return reply
+            .code(400)
+            .send({ error: 'events is a list of event names, or null' });
+        }
+        const filter = parseEventFilter(req.body.events);
+        if (!filter.ok) return reply.code(400).send({ error: filter.reason });
+        const events = setWebhookEvents(roster, {
+          id,
+          events: filter.events,
+          actor: deps.sessionActor(req),
+        });
+        return events === undefined
+          ? reply.code(404).send({ error: 'no such webhook' })
+          : { events };
+      } finally {
+        roster.close();
+      }
+    },
+  );
+
+  // The endpoint's deliveries that failed for good, newest first (issue #206).
+  app.get<{ Params: { id: string } }>('/api/webhooks/:id/failed', async (req, reply) => {
+    const tenant = deps.tenant(req);
+    if (!tenant) return reply.code(403).send(forbidden);
+    const id = idOf(req.params.id);
+    const roster = id === null ? null : openRoster(storageRoot, tenant);
+    if (!roster || id === null) return reply.code(404).send({ error: 'no such webhook' });
+    try {
+      const failed = listFailedWebhooks(roster, id);
+      return failed === null
+        ? reply.code(404).send({ error: 'no such webhook' })
+        : { failed };
+    } finally {
+      roster.close();
+    }
+  });
+
+  // Send failed deliveries again (issue #206): one by its id, or all of them.
+  app.post<{ Params: { id: string }; Body: { delivery?: unknown } | undefined }>(
+    '/api/webhooks/:id/redeliver',
+    async (req, reply) => {
+      const tenant = deps.tenant(req);
+      if (!tenant) return reply.code(403).send(forbidden);
+      const id = idOf(req.params.id);
+      const delivery = req.body?.delivery;
+      if (
+        delivery !== undefined &&
+        (typeof delivery !== 'string' || delivery.length > 64)
+      ) {
+        return reply.code(400).send({ error: 'delivery is a delivery id' });
+      }
+      const roster = id === null ? null : openRoster(storageRoot, tenant);
+      if (!roster || id === null)
+        return reply.code(404).send({ error: 'no such webhook' });
+      let outcome;
+      try {
+        outcome = redeliverWebhooks(roster, {
+          endpointId: id,
+          ...(delivery === undefined ? {} : { deliveryId: delivery }),
+          actor: deps.sessionActor(req),
+        });
+      } finally {
+        roster.close();
+      }
+      switch (outcome.kind) {
+        case 'no-endpoint':
+          return reply.code(404).send({ error: 'no such webhook' });
+        case 'no-delivery':
+          return reply.code(404).send({ error: 'no such failed delivery' });
+        case 'full':
+          return reply
+            .code(409)
+            .send({ error: 'this endpoint’s queue is full: wait for it to drain' });
+        case 'requeued':
+          if (outcome.requeued > 0) deps.dispatcher.nudge(tenant.id);
+          return { requeued: outcome.requeued, left: outcome.left };
+      }
+    },
+  );
 }

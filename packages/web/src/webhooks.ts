@@ -4,9 +4,15 @@
  * check a signature. Pure, so it is proved in node. What is sent, signed and
  * retried is the server's and `vendor-core`'s; nothing here re-derives it.
  */
-import { isReminderLead, MAX_REMINDER_LEAD_HOURS } from '@cat-tool/vendor-core';
+import {
+  isReminderLead,
+  MAX_REMINDER_LEAD_HOURS,
+  WEBHOOK_FILTERABLE_EVENTS,
+  type WebhookEventType,
+  type WebhookFilterableEvent,
+} from '@cat-tool/vendor-core';
 
-import type { WebhookView } from './api.js';
+import type { FailedWebhookView, WebhookView } from './api.js';
 
 /** The most endpoints an owner may register; the server enforces it, this only sets expectations. */
 export const MAX_ENDPOINTS = 3;
@@ -76,4 +82,93 @@ export function leadSummary(hours: number): string {
     return `Reminder ${days === 1 ? '1 day' : `${days} days`} before a deadline`;
   }
   return `Reminder ${hours === 1 ? '1 hour' : `${hours} hours`} before a deadline`;
+}
+
+/** Each event as the owner reads it (issue #206); a new event fails this typecheck until named. */
+export const EVENT_LABELS: Record<WebhookEventType, string> = {
+  'assignment.offered': 'Offered',
+  'assignment.pool_open': 'Posted to the pool',
+  'assignment.claimed': 'Claimed',
+  'assignment.accepted': 'Accepted',
+  'assignment.declined': 'Declined',
+  'assignment.in_progress': 'Started',
+  'assignment.delivered': 'Delivered',
+  'assignment.reviewed': 'Reviewed',
+  'assignment.deadline_soon': 'Deadline coming up',
+  'assignment.overdue': 'Overdue',
+  'payable.locked': 'Payable locked',
+  ping: 'Test',
+};
+
+/** The events an owner can choose among, in the server's order. */
+export const CHOOSABLE_EVENTS: readonly WebhookFilterableEvent[] =
+  WEBHOOK_FILTERABLE_EVENTS;
+
+/** An endpoint's filter in words: "Every event", or "Only: Accepted, Overdue". */
+export function eventsSummary(events: readonly WebhookFilterableEvent[] | null): string {
+  if (events === null) return 'Every event';
+  return `Only: ${events.map((e) => EVENT_LABELS[e]).join(', ')}`;
+}
+
+/** What the owner has ticked: every event (new ones included), or only these. */
+export interface EventChoice {
+  readonly every: boolean;
+  readonly chosen: ReadonlySet<WebhookFilterableEvent>;
+}
+
+/** The choice an endpoint's stored filter starts the form at. */
+export function choiceFrom(
+  events: readonly WebhookFilterableEvent[] | null,
+): EventChoice {
+  return { every: events === null, chosen: new Set(events ?? []) };
+}
+
+/** Why the choice cannot be saved, or null. The server checks it again. */
+export function choiceProblem(choice: EventChoice): string | null {
+  if (!choice.every && choice.chosen.size === 0) {
+    return 'Choose at least one event, or remove the address to stop them all.';
+  }
+  return null;
+}
+
+/** What is sent to the server for a choice: null for every event, else the list in order. */
+export function eventsToSave(choice: EventChoice): WebhookFilterableEvent[] | null {
+  if (choice.every) return null;
+  return CHOOSABLE_EVENTS.filter((e) => choice.chosen.has(e));
+}
+
+/**
+ * A failed delivery in a line, without its time (the screen formats that):
+ * "Accepted, assignment 12: 6 attempts, last answer 503" or "Test: 1 attempt, timeout".
+ */
+export function failedLine(
+  f: Pick<
+    FailedWebhookView,
+    'eventType' | 'assignmentId' | 'attempts' | 'lastStatus' | 'lastError'
+  >,
+): string {
+  const what =
+    f.assignmentId === null
+      ? EVENT_LABELS[f.eventType]
+      : `${EVENT_LABELS[f.eventType]}, assignment ${f.assignmentId}`;
+  const tries =
+    f.attempts === 0
+      ? 'not sent: the queue was full'
+      : plural(f.attempts, 'attempt', 'attempts');
+  const why =
+    f.lastStatus !== null
+      ? `last answer ${f.lastStatus}`
+      : f.lastError !== null && f.attempts > 0
+        ? f.lastError
+        : null;
+  return `${what}: ${tries}${why ? `, ${why}` : ''}`;
+}
+
+/** What a redelivery did, in words. */
+export function redeliveredNote(r: { requeued: number; left: number }): string {
+  if (r.requeued === 0 && r.left === 0) return 'Nothing to send again';
+  const sent = `${plural(r.requeued, 'delivery', 'deliveries')} sent again`;
+  return r.left === 0
+    ? sent
+    : `${sent}; ${r.left.toLocaleString()} left until the queue drains`;
 }

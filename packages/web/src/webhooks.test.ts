@@ -1,7 +1,15 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  choiceFrom,
+  choiceProblem,
+  CHOOSABLE_EVENTS,
   deliverySummary,
+  EVENT_LABELS,
+  eventsSummary,
+  eventsToSave,
+  failedLine,
+  redeliveredNote,
   lastAnswer,
   leadProblem,
   leadSummary,
@@ -73,5 +81,80 @@ describe('leadSummary', () => {
     expect(leadSummary(24)).toBe('Reminder 1 day before a deadline');
     expect(leadSummary(72)).toBe('Reminder 3 days before a deadline');
     expect(leadSummary(36)).toBe('Reminder 36 hours before a deadline');
+  });
+});
+
+describe('the event filter in words and back (issue #206)', () => {
+  it('names every choosable event, and the test', () => {
+    expect(CHOOSABLE_EVENTS).not.toContain('ping');
+    for (const e of CHOOSABLE_EVENTS) expect(EVENT_LABELS[e]).toBeTruthy();
+    expect(EVENT_LABELS.ping).toBe('Test');
+  });
+
+  it('says every event, or which ones', () => {
+    expect(eventsSummary(null)).toBe('Every event');
+    expect(eventsSummary(['assignment.accepted', 'assignment.overdue'])).toBe(
+      'Only: Accepted, Overdue',
+    );
+  });
+
+  it('round-trips a stored filter through the form, in the server’s order', () => {
+    expect(eventsToSave(choiceFrom(null))).toBeNull();
+    const choice = choiceFrom(['payable.locked']);
+    expect(choice.every).toBe(false);
+    const more = {
+      every: false,
+      chosen: new Set([...choice.chosen, 'assignment.offered' as const]),
+    };
+    expect(eventsToSave(more)).toEqual(['assignment.offered', 'payable.locked']);
+  });
+
+  it('refuses only an empty list', () => {
+    expect(choiceProblem({ every: false, chosen: new Set() })).toMatch(/at least one/);
+    expect(choiceProblem({ every: true, chosen: new Set() })).toBeNull();
+    expect(choiceProblem(choiceFrom(['payable.locked']))).toBeNull();
+  });
+});
+
+describe('failed deliveries in words (issue #206)', () => {
+  it('names the event, the job, the attempts and the last answer', () => {
+    expect(
+      failedLine({
+        eventType: 'assignment.accepted',
+        assignmentId: 12,
+        attempts: 6,
+        lastStatus: 503,
+        lastError: 'http',
+      }),
+    ).toBe('Accepted, assignment 12: 6 attempts, last answer 503');
+    expect(
+      failedLine({
+        eventType: 'ping',
+        assignmentId: null,
+        attempts: 1,
+        lastStatus: null,
+        lastError: 'timeout',
+      }),
+    ).toBe('Test: 1 attempt, timeout');
+  });
+
+  it('says a row refused by a full queue was never sent', () => {
+    expect(
+      failedLine({
+        eventType: 'payable.locked',
+        assignmentId: 3,
+        attempts: 0,
+        lastStatus: null,
+        lastError: 'queue full',
+      }),
+    ).toBe('Payable locked, assignment 3: not sent: the queue was full');
+  });
+
+  it('says what a redelivery did', () => {
+    expect(redeliveredNote({ requeued: 0, left: 0 })).toBe('Nothing to send again');
+    expect(redeliveredNote({ requeued: 1, left: 0 })).toBe('1 delivery sent again');
+    expect(redeliveredNote({ requeued: 2, left: 3 })).toBe(
+      '2 deliveries sent again; 3 left until the queue drains',
+    );
   });
 });
