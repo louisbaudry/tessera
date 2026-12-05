@@ -3,7 +3,9 @@
  * (vendor-spec.md decision 10 and its #120 note). The words priced are the
  * analysis frozen at the offer (#49b) and the rates those of the offer's date
  * (#46), so the amount is already immutable; locking stores the computation
- * and its lines, in the delivery's own transaction, immutable by trigger.
+ * and its lines, in the delivery's own transaction, immutable by trigger. The
+ * project's blocking QA findings at that moment are fixed the same way, for the
+ * vendor's record (issue #197).
  */
 
 import { RATE_TIERS, type RateTier } from '@cat-tool/vendor-core';
@@ -33,6 +35,13 @@ export interface DeliverOptions extends VendorMove {
    * cannot be read any more: the job is delivered all the same, with no payable.
    */
   readonly pair: LanguagePair | null;
+  /**
+   * The project's blocking QA findings as the vendor delivers (`countBlockingQa`), or
+   * null when they could not be counted (QA deferred and out of date, or the project
+   * unreadable). Stored with the delivery for the vendor's record; null stores nothing,
+   * so the job is outside that sample rather than counted as clean.
+   */
+  readonly blockingQa?: number | null;
 }
 
 /**
@@ -46,12 +55,26 @@ export function deliverAssignment(
   db: Database.Database,
   options: DeliverOptions,
 ): Assignment {
-  const { pair, ...move } = options;
+  const { pair, blockingQa, ...move } = options;
+  if (
+    blockingQa !== undefined &&
+    blockingQa !== null &&
+    (!Number.isSafeInteger(blockingQa) || blockingQa < 0)
+  ) {
+    throw new VendorError('blockingQa must be a count');
+  }
   return moveAssignment(db, {
     ...move,
     to: 'delivered',
     by: 'vendor',
-    afterMove: (tx, moved, at) => lockPayable(tx, moved, pair, at),
+    afterMove: (tx, moved, at) => {
+      lockPayable(tx, moved, pair, at);
+      if (blockingQa !== undefined && blockingQa !== null) {
+        tx.prepare(
+          'INSERT INTO assignment_delivery_qa (assignment_id, blocking, counted_at) VALUES (?, ?, ?)',
+        ).run(moved.id, blockingQa, at);
+      }
+    },
   });
 }
 

@@ -1900,3 +1900,25 @@ button.chip-button:hover {
   align-items: center;
   gap: 0.4rem;
 }
+
+/* A vendor's name stays on one line beside a record that grew a third count (issue #197). */
+.list li:has(> .record) > span:first-child {
+  white-space: nowrap;
+}
+
+/* The record per language pair under a vendor on the roster (issue #197): folded by default,
+   so the roster stays one line a vendor, and left-aligned once opened so the lines read. */
+.list li .record-pairs {
+  margin-top: 0.3rem;
+}
+.list li .record-pairs ul {
+  margin: 0.3rem 0 0;
+  padding: 0;
+  list-style: none;
+  text-align: left;
+}
+.list li .record-pairs li {
+  display: block;
+  padding: 0.2rem 0;
+  border-bottom: none;
+}

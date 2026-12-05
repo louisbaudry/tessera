@@ -24,6 +24,7 @@ import type {
   InvitationStatus,
   PaymentStatus,
   RateTier,
+  RecordByPair,
   VendorRecord,
 } from '@cat-tool/vendor-core';
 
@@ -228,6 +229,8 @@ export interface RosterVendor {
 /** A roster entry with the vendor's record: counts with their sample sizes, never a score (#123). */
 export interface RosterEntry extends RosterVendor {
   readonly record: VendorRecord;
+  /** The same record per language pair frozen at offer, and what no pair covers (issue #197). */
+  readonly recordByPair: RecordByPair;
 }
 
 /** A registered webhook endpoint: its host and what has become of what was sent to it. */

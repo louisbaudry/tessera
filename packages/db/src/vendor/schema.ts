@@ -599,6 +599,43 @@ const v10: Migration = {
   },
 };
 
+/**
+ * v11 (issue #197): the rest of the vendor record. An assignment keeps the language
+ * pair it was offered in (primary subtags), both or neither and never changed once
+ * written, as the analysis is frozen at offer: the project file can change or go. A
+ * job's blocking QA findings at delivery go in `assignment_delivery_qa`, written in the
+ * delivery's own transaction and immutable by trigger, as the payable is. Older jobs
+ * keep null pairs and no QA row: the record leaves them out of those samples.
+ */
+const v11: Migration = {
+  version: 11,
+  description: 'the pair frozen at offer and the QA count at delivery (issue #197)',
+  up: (db) => {
+    db.exec(`
+      ALTER TABLE assignment ADD COLUMN src_lang TEXT;
+      ALTER TABLE assignment ADD COLUMN tgt_lang TEXT;
+
+      CREATE TRIGGER assignment_pair_whole BEFORE INSERT ON assignment
+      WHEN (NEW.src_lang IS NULL) != (NEW.tgt_lang IS NULL)
+        OR NEW.src_lang = '' OR NEW.tgt_lang = ''
+      BEGIN SELECT RAISE(ABORT, 'an assignment has both languages of its pair or neither'); END;
+      CREATE TRIGGER assignment_pair_frozen BEFORE UPDATE ON assignment
+      WHEN NEW.src_lang IS NOT OLD.src_lang OR NEW.tgt_lang IS NOT OLD.tgt_lang
+      BEGIN SELECT RAISE(ABORT, 'an assignment''s pair is frozen at offer'); END;
+
+      CREATE TABLE assignment_delivery_qa (
+        assignment_id INTEGER PRIMARY KEY REFERENCES assignment(id),
+        blocking      INTEGER NOT NULL CHECK (blocking >= 0),
+        counted_at    TEXT    NOT NULL
+      );
+      CREATE TRIGGER assignment_delivery_qa_no_update BEFORE UPDATE ON assignment_delivery_qa
+      BEGIN SELECT RAISE(ABORT, 'assignment_delivery_qa is fixed at delivery'); END;
+      CREATE TRIGGER assignment_delivery_qa_no_delete BEFORE DELETE ON assignment_delivery_qa
+      BEGIN SELECT RAISE(ABORT, 'assignment_delivery_qa is fixed at delivery'); END;
+    `);
+  },
+};
+
 export const VENDOR_MIGRATIONS: readonly Migration[] = [
   v1,
   v2,
@@ -610,4 +647,5 @@ export const VENDOR_MIGRATIONS: readonly Migration[] = [
   v8,
   v9,
   v10,
+  v11,
 ];

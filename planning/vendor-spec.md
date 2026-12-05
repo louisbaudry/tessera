@@ -997,6 +997,41 @@ scorecard of decision 6's deferred "scoring" is, in its first slice:
   the hashed audit `detail`). A sort or filter "when offering" waits on there being an owner-side
   offer screen at all: offers are made by the API today.
 
+**Implementation note (issue #197), written before the code (2026-12-05).** The second slice of
+the record, scoped by Louis: the record per language pair, and blocking QA findings per thousand
+words. Stack: TypeScript (asked, 2026-12-05: a count over a few hundred rows has nothing for Wasm to
+speed up). The #123 rules hold unchanged: counts with their samples, read when asked, advisory only.
+
+- **The pair is frozen on the assignment at offer** (`.ctv` v11, `assignment.src_lang`/`tgt_lang`),
+  as the tier analysis is (#116): the project file can be renamed, deleted or changed, and the record
+  must not move with it. It is stored as primary subtags, lower-case (`primarySubtag`), the form the
+  rate card and the eligibility read already match on, so `en-GB → fr` and `en-US → fr` are one pair.
+  Both or neither, never changed once written (a trigger). A repost after a decline copies it. Jobs
+  offered before v11 have none: they stay in the vendor's totals and in no pair's line, and the screen
+  says how many such jobs there are rather than guessing a pair from a project that may be gone.
+- **Blocking findings are counted at delivery, not at review.** The card said "read at review time",
+  but review is gated on there being no blocking issue (#51), so at review the count is always 0:
+  a PM fixes or dismisses each one first. The figure that says something about the vendor's work is
+  what they handed over: `countBlockingQa` read from the project when the vendor delivers, stored in
+  `assignment_delivery_qa` (immutable by trigger) in the delivery's own transaction, as the payable is.
+  A dismissed finding was a person's ruling that it was not an error, so it is not counted, then or
+  later. A project whose QA is deferred and out of date (`QaStaleError`, issue #361), or that cannot
+  be read, gets no row: that job is outside the QA sample, never counted as 0.
+- **Per thousand words, always beside its counts.** The words are the job's frozen analysis (the
+  words the vendor was paid for); a job with no analysis is outside the sample. The screen shows
+  "3 blocking findings in 12,400 words (4 jobs)", and the rate per thousand only next to those counts.
+  The finding is the project's, not strictly the vendor's: a project shared by two jobs, or an
+  error the source already carried, shows up here too. That is one more reason the figure informs a
+  person and decides nothing.
+- **Where it shows:** the Roster lists, under each vendor, a line per pair they have answered an offer
+  in; `GET /api/vendors` carries `recordByPair`; the eligibility read gives each candidate their record
+  in the project's pair (`pairRecord`), since that read is where an owner asks who to offer a job to.
+  Still owner-only.
+- **Not built, filed as issue #423:** the record per specialty (a project has no specialty; the owner
+  types one only in the eligibility read, so it would have to be named at offer), rework rounds (no
+  state sends a delivered job back yet), decline reasons, and a sort or filter on an offer screen
+  (there is none).
+
 **Implementation note (#124, issue #190 part 2), written before the code (2026-10-09).** Whether a
 vendor editing a project sees the editor's Resources panel (backlog #114), decided by Louis:
 

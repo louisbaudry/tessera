@@ -33,6 +33,7 @@ import {
   addVendor,
   ClientPoolError,
   claimAssignment,
+  countBlockingQa,
   createDirectOffer,
   declineAssignment,
   deliverAssignment,
@@ -62,7 +63,7 @@ import {
   listClientPools,
   setClientPool,
   listVendors,
-  vendorRecords,
+  vendorRecordRows,
   previewSource,
   type openPlatformDb,
   openProjectDb,
@@ -104,6 +105,8 @@ import {
   ledgerCsv,
   totalsByCurrency,
   vendorRecord,
+  vendorRecordByPair,
+  vendorRecordInPair,
   type PaymentStatus,
   type RateTier,
   type TierWords,
@@ -155,13 +158,27 @@ function readPreview(path: string) {
   }
 }
 
-/** The project's language pair, or null if the project is gone (a delivery is not refused for that). */
-function readPair(path: string): { src: string; tgt: string } | null {
-  if (!existsSync(path)) return null;
+/**
+ * What a delivery reads from its project: the language pair the payable is priced in, and
+ * the blocking QA findings the vendor hands over (issue #197). Either is null when it cannot
+ * be read: the project is gone, or its QA is deferred and out of date (`QaStaleError`). A
+ * delivery is never refused for that; the job is then outside the record's QA sample.
+ */
+function readDelivery(path: string): {
+  pair: { src: string; tgt: string } | null;
+  blockingQa: number | null;
+} {
+  if (!existsSync(path)) return { pair: null, blockingQa: null };
   const project = openProjectDb(path);
   try {
     const meta = getProject(project);
-    return meta ? { src: meta.srcLang, tgt: meta.tgtLang } : null;
+    let blockingQa: number | null = null;
+    try {
+      blockingQa = countBlockingQa(project);
+    } catch (err) {
+      if (!(err instanceof QaStaleError)) throw err;
+    }
+    return { pair: meta ? { src: meta.srcLang, tgt: meta.tgtLang } : null, blockingQa };
   } finally {
     project.close();
   }
@@ -391,6 +408,8 @@ export function registerAssignmentRoutes(
         // The project's words by tier as they stand now, frozen with the offer
         // (backlog #116): a tier cannot be read from a segment later.
         analysis: await analyseProject(projectPath(storageRoot, tenant, project)),
+        // The pair too, for the vendor's record per pair (issue #197).
+        pair: job.pair,
         actor: deps.sessionActor(req),
         clientPool: {
           portalClientId: job.portalClientId,
@@ -1025,17 +1044,20 @@ export function registerAssignmentRoutes(
     const roster = ownRoster(req);
     if (!roster) return { vendors: [] };
     try {
-      const records = vendorRecords(roster);
+      const rows = vendorRecordRows(roster);
       return {
         vendors: listVendors(roster).map((v) => {
           const p = getProfile(roster, v.id)!;
+          const held = rows.get(v.id) ?? [];
           return {
             accountId: p.accountId,
             displayName: p.displayName,
             languages: p.languages,
             specialties: p.specialties,
-            // Counts with their sample sizes, never a score (vendor-spec.md, #123 note).
-            record: records.get(v.id) ?? vendorRecord([]),
+            // Counts with their sample sizes, never a score (vendor-spec.md, #123 and
+            // #197 notes); per pair as frozen at offer, with what no pair covers.
+            record: vendorRecord(held),
+            recordByPair: vendorRecordByPair(held),
           };
         }),
       };
@@ -1079,10 +1101,14 @@ export function registerAssignmentRoutes(
       const fits = roster
         ? assessRoster(roster, { ...pair, specialty, window }, { portalClientId })
         : [];
+      const rows = roster ? vendorRecordRows(roster) : new Map();
       roster?.close();
       const view = (f: (typeof fits)[number]) => ({
         accountId: f.accountId,
         displayName: f.displayName,
+        // Their record in this project's pair (issue #197): advice beside the fit, which
+        // filters and sorts nothing (vendor-spec.md, the #123 and #197 notes).
+        pairRecord: vendorRecordInPair(rows.get(f.vendorId) ?? [], pair),
       });
       return {
         pair,
@@ -1369,14 +1395,15 @@ export function registerAssignmentRoutes(
   vendorMove('accept', acceptAssignment);
   vendorMove('decline', declineAssignment);
   vendorMove('start', startAssignment);
-  // Delivering locks the payable (#120), which is priced per the project's pair. The
-  // project is read only for the job's own vendor: anyone else is refused by the move.
+  // Delivering locks the payable (#120), which is priced per the project's pair, and fixes
+  // the project's blocking QA findings for the vendor's record (issue #197). The project is
+  // read only for the job's own vendor: anyone else is refused by the move.
   vendorMove('deliver', (roster, o, tenant) => {
     const current = getAssignment(roster, o.assignmentId);
-    const pair =
+    const read =
       current && current.vendorId === o.vendorId
-        ? readPair(projectPath(storageRoot, tenant, current.projectName))
-        : null;
-    return deliverAssignment(roster, { ...o, pair });
+        ? readDelivery(projectPath(storageRoot, tenant, current.projectName))
+        : { pair: null, blockingQa: null };
+    return deliverAssignment(roster, { ...o, ...read });
   });
 }

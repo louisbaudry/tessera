@@ -1,15 +1,19 @@
 /**
  * What the roster says about a vendor's record (backlog #123; `vendor-spec.md`, its
- * #123 note): the counts in words, each with the number it is out of. Never a
+ * #123 and #197 notes): the counts in words, each with the number it is out of. Never a
  * percentage on its own and never one figure for the person: a rate without its
  * sample is what this screen must not show, and nothing here ranks anyone. The
  * counting is `vendor-core`'s; this is only how a count reads.
  */
-import type { VendorRecord } from '@cat-tool/vendor-core';
+import {
+  blockingPerThousandWords,
+  type RecordPair,
+  type VendorRecord,
+} from '@cat-tool/vendor-core';
 
 /** Said once beside the figures: they inform a person's choice, they never make it. */
 export const RECORD_CAVEAT =
-  'Counted from each job’s history. Small numbers say little, and a hard file or a tight deadline is not a bad vendor. Nothing here ranks or excludes anyone.';
+  'Counted from each job’s history. Small numbers say little, and a hard file, a tight deadline or a QA finding the source already carried is not a bad vendor. Nothing here ranks or excludes anyone.';
 
 const plural = (n: number, one: string, many: string): string =>
   `${n.toLocaleString()} ${n === 1 ? one : many}`;
@@ -32,4 +36,35 @@ export function onTimeLabel(record: VendorRecord): string {
   const base = `On time ${record.onTime.toLocaleString()} of ${plural(record.timed, 'delivery', 'deliveries')} with a deadline`;
   const untimed = record.delivered - record.timed;
   return untimed === 0 ? base : `${base} (${untimed.toLocaleString()} without one)`;
+}
+
+/**
+ * "2 blocking QA findings in 12,400 words over 3 deliveries (0.16 per 1,000 words)", or
+ * null when nothing was delivered (the on-time label already says so). The rate per
+ * thousand words is only ever printed after the counts it comes from (issue #197).
+ */
+export function qaLabel(record: VendorRecord): string | null {
+  if (record.delivered === 0) return null;
+  if (record.qaJobs === 0) return 'No QA count from a delivery yet';
+  const rate = blockingPerThousandWords(record)!;
+  const perThousand = rate.toLocaleString(undefined, { maximumFractionDigits: 2 });
+  return (
+    `${plural(record.qaBlocking, 'blocking QA finding', 'blocking QA findings')} in ` +
+    `${plural(record.qaWords, 'word', 'words')} over ` +
+    `${plural(record.qaJobs, 'delivery', 'deliveries')} (${perThousand} per 1,000 words)`
+  );
+}
+
+/** A pair as the roster names it: "en → de". */
+export function pairLabel(pair: RecordPair): string {
+  return `${pair.src} \u2192 ${pair.tgt}`;
+}
+
+/**
+ * What the pair lines leave out, or null when they leave out nothing: offers answered
+ * before the pair was recorded with each job (issue #197), which are in the totals above.
+ */
+export function unpairedLabel(unpaired: number): string | null {
+  if (unpaired === 0) return null;
+  return `${plural(unpaired, 'offer', 'offers')} answered before the pair was recorded, in the totals only`;
 }
