@@ -809,6 +809,14 @@ describe('a vendor’s capacity (#54)', () => {
 });
 
 /** Takes assignment #1 the rest of the way to `delivered`, as bob, through the routes. */
+/** The words of an assignment's frozen analysis, from the owner's view of it. */
+function analysedWords(res: { json: () => unknown }): number {
+  const { assignment } = res.json() as {
+    assignment: { analysis: { words: Record<string, number> } | null };
+  };
+  return Object.values(assignment.analysis?.words ?? {}).reduce((n, w) => n + w, 0);
+}
+
 async function deliveredByBob(): Promise<void> {
   const b = await login('bob');
   for (const verb of ['accept', 'start', 'deliver']) {
@@ -1031,12 +1039,18 @@ describe('the owner’s roster', () => {
     const { vendors } = (await vendorsOf(a)).json<{
       vendors: Array<{ accountId: number; record: Record<string, number> }>;
     }>();
+    const jobWords = analysedWords(await get(a, 1));
+    expect(jobWords).toBeGreaterThan(0);
     expect(vendors.find((v) => v.accountId === bob.id)!.record).toEqual({
       answered: 3,
       accepted: 2,
       timed: 2,
       onTime: 1,
       delivered: 2,
+      // Delivered with no blocking finding, over the words frozen at offer (issue #197).
+      qaJobs: 2,
+      qaBlocking: 0,
+      qaWords: jobWords * 2,
     });
     // A vendor nobody has offered anything has the empty record, not a missing one.
     expect(vendors.find((v) => v.accountId === carol.id)!.record).toEqual({
@@ -1045,6 +1059,9 @@ describe('the owner’s roster', () => {
       timed: 0,
       onTime: 0,
       delivered: 0,
+      qaJobs: 0,
+      qaBlocking: 0,
+      qaWords: 0,
     });
     for (const v of vendors) expect(Object.keys(v.record)).not.toContain('score');
   });
@@ -1300,6 +1317,100 @@ describe('reconciling grants with the roster', () => {
       (await app.inject({ method: 'POST', url: '/api/assignments/reconcile' }))
         .statusCode,
     ).toBe(401);
+  });
+});
+
+describe('the rest of the vendor record (issue #197)', () => {
+  type Listed = {
+    vendors: Array<{
+      accountId: number;
+      record: Record<string, number>;
+      recordByPair: {
+        pairs: Array<{
+          pair: { src: string; tgt: string };
+          record: Record<string, number>;
+        }>;
+        unpaired: number;
+      };
+    }>;
+  };
+  const listed = (token: string) =>
+    app.inject({ method: 'GET', url: '/api/vendors', headers: as(token) });
+  const bobOf = async (a: string) =>
+    (await listed(a)).json<Listed>().vendors.find((v) => v.accountId === bob.id)!;
+
+  it('freezes the project’s pair on the offer and lists the record under it', async () => {
+    const a = await aliceWithProject();
+    expect((await post(a, offerBody())).statusCode).toBe(201);
+    const b = await login('bob');
+    expect((await act(b, 1, 'accept')).statusCode).toBe(200);
+    const { recordByPair } = await bobOf(a);
+    expect(recordByPair.unpaired).toBe(0);
+    expect(recordByPair.pairs).toHaveLength(1);
+    expect(recordByPair.pairs[0]).toMatchObject({
+      pair: { src: 'en', tgt: 'de' },
+      record: { answered: 1, accepted: 1 },
+    });
+  });
+
+  it('counts the project’s blocking findings when the vendor delivers, not after review', async () => {
+    const a = await aliceWithProject();
+    expect((await post(a, offerBody())).statusCode).toBe(201);
+    const segmentId = blockProject();
+    await deliveredByBob();
+    // The PM dismisses the finding to review: the record keeps what was handed over.
+    const project = openProjectDb(
+      projectPath(config.storageRoot, tenantOf(config, alice), 'job'),
+    );
+    try {
+      dismissQaIssue(project, { segmentId, rule: 'tag.missing' }, { actor: SETUP });
+    } finally {
+      project.close();
+    }
+    expect((await review(a, 1)).statusCode).toBe(200);
+    const words = analysedWords(await get(a, 1));
+    expect((await bobOf(a)).record).toMatchObject({
+      qaJobs: 1,
+      qaBlocking: 1,
+      qaWords: words,
+    });
+  });
+
+  it('counts nothing for a delivery whose project’s QA is deferred and out of date', async () => {
+    const a = await aliceWithProject();
+    expect((await post(a, offerBody())).statusCode).toBe(201);
+    const project = openProjectDb(
+      projectPath(config.storageRoot, tenantOf(config, alice), 'job'),
+    );
+    try {
+      setQaDeferred(project, true, SETUP);
+      noteQaDeferredEdit(project);
+    } finally {
+      project.close();
+    }
+    await deliveredByBob();
+    expect((await bobOf(a)).record).toMatchObject({ delivered: 1, qaJobs: 0 });
+  });
+
+  it('gives each candidate their record in the project’s pair in the eligibility read', async () => {
+    const a = await aliceWithProject();
+    expect((await post(a, offerBody())).statusCode).toBe(201);
+    expect((await act(await login('bob'), 1, 'decline')).statusCode).toBe(200);
+    const res = await app.inject({
+      method: 'GET',
+      url: '/api/vendors/eligibility?project=job',
+      headers: as(a),
+    });
+    type Fit = { accountId: number; pairRecord: Record<string, number> };
+    const body = res.json<{ eligible: Fit[]; excluded: Fit[] }>();
+    const everyone = [...body.eligible, ...body.excluded];
+    expect(everyone.find((f) => f.accountId === bob.id)!.pairRecord).toMatchObject({
+      answered: 1,
+      accepted: 0,
+    });
+    expect(everyone.find((f) => f.accountId === carol.id)!.pairRecord).toMatchObject({
+      answered: 0,
+    });
   });
 });
 

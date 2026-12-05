@@ -1,7 +1,13 @@
 import type { VendorRecord } from '@cat-tool/vendor-core';
 import { describe, expect, it } from 'vitest';
 
-import { acceptanceLabel, onTimeLabel } from './vendor-record.js';
+import {
+  acceptanceLabel,
+  onTimeLabel,
+  pairLabel,
+  qaLabel,
+  unpairedLabel,
+} from './vendor-record.js';
 
 const record = (over: Partial<VendorRecord> = {}): VendorRecord => ({
   answered: 0,
@@ -9,6 +15,9 @@ const record = (over: Partial<VendorRecord> = {}): VendorRecord => ({
   timed: 0,
   onTime: 0,
   delivered: 0,
+  qaJobs: 0,
+  qaBlocking: 0,
+  qaWords: 0,
   ...over,
 });
 
@@ -54,6 +63,42 @@ describe('onTimeLabel', () => {
   it('names the deliveries left out of the sample', () => {
     expect(onTimeLabel(record({ delivered: 5, timed: 4, onTime: 4 }))).toBe(
       'On time 4 of 4 deliveries with a deadline (1 without one)',
+    );
+  });
+});
+
+describe('qaLabel (issue #197)', () => {
+  it('says nothing when nothing was delivered, and says so when nothing was counted', () => {
+    expect(qaLabel(record())).toBeNull();
+    expect(qaLabel(record({ delivered: 2 }))).toBe('No QA count from a delivery yet');
+  });
+
+  it('gives the counts first and the rate per thousand words after them, never a percentage', () => {
+    const label = qaLabel(
+      record({ delivered: 4, qaJobs: 3, qaBlocking: 2, qaWords: 12400 }),
+    )!;
+    expect(label).toBe(
+      `2 blocking QA findings in ${(12400).toLocaleString()} words over 3 deliveries (${(0.16).toLocaleString()} per 1,000 words)`,
+    );
+    expect(label).not.toContain('%');
+  });
+
+  it('reads a clean sample as zero findings, with its size', () => {
+    expect(
+      qaLabel(record({ delivered: 1, qaJobs: 1, qaBlocking: 0, qaWords: 500 })),
+    ).toBe('0 blocking QA findings in 500 words over 1 delivery (0 per 1,000 words)');
+  });
+});
+
+describe('pairLabel and unpairedLabel (issue #197)', () => {
+  it('names a pair by its subtags', () => {
+    expect(pairLabel({ src: 'en', tgt: 'de' })).toBe('en \u2192 de');
+  });
+
+  it('says what the pair lines leave out, and nothing when they leave out nothing', () => {
+    expect(unpairedLabel(0)).toBeNull();
+    expect(unpairedLabel(1)).toBe(
+      '1 offer answered before the pair was recorded, in the totals only',
     );
   });
 });

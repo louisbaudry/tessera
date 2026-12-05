@@ -625,12 +625,16 @@ Epic 9 (`planning/vendor-spec.md`): `vendor-core` is the headless domain
   absence-based allowlist (`client_pool_member`, `.ctv` v8): no rows is no
   restriction, and a wrong client id simply matches none. Both are inputs to the
   advisory eligibility read, not gates.
-- **A vendor's record is two counts over the log, never a score** (backlog #123,
+- **A vendor's record is counts over the log, never a score** (backlog #123, issue #197,
   `vendor-core/src/record.ts`, `db/src/vendor/record.ts`): of the offers answered how
-  many were accepted, of the deliveries with a deadline how many were on time, each
-  shown "N of M" and never a lone percentage or one merged number. It is read when
-  asked and never stored, so it cannot disagree with `assignment_event`, and it is
-  advisory: nothing sorts, filters or excludes a vendor by it. Silence on a direct
+  many were accepted, of the deliveries with a deadline how many were on time, and the
+  blocking QA findings at delivery over the words paid, each shown with its sample and
+  never a lone percentage or one merged number, overall and per language pair. It is read
+  when asked and never stored, so it cannot disagree with `assignment_event`, and it is
+  advisory: nothing sorts, filters or excludes a vendor by it. Its two inputs that cannot be
+  read later are frozen (`.ctv` v11): the pair on the assignment at offer, and the QA count
+  in `assignment_delivery_qa` at delivery, never at review (review requires none left), and
+  a count that could not be taken is no row, never 0. Silence on a direct
   offer is not a decline, and §4 is settled (2026-10-09): a declined or missed direct offer
   is never converted to a pool post by itself, the owner re-offers.
 - **A webhook is the only call the server makes to a URL a person typed, and it

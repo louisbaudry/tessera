@@ -8,13 +8,23 @@ import type { Database } from 'better-sqlite3';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { TEST_ACTOR } from '../audit/actor.fixture.js';
+import { openAndMigrate } from '../migrate.js';
 import {
   addVendor,
+  claimAssignment,
   createDirectOffer,
   createVendorFile,
+  declineAssignment,
+  deliverAssignment,
+  getAssignment,
+  listAssignments,
   moveAssignment,
+  openVendorFile,
   postToPool,
+  VENDOR_APPLICATION_ID,
+  VENDOR_MIGRATIONS,
   vendorRecords,
+  vendorRecordsByPair,
 } from './index.js';
 
 const owner = { ...TEST_ACTOR, label: 'owner' };
@@ -109,5 +119,187 @@ describe('vendorRecords', () => {
       now: new Date('2026-03-01T10:00:00Z'),
     });
     expect(vendorRecords(roster).size).toBe(0);
+  });
+});
+
+describe('the pair frozen at offer (issue #197)', () => {
+  it("stores the project's pair as primary subtags and reads it back on the job", () => {
+    const a = createDirectOffer(roster, {
+      projectName: 'p',
+      vendorId: ana,
+      pair: { src: 'en-GB', tgt: 'FR-ca' },
+      actor: owner,
+    });
+    expect(getAssignment(roster, a.id)!.pair).toEqual({ src: 'en', tgt: 'fr' });
+  });
+
+  it('offers all the same with no pair, or with one that is not a pair, and stores none', () => {
+    const none = createDirectOffer(roster, {
+      projectName: 'p',
+      vendorId: ana,
+      actor: owner,
+    });
+    const same = createDirectOffer(roster, {
+      projectName: 'p',
+      vendorId: ana,
+      pair: { src: 'en', tgt: 'en-US' },
+      actor: owner,
+    });
+    expect([none.pair, same.pair]).toEqual([null, null]);
+  });
+
+  it('refuses a change to the pair, or half of one, in the file itself', () => {
+    const a = createDirectOffer(roster, {
+      projectName: 'p',
+      vendorId: ana,
+      pair: { src: 'en', tgt: 'fr' },
+      actor: owner,
+    });
+    expect(() =>
+      roster.prepare("UPDATE assignment SET tgt_lang = 'de' WHERE id = ?").run(a.id),
+    ).toThrow(/frozen at offer/);
+    expect(() =>
+      roster
+        .prepare(
+          `INSERT INTO assignment (project_name, channel, status, vendor_id, src_lang, created_at, updated_at)
+           VALUES ('p', 'direct', 'offered', ?, 'en', 'n', 'n')`,
+        )
+        .run(ana),
+    ).toThrow(/both languages/);
+  });
+
+  it('carries the pair to the repost after a claimed pool job is declined', () => {
+    const a = postToPool(roster, {
+      projectName: 'p',
+      vendorIds: [ana, ben],
+      pair: { src: 'de', tgt: 'en' },
+      actor: owner,
+    });
+    claimAssignment(roster, { assignmentId: a.id, vendorId: ana, actor: vendorActor });
+    declineAssignment(roster, { assignmentId: a.id, vendorId: ana, actor: vendorActor });
+    const repost = listAssignments(roster).find((x) => x.reopenedFrom === a.id)!;
+    expect(repost.pair).toEqual({ src: 'de', tgt: 'en' });
+  });
+
+  it("splits a vendor's record by pair, and counts a job with none as unpaired", () => {
+    const enFr = { src: 'en', tgt: 'fr' };
+    for (const to of ['accepted', 'declined'] as const) {
+      const a = createDirectOffer(roster, {
+        projectName: 'p',
+        vendorId: ana,
+        pair: enFr,
+        actor: owner,
+      });
+      moveAssignment(roster, {
+        assignmentId: a.id,
+        vendorId: ana,
+        to,
+        by: 'vendor',
+        actor: vendorActor,
+      });
+    }
+    offer(ana, ['accepted']);
+    const byPair = vendorRecordsByPair(roster).get(ana)!;
+    expect(byPair.pairs).toHaveLength(1);
+    expect(byPair.pairs[0]).toMatchObject({
+      pair: enFr,
+      record: { answered: 2, accepted: 1 },
+    });
+    expect(byPair.unpaired).toBe(1);
+    expect(vendorRecords(roster).get(ana)).toMatchObject({ answered: 3, accepted: 2 });
+  });
+});
+
+describe('the QA count fixed at delivery (issue #197)', () => {
+  /** A job with an analysis of `words`, taken to the edge of delivery. */
+  function readyToDeliver(words: number | null): number {
+    const a = createDirectOffer(roster, {
+      projectName: 'p',
+      vendorId: ana,
+      actor: owner,
+      ...(words === null ? {} : { analysis: { no_match: words } }),
+    });
+    for (const to of ['accepted', 'in_progress'] as const) {
+      moveAssignment(roster, {
+        assignmentId: a.id,
+        vendorId: ana,
+        to,
+        by: 'vendor',
+        actor: vendorActor,
+      });
+    }
+    return a.id;
+  }
+  const deliver = (id: number, blockingQa: number | null | undefined) =>
+    deliverAssignment(roster, {
+      assignmentId: id,
+      vendorId: ana,
+      actor: vendorActor,
+      pair: null,
+      blockingQa,
+    });
+
+  it("stores the count with the delivery and reads it over the analysis's words", () => {
+    deliver(readyToDeliver(2000), 3);
+    deliver(readyToDeliver(1000), 0);
+    expect(vendorRecords(roster).get(ana)).toMatchObject({
+      delivered: 2,
+      qaJobs: 2,
+      qaBlocking: 3,
+      qaWords: 3000,
+    });
+  });
+
+  it('leaves a job out of the QA sample when nothing was counted or it had no analysis', () => {
+    deliver(readyToDeliver(2000), null);
+    deliver(readyToDeliver(null), 4);
+    expect(vendorRecords(roster).get(ana)).toMatchObject({ delivered: 2, qaJobs: 0 });
+  });
+
+  it('refuses a count that is not one, and delivers nothing then', () => {
+    const id = readyToDeliver(100);
+    expect(() => deliver(id, -1)).toThrow(/must be a count/);
+    expect(getAssignment(roster, id)!.status).toBe('in_progress');
+  });
+
+  it('cannot be changed or removed once written', () => {
+    const id = readyToDeliver(100);
+    deliver(id, 1);
+    expect(() =>
+      roster.prepare('UPDATE assignment_delivery_qa SET blocking = 0').run(),
+    ).toThrow(/fixed at delivery/);
+    expect(() => roster.prepare('DELETE FROM assignment_delivery_qa').run()).toThrow(
+      /fixed at delivery/,
+    );
+  });
+});
+
+describe('a roster from before v11', () => {
+  it('keeps its jobs, with no pair and no QA count, so they stay out of those samples', () => {
+    const path = join(dir, 'v10.ctv');
+    const old = openAndMigrate(path, {
+      applicationId: VENDOR_APPLICATION_ID,
+      migrations: VENDOR_MIGRATIONS.slice(0, 10),
+    });
+    old
+      .prepare(
+        "INSERT INTO vendor (account_id, display_name, created_at, updated_at) VALUES (5, 'Old', 'n', 'n')",
+      )
+      .run();
+    old
+      .prepare(
+        `INSERT INTO assignment (project_name, channel, status, vendor_id, created_at, updated_at)
+         VALUES ('p', 'direct', 'accepted', 1, 'n', 'n')`,
+      )
+      .run();
+    old.close();
+    const migrated = openVendorFile(path);
+    try {
+      expect(getAssignment(migrated, 1)!.pair).toBeNull();
+      expect(vendorRecordsByPair(migrated).get(1)).toEqual({ pairs: [], unpaired: 1 });
+      expect(vendorRecords(migrated).get(1)).toMatchObject({ answered: 1, qaJobs: 0 });
+    } finally {
+      migrated.close();
+    }
   });
 });

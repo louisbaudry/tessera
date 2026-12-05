@@ -4428,7 +4428,8 @@ rest of that range:
     tested), and a job with no deadline is delivered but out of that sample, which the label says.
   - **Owner-only, in this slice**: the figures ride on the owner's `GET /api/vendors`; a vendor
     does not see their own.
-  - Remainder of the issue, filed as its own card: the record per language pair and specialty
+  - Remainder of the issue, filed as its own card (#197, which built the pair and the QA count; the
+    rest is #423): the record per language pair and specialty
     (an assignment names a project, and the pair is in the project file), blocking-QA findings
     per thousand words, rework rounds, decline reasons (an enum behind a frozen `CHECK`, and a
     note kept out of the hashed audit `detail`), and a sort or filter when offering (the owner has
@@ -4591,6 +4592,31 @@ rest of that range:
     restricting nothing; red before the code) and the route (409 with account ids, a non-boolean override
     a 400, an override a 201). Not verified: any screen (no offer screen exists).
   - Not built: an offer screen, and anything about a pool that changes after an offer.
+
+- **#197 · ~~The vendor record per language pair, and blocking QA findings per thousand words~~ · DONE — `vendor-core/src/record.ts` (`vendorRecordByPair`, `vendorRecordInPair`, `blockingPerThousandWords`), `.ctv` v11 (`assignment.src_lang`/`tgt_lang`, `assignment_delivery_qa`), `db/src/vendor/{assignments,delivery,record}.ts`, `readDelivery` and `recordByPair`/`pairRecord` in `server/src/assignments.ts`, `web/src/{vendor-record.ts,Vendors.tsx}`, `e2e/vendor-record.spec.ts`**
+  (2026-12-05; design note: `vendor-spec.md`, the #197 note, written before the code.) Louis chose this
+  scope out of the card's four parts, and TypeScript (asked first). What it taught:
+  - **The card's own definition of the QA figure would always have read 0.** It said to count blocking
+    findings "at review time", but review is gated on there being none (#51), so a PM has fixed or
+    dismissed each one first. The count is taken when the vendor delivers instead, and fixed beside
+    the payable in the delivery's transaction; a dismissed finding is a person's ruling and never
+    counted. A test dismisses the finding and reviews, and the record keeps the 1.
+  - **No count is not a clean count.** A project whose deferred QA is out of date (#361) delivers all
+    the same, with no row, so the job is outside the QA sample rather than counted as 0; a job with no
+    frozen analysis has no words and is outside it too.
+  - **The pair is frozen at offer, as primary subtags**, the form the rate card and the eligibility read
+    already match on, and a trigger refuses half a pair or a change. A pair the project cannot give
+    stores none and never refuses the offer. A repost after a decline copies it. Jobs from before v11
+    have none and are counted in the totals and in no pair's line; the screen says how many.
+  - **One query still reads the whole roster** (`EXPLAIN`: one scan of `assignment`, then seeks on
+    `assignment_delivery_qa`, `assignment_event_assignment` and `assignment_analysis`).
+  - Verified: the counting rules in node (red, then green); the migration from a v10 file; the triggers;
+    the routes through Fastify's `inject` (pair on the record, the QA count surviving a dismissal and a
+    review, a stale deferred project counting nothing, the eligibility read's `pairRecord`), each seen to
+    fail with the server's change removed; the Roster in Chromium against a real server, in a new
+    functional test. Not verified: a roster with hundreds of vendors; a real owner reading the figures.
+  - Not built, filed as #423: the record per specialty, rework rounds, decline reasons, and a sort or
+    filter on an offer screen (none exists).
 
 ### Epic 14 — Tenancy (spec'd 2026-10-23, not started)
 

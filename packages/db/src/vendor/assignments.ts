@@ -33,7 +33,7 @@ import type Database from 'better-sqlite3';
 import { appendAuditEvent } from '../audit/events.js';
 import { getClientPool } from './client-pools.js';
 import { VendorError } from './error.js';
-import { getVendor } from './vendors.js';
+import { getVendor, normalizePair, type LanguagePair } from './vendors.js';
 import { assignmentWebhookEvent, enqueueWebhook } from './webhooks.js';
 
 /** Another move got there first: a route answers 409. */
@@ -63,6 +63,11 @@ export interface Assignment {
   readonly instructions: string | null;
   /** The declined assignment this one reposted, for a pool job a vendor declined. */
   readonly reopenedFrom: number | null;
+  /**
+   * The project's language pair when the job was offered (primary subtags), frozen
+   * with it (issue #197). Null for a job offered before `.ctv` v11, or offered with none.
+   */
+  readonly pair: LanguagePair | null;
   readonly createdAt: string;
   readonly updatedAt: string;
 }
@@ -87,6 +92,8 @@ interface Row {
   deadline: string | null;
   instructions: string | null;
   reopened_from: number | null;
+  src_lang: string | null;
+  tgt_lang: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -100,6 +107,10 @@ const fromRow = (r: Row): Assignment => ({
   deadline: r.deadline,
   instructions: r.instructions,
   reopenedFrom: r.reopened_from,
+  pair:
+    r.src_lang !== null && r.tgt_lang !== null
+      ? { src: r.src_lang, tgt: r.tgt_lang }
+      : null,
   createdAt: r.created_at,
   updatedAt: r.updated_at,
 });
@@ -165,6 +176,13 @@ export interface JobFields {
    * payable breakdown. A tier cannot be recovered later (an edit clears it).
    */
   readonly analysis?: TierWords;
+  /**
+   * The project's language pair as it stands now: frozen with the assignment for the
+   * vendor's record per pair (issue #197). Stored as primary subtags; omitted, or not a
+   * pair (`normalizePair` refuses it), none is recorded and the offer goes ahead all the
+   * same: a record's input is never a reason to refuse an offer.
+   */
+  readonly pair?: LanguagePair | null;
   /** Who is offering it — required (audit-spec.md decision 3). */
   readonly actor: AuditActor;
   /**
@@ -242,6 +260,17 @@ function logPoolOverride(
   });
 }
 
+/** The pair an offer stores: normalised, or null when there is none to store. */
+function offeredPair(pair: LanguagePair | null | undefined): LanguagePair | null {
+  if (!pair) return null;
+  try {
+    return normalizePair(pair);
+  } catch (err) {
+    if (err instanceof VendorError) return null;
+    throw err;
+  }
+}
+
 export interface DirectOfferOptions extends JobFields {
   readonly vendorId: number;
 }
@@ -258,11 +287,13 @@ export function createDirectOffer(
     }
     const overridden = checkClientPool(db, options.clientPool, [options.vendorId]);
     const status = initialStatus('direct');
+    const pair = offeredPair(options.pair);
     const info = db
       .prepare(
         `INSERT INTO assignment
-           (project_name, channel, status, vendor_id, deadline, instructions, created_at, updated_at)
-         VALUES (?, 'direct', ?, ?, ?, ?, ?, ?)`,
+           (project_name, channel, status, vendor_id, deadline, instructions, src_lang, tgt_lang,
+            created_at, updated_at)
+         VALUES (?, 'direct', ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         cleanProject(options.projectName),
@@ -270,6 +301,8 @@ export function createDirectOffer(
         options.vendorId,
         cleanDeadline(options.deadline),
         cleanText(options.instructions, 'instructions'),
+        pair?.src ?? null,
+        pair?.tgt ?? null,
         at,
         at,
       );
@@ -304,17 +337,21 @@ export function postToPool(db: Database.Database, options: PoolPostOptions): Ass
     }
     const overridden = checkClientPool(db, options.clientPool, ids);
     const status = initialStatus('pool');
+    const pair = offeredPair(options.pair);
     const info = db
       .prepare(
         `INSERT INTO assignment
-           (project_name, channel, status, vendor_id, deadline, instructions, created_at, updated_at)
-         VALUES (?, 'pool', ?, NULL, ?, ?, ?, ?)`,
+           (project_name, channel, status, vendor_id, deadline, instructions, src_lang, tgt_lang,
+            created_at, updated_at)
+         VALUES (?, 'pool', ?, NULL, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         cleanProject(options.projectName),
         status,
         cleanDeadline(options.deadline),
         cleanText(options.instructions, 'instructions'),
+        pair?.src ?? null,
+        pair?.tgt ?? null,
         at,
         at,
       );
@@ -555,8 +592,8 @@ function repostToRest(
     .prepare(
       `INSERT INTO assignment
          (project_name, channel, status, vendor_id, deadline, instructions, reopened_from,
-          created_at, updated_at)
-       VALUES (?, 'pool', ?, NULL, ?, ?, ?, ?, ?)`,
+          src_lang, tgt_lang, created_at, updated_at)
+       VALUES (?, 'pool', ?, NULL, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       declined.projectName,
@@ -564,6 +601,8 @@ function repostToRest(
       declined.deadline,
       declined.instructions,
       declined.id,
+      declined.pair?.src ?? null,
+      declined.pair?.tgt ?? null,
       at,
       at,
     ).lastInsertRowid as number;

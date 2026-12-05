@@ -113,7 +113,7 @@ findings went into `chat-connector-spec.md`, and #152 stays the card.
 | #154 | Margin report: portal order price minus locked payable | LSP |
 | #155 | Offer timing: cascading offers, auto-repost, deadline reminders (built: backlog `#126`, reminders and an overdue notice; auto-repost decided against; cascading offers remain) | LSP |
 | #156 | Eligibility pre-filter with time off, and restricted pools per client (built: backlog `#128`, the advisory read by pair, specialty and capacity, and `#130`, a project's portal client and a client's vendor pool; time off since built too, issue #156) | LSP |
-| #157 | Vendor scorecard from data already held, with decline reasons (built: backlog `#123`, acceptance and on-time counts on the roster; the rest is the follow-up) | LSP |
+| #157 | Vendor scorecard from data already held, with decline reasons (built: backlog `#123`, acceptance and on-time counts on the roster; issue #197, the record per language pair and blocking QA findings per thousand words; the rest is #423) | LSP |
 | #158 | Vendor-confirmed payable statement, then self-billing and e-invoice | LSP |
 | #159 | Portal quote reflecting the client's TM, and a no-login price calculator | Client |
 | #160 | Delivery date, rush tier and an on-time promise (built: a delivery date and a rush surcharge the admin sets, portal-v0-spec.md §2b; no tier the client picks, no promise on a missed date) | Client |

@@ -7,7 +7,7 @@
  */
 import { useCallback, useState, type FormEvent } from 'react';
 
-import { api, type InvitationView } from './api.js';
+import { api, type InvitationView, type RosterEntry } from './api.js';
 import { formatDeadline } from './jobs.js';
 import {
   canWithdraw,
@@ -18,7 +18,14 @@ import {
 } from './invitations.js';
 import { useAction } from './use-action.js';
 import { Webhooks } from './Webhooks.js';
-import { acceptanceLabel, onTimeLabel, RECORD_CAVEAT } from './vendor-record.js';
+import {
+  acceptanceLabel,
+  onTimeLabel,
+  pairLabel,
+  qaLabel,
+  RECORD_CAVEAT,
+  unpairedLabel,
+} from './vendor-record.js';
 import { useLoad } from './use-load.js';
 
 export function Vendors({ canManageWebhooks }: { canManageWebhooks: boolean }) {
@@ -211,6 +218,14 @@ function InvitationLine({
   );
 }
 
+/** One record as a line of counts: acceptance, on time, and the QA count when there is one. */
+function recordLine(record: RosterEntry['record']): string {
+  const qa = qaLabel(record);
+  return [acceptanceLabel(record), onTimeLabel(record), ...(qa ? [qa] : [])].join(
+    ' \u00b7 ',
+  );
+}
+
 function Roster() {
   const roster = useLoad(
     useCallback((token, signal) => api.rosterVendors(token, signal), []),
@@ -230,7 +245,22 @@ function Roster() {
             <li key={v.accountId}>
               <span>{v.displayName ?? `Vendor #${v.accountId}`}</span>
               <span className="muted record">
-                {acceptanceLabel(v.record)} {'·'} {onTimeLabel(v.record)}
+                {recordLine(v.record)}
+                {v.recordByPair.pairs.length > 0 && (
+                  <details className="record-pairs">
+                    <summary>By language pair</summary>
+                    <ul>
+                      {v.recordByPair.pairs.map((p) => (
+                        <li key={`${p.pair.src}>${p.pair.tgt}`}>
+                          <strong>{pairLabel(p.pair)}</strong> {recordLine(p.record)}
+                        </li>
+                      ))}
+                      {unpairedLabel(v.recordByPair.unpaired) && (
+                        <li>{unpairedLabel(v.recordByPair.unpaired)}</li>
+                      )}
+                    </ul>
+                  </details>
+                )}
               </span>
             </li>
           ))}
