@@ -1807,6 +1807,49 @@ button.chip-button:hover {
   color: var(--error, #b42318);
 }
 
+/* An endpoint's event filter and failed deliveries (issue #206): folded under its line, full
+   width once opened, so the endpoint list stays one line an address. */
+.webhooks li.endpoint-row {
+  flex-wrap: wrap;
+}
+.webhooks .endpoint-more {
+  flex: 1 1 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  font-size: 0.9rem;
+}
+.webhooks .endpoint-more fieldset {
+  border: 1px solid var(--border);
+  padding: 0.5rem 0.75rem;
+  margin: 0.4rem 0;
+}
+.webhooks .endpoint-more fieldset > label {
+  display: block;
+}
+.webhooks .event-boxes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 1rem;
+  margin: 0.25rem 0 0 1.5rem;
+}
+.webhooks .endpoint-more ul {
+  margin: 0.3rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+.webhooks .endpoint-more li {
+  padding: 0.25rem 0;
+  border-bottom: none;
+}
+.webhooks .endpoint-more .actions {
+  display: flex;
+  gap: 0.75rem;
+  align-items: center;
+  flex-wrap: wrap;
+  margin-top: 0.3rem;
+}
+
 /* The account screen's policy form (issue #317): one field per line, as on the login form. */
 .account form.policy {
   max-width: 34rem;

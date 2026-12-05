@@ -713,6 +713,48 @@ const ROUTES: Record<string, Entry> = {
       },
     ],
   },
+  'PUT /api/webhooks/:id/events': {
+    kind: 'object',
+    pairs: (w) => [
+      {
+        actual: {
+          method: 'PUT',
+          url: `/api/webhooks/${w.webhookId}/events`,
+          body: { events: ['payable.locked'] },
+        },
+        missing: {
+          method: 'PUT',
+          url: '/api/webhooks/9999/events',
+          body: { events: ['payable.locked'] },
+        },
+        echo: [String(w.webhookId), '9999'],
+      },
+    ],
+  },
+  'GET /api/webhooks/:id/failed': {
+    kind: 'object',
+    pairs: (w) => [
+      {
+        actual: { method: 'GET', url: `/api/webhooks/${w.webhookId}/failed` },
+        missing: { method: 'GET', url: '/api/webhooks/9999/failed' },
+        echo: [String(w.webhookId), '9999'],
+      },
+    ],
+  },
+  'POST /api/webhooks/:id/redeliver': {
+    kind: 'object',
+    pairs: (w) => [
+      {
+        actual: {
+          method: 'POST',
+          url: `/api/webhooks/${w.webhookId}/redeliver`,
+          body: {},
+        },
+        missing: { method: 'POST', url: '/api/webhooks/9999/redeliver', body: {} },
+        echo: [String(w.webhookId), '9999'],
+      },
+    ],
+  },
   'POST /api/invitations/:id/revoke': {
     kind: 'object',
     pairs: (w) => [

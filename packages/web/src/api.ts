@@ -26,6 +26,8 @@ import type {
   RateTier,
   RecordByPair,
   VendorRecord,
+  WebhookEventType,
+  WebhookFilterableEvent,
 } from '@cat-tool/vendor-core';
 
 import type { CallPage, SpendLimits, SpendView } from './ai-spend-view.js';
@@ -243,6 +245,20 @@ export interface WebhookView {
   readonly failed: number;
   readonly lastStatus: number | null;
   readonly lastAttemptAt: string | null;
+  /** The events this endpoint is sent, or null for every one (issue #206). */
+  readonly events: readonly WebhookFilterableEvent[] | null;
+}
+
+/** A delivery that failed for good (issue #206): never its body or the URL. */
+export interface FailedWebhookView {
+  readonly id: string;
+  readonly eventType: WebhookEventType;
+  readonly assignmentId: number | null;
+  readonly queuedAt: string;
+  readonly failedAt: string | null;
+  readonly attempts: number;
+  readonly lastStatus: number | null;
+  readonly lastError: string | null;
 }
 
 export interface ProjectSummary {
@@ -637,6 +653,28 @@ export const api = {
     call<{ queued: true }>(`/api/webhooks/${id}/test`, token, {
       method: 'POST',
       body: {},
+    }),
+  /** Replaces the endpoint's event filter; null is every event (issue #206). */
+  setWebhookEvents: (
+    token: string,
+    id: number,
+    events: readonly WebhookFilterableEvent[] | null,
+  ) =>
+    call<{ events: readonly WebhookFilterableEvent[] | null }>(
+      `/api/webhooks/${id}/events`,
+      token,
+      { method: 'PUT', body: { events } },
+    ),
+  /** The endpoint's newest failed deliveries (issue #206). */
+  failedWebhooks: (token: string, id: number, signal?: AbortSignal) =>
+    call<{ failed: FailedWebhookView[] }>(`/api/webhooks/${id}/failed`, token, {
+      signal,
+    }),
+  /** Sends one failed delivery again, or all of the endpoint's (issue #206). */
+  redeliverWebhook: (token: string, id: number, delivery?: string) =>
+    call<{ requeued: number; left: number }>(`/api/webhooks/${id}/redeliver`, token, {
+      method: 'POST',
+      body: delivery === undefined ? {} : { delivery },
     }),
   /** The tenant's own slice of the platform log (admin only, backlog #211). */
   audit: (

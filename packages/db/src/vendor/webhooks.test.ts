@@ -24,12 +24,16 @@ import {
   deliverAssignment,
   dueWebhooks,
   enqueueWebhookPing,
+  FAILED_WEBHOOKS_SHOWN,
+  listFailedWebhooks,
   listWebhookEndpoints,
   moveAssignment,
   nextWebhookDue,
   postToPool,
   pruneWebhooks,
+  redeliverWebhooks,
   setVendorRate,
+  setWebhookEvents,
   settleWebhook,
   startAssignment,
 } from './index.js';
@@ -348,5 +352,283 @@ describe('attempts', () => {
     expect(pruneWebhooks(db, new Date(NOW.getTime() + 29 * day))).toBe(0);
     expect(pruneWebhooks(db, new Date(NOW.getTime() + 31 * day))).toBe(1); // the failed one
     expect(rows()).toHaveLength(0);
+  });
+});
+
+/** Gives up on a delivery: six failed attempts, the last at `at`. */
+function failForGood(id: string, at = NOW): void {
+  for (let i = 0; i < 6; i++) {
+    settleWebhook(db, id, { ok: false, httpStatus: 503, error: 'http' }, at);
+  }
+}
+
+describe('an endpoint’s event filter (issue #206)', () => {
+  it('sends every event to an endpoint with no filter, as before', () => {
+    const made = endpoint();
+    expect(listWebhookEndpoints(db)[0]!.events).toBeNull();
+    createDirectOffer(db, { projectName: 'p', vendorId: ana, actor: owner, now: NOW });
+    expect(rows().map((r) => r.type)).toEqual(['assignment.offered']);
+    expect(made.id).toBeGreaterThan(0);
+  });
+
+  it('queues only the chosen events, and a test whatever the filter', () => {
+    const only = addWebhookEndpoint(db, {
+      url: URL1,
+      actor: owner,
+      now: NOW,
+      events: ['assignment.accepted'],
+    });
+    endpoint('https://other.example.com/hook');
+    const a = createDirectOffer(db, {
+      projectName: 'p',
+      vendorId: ana,
+      actor: owner,
+      now: NOW,
+    });
+    acceptAssignment(db, { assignmentId: a.id, vendorId: ana, actor: who, now: NOW });
+    enqueueWebhookPing(db, only.id, NOW);
+    const byEndpoint = db
+      .prepare(
+        'SELECT endpoint_id AS e, event_type AS t FROM webhook_delivery ORDER BY rowid',
+      )
+      .all();
+    expect(byEndpoint).toEqual([
+      { e: only.id + 1, t: 'assignment.offered' },
+      { e: only.id, t: 'assignment.accepted' },
+      { e: only.id + 1, t: 'assignment.accepted' },
+      { e: only.id, t: 'ping' },
+    ]);
+  });
+
+  it('logs a filter given at registration in the creation, and a change with both lists', () => {
+    const made = addWebhookEndpoint(db, {
+      url: URL1,
+      actor: owner,
+      now: NOW,
+      events: ['payable.locked', 'assignment.offered', 'payable.locked'],
+    });
+    expect(listWebhookEndpoints(db)[0]!.events).toEqual([
+      'assignment.offered',
+      'payable.locked',
+    ]);
+    expect(
+      setWebhookEvents(db, { id: made.id, events: ['assignment.overdue'], actor: owner }),
+    ).toEqual(['assignment.overdue']);
+    expect(setWebhookEvents(db, { id: made.id, events: null, actor: owner })).toBeNull();
+    // the same setting again changes nothing and logs nothing
+    expect(setWebhookEvents(db, { id: made.id, events: null, actor: owner })).toBeNull();
+    const log = listEvents(db, { subjectType: 'webhook_endpoint' }).filter((e) =>
+      e.action.startsWith('webhook.'),
+    );
+    expect(log.map((e) => [e.action, JSON.parse(e.detail)])).toEqual([
+      [
+        'webhook.created',
+        { host: 'hooks.example.com', events: ['assignment.offered', 'payable.locked'] },
+      ],
+      [
+        'webhook.events_changed',
+        { from: ['assignment.offered', 'payable.locked'], to: ['assignment.overdue'] },
+      ],
+      ['webhook.events_changed', { from: ['assignment.overdue'], to: null }],
+    ]);
+    expect(listWebhookEndpoints(db)[0]!.events).toBeNull();
+  });
+
+  it('refuses an empty list, ping and an unknown event, and changes nothing', () => {
+    const made = endpoint();
+    for (const events of [[], ['ping'], ['assignment.nope']]) {
+      expect(() =>
+        setWebhookEvents(db, {
+          id: made.id,
+          events: events as never,
+          actor: owner,
+        }),
+      ).toThrow();
+      expect(() =>
+        addWebhookEndpoint(db, { url: URL1, actor: owner, events: events as never }),
+      ).toThrow();
+    }
+    expect(listWebhookEndpoints(db)).toHaveLength(1);
+    expect(listWebhookEndpoints(db)[0]!.events).toBeNull();
+  });
+
+  it('answers undefined for an endpoint that is not there', () => {
+    expect(
+      setWebhookEvents(db, { id: 99, events: ['payable.locked'], actor: owner }),
+    ).toBeUndefined();
+  });
+
+  it('leaves a row already queued alone when the filter changes', () => {
+    const made = endpoint();
+    createDirectOffer(db, { projectName: 'p', vendorId: ana, actor: owner, now: NOW });
+    setWebhookEvents(db, { id: made.id, events: ['payable.locked'], actor: owner });
+    expect(dueWebhooks(db, NOW).map((d) => d.eventType)).toEqual(['assignment.offered']);
+  });
+
+  it('goes with its endpoint', () => {
+    const made = addWebhookEndpoint(db, {
+      url: URL1,
+      actor: owner,
+      events: ['payable.locked'],
+    });
+    expect(deleteWebhookEndpoint(db, { id: made.id, actor: owner })).toBe(true);
+    expect(db.prepare('SELECT COUNT(*) AS n FROM webhook_endpoint_event').get()).toEqual({
+      n: 0,
+    });
+  });
+});
+
+describe('failed deliveries and sending them again (issue #206)', () => {
+  it('lists an endpoint’s failed rows, newest first, without the body or the URL', () => {
+    const made = endpoint();
+    const a = createDirectOffer(db, {
+      projectName: 'client-acme',
+      vendorId: ana,
+      actor: owner,
+      now: NOW,
+    });
+    enqueueWebhookPing(db, made.id, NOW);
+    const [first, second] = dueWebhooks(db, NOW);
+    failForGood(first!.id, NOW);
+    failForGood(second!.id, new Date(NOW.getTime() + 1000));
+    const failed = listFailedWebhooks(db, made.id)!;
+    expect(failed).toEqual([
+      {
+        id: second!.id,
+        eventType: 'ping',
+        assignmentId: null,
+        queuedAt: NOW.toISOString(),
+        failedAt: new Date(NOW.getTime() + 1000).toISOString(),
+        attempts: 6,
+        lastStatus: 503,
+        lastError: 'http',
+      },
+      expect.objectContaining({
+        id: first!.id,
+        eventType: 'assignment.offered',
+        assignmentId: a.id,
+      }),
+    ]);
+    expect(JSON.stringify(failed)).not.toMatch(/acme|secret-token|hooks\.example/);
+    expect(listFailedWebhooks(db, 99)).toBeNull();
+  });
+
+  it('shows at most the newest fifty', () => {
+    const made = endpoint();
+    for (let i = 0; i < FAILED_WEBHOOKS_SHOWN + 3; i++)
+      enqueueWebhookPing(db, made.id, NOW);
+    for (const d of dueWebhooks(db, NOW, 1000)) failForGood(d.id);
+    expect(listFailedWebhooks(db, made.id)).toHaveLength(FAILED_WEBHOOKS_SHOWN);
+  });
+
+  it('sends one row again as the same delivery, with the retry schedule from the start', () => {
+    const made = endpoint();
+    enqueueWebhookPing(db, made.id, NOW);
+    const id = dueWebhooks(db, NOW)[0]!.id;
+    const body = rows()[0]!.body;
+    failForGood(id);
+    const later = new Date(NOW.getTime() + 3_600_000);
+    expect(
+      redeliverWebhooks(db, {
+        endpointId: made.id,
+        deliveryId: id,
+        actor: owner,
+        now: later,
+      }),
+    ).toEqual({ kind: 'requeued', requeued: 1, left: 0 });
+    expect(rows()[0]).toMatchObject({ id, body, status: 'pending', attempts: 0 });
+    expect(dueWebhooks(db, later).map((d) => d.id)).toEqual([id]);
+    expect(listWebhookEndpoints(db)[0]).toMatchObject({ failed: 0, pending: 1 });
+    // a first failure after a redelivery is retried, not given up on
+    expect(
+      settleWebhook(db, id, { ok: false, httpStatus: 500, error: 'http' }, later),
+    ).toBe('pending');
+    const log = listEvents(db, { subjectType: 'webhook_endpoint' }).filter(
+      (e) => e.action === 'webhook.redelivered',
+    );
+    expect(log.map((e) => [e.subjectId, JSON.parse(e.detail)])).toEqual([
+      [String(made.id), { count: 1, delivery: id }],
+    ]);
+  });
+
+  it('refuses a row that is not a failed one of this endpoint', () => {
+    const made = endpoint();
+    const other = endpoint('https://other.example.com/hook');
+    enqueueWebhookPing(db, made.id, NOW);
+    enqueueWebhookPing(db, other.id, NOW);
+    const [mine, theirs] = dueWebhooks(db, NOW);
+    failForGood(theirs!.id);
+    // pending, not failed
+    expect(
+      redeliverWebhooks(db, { endpointId: made.id, deliveryId: mine!.id, actor: owner }),
+    ).toEqual({ kind: 'no-delivery' });
+    // another endpoint's failed row
+    expect(
+      redeliverWebhooks(db, {
+        endpointId: made.id,
+        deliveryId: theirs!.id,
+        actor: owner,
+      }),
+    ).toEqual({ kind: 'no-delivery' });
+    expect(redeliverWebhooks(db, { endpointId: 99, actor: owner })).toEqual({
+      kind: 'no-endpoint',
+    });
+    expect(
+      listEvents(db, { subjectType: 'webhook_endpoint' }).some(
+        (e) => e.action === 'webhook.redelivered',
+      ),
+    ).toBe(false);
+  });
+
+  it('sends all failed rows again, oldest first, as many as fit under the ceiling', () => {
+    const made = endpoint();
+    for (let i = 0; i < 4; i++) enqueueWebhookPing(db, made.id, NOW);
+    const ids = dueWebhooks(db, NOW).map((d) => d.id);
+    for (const id of ids) failForGood(id);
+    // fill the queue to two short of the ceiling
+    for (let i = 0; i < MAX_PENDING_WEBHOOKS - 2; i++)
+      enqueueWebhookPing(db, made.id, NOW);
+    expect(
+      redeliverWebhooks(db, { endpointId: made.id, actor: owner, now: NOW }),
+    ).toEqual({
+      kind: 'requeued',
+      requeued: 2,
+      left: 2,
+    });
+    const status = (id: string) =>
+      (
+        db.prepare('SELECT status FROM webhook_delivery WHERE id = ?').get(id) as {
+          status: string;
+        }
+      ).status;
+    expect(ids.map(status)).toEqual(['pending', 'pending', 'failed', 'failed']);
+    // full now: one row is refused, all of them sends none
+    expect(
+      redeliverWebhooks(db, { endpointId: made.id, deliveryId: ids[2]!, actor: owner }),
+    ).toEqual({ kind: 'full' });
+    expect(redeliverWebhooks(db, { endpointId: made.id, actor: owner })).toEqual({
+      kind: 'requeued',
+      requeued: 0,
+      left: 2,
+    });
+    const log = listEvents(db, { subjectType: 'webhook_endpoint' }).filter(
+      (e) => e.action === 'webhook.redelivered',
+    );
+    expect(log.map((e) => JSON.parse(e.detail))).toEqual([{ count: 2 }]);
+  });
+
+  it('sends a failed row again even when the filter now leaves its event out', () => {
+    const made = endpoint();
+    createDirectOffer(db, { projectName: 'p', vendorId: ana, actor: owner, now: NOW });
+    failForGood(dueWebhooks(db, NOW)[0]!.id);
+    setWebhookEvents(db, { id: made.id, events: ['payable.locked'], actor: owner });
+    expect(
+      redeliverWebhooks(db, { endpointId: made.id, actor: owner, now: NOW }),
+    ).toEqual({
+      kind: 'requeued',
+      requeued: 1,
+      left: 0,
+    });
+    expect(dueWebhooks(db, NOW).map((d) => d.eventType)).toEqual(['assignment.offered']);
   });
 });

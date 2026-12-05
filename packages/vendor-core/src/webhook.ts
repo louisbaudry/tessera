@@ -15,26 +15,9 @@ import { isIP } from 'node:net';
 
 import type { AssignmentStatus } from './assignment.js';
 import type { DeadlineNoticeKind } from './deadline.js';
+import type { WebhookEventType } from './webhook-events.js';
 
-/**
- * Every event an endpoint receives: a status entered, a deadline coming up or
- * passed (#155), the payable locking, and a test.
- */
-export const WEBHOOK_EVENT_TYPES = [
-  'assignment.offered',
-  'assignment.pool_open',
-  'assignment.claimed',
-  'assignment.accepted',
-  'assignment.declined',
-  'assignment.in_progress',
-  'assignment.delivered',
-  'assignment.reviewed',
-  'assignment.deadline_soon',
-  'assignment.overdue',
-  'payable.locked',
-  'ping',
-] as const;
-export type WebhookEventType = (typeof WEBHOOK_EVENT_TYPES)[number];
+export { WEBHOOK_EVENT_TYPES, type WebhookEventType } from './webhook-events.js';
 
 /** A delivery's state; a frozen literal in the vendor schema's v6 migration. */
 export const WEBHOOK_DELIVERY_STATUSES = ['pending', 'delivered', 'failed'] as const;

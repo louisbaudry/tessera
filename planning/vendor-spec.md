@@ -1063,7 +1063,8 @@ rules below are the design, not the detail.
   (`offered`, `pool_open`, `claimed`, `accepted`, `declined`, `in_progress`, `delivered`,
   `reviewed`), plus `payable.locked` and `ping` (the test event). A closed list in `vendor-core`,
   a frozen literal in the migration. **`overdue` and `deadline_soon` came after,
-  with their clock (the #155 note below)**; there is no per-event filter yet, an endpoint gets all of them.
+  with their clock (the #155 note below)**; an endpoint gets all of them unless it has a filter (the
+  issue #206 note below).
 - **One roster, one outbox.** An endpoint belongs to the owner's roster (`.ctv`, schema v6): `url`,
   a `secret`, `created_at`. At most three per owner. A delivery is a row in `webhook_delivery`
   inserted **in the same transaction as the `assignment_event`** it reports (`appendEvent` is the
@@ -1113,7 +1114,8 @@ rules below are the design, not the detail.
   keeps it out of `web`). The outbox is `db/vendor/webhooks.ts`; the request is
   `server/src/webhook-send.ts`, the one place the server calls a URL a person typed.
 - **Not built here:** the portal's order events, a per-event filter, a manual redelivery of a failed
-  row, and an allow-list of extra ports.
+  row, and an allow-list of extra ports. The filter and the redelivery came with issue #206 (its note
+  below).
 
 **Implementation note (#155 slice: the deadline clock), written before the code (2026-10-10).**
 Louis chose the part of issue #155 that needs no further decision: a reminder before a deadline and
@@ -1149,11 +1151,54 @@ confidentiality call, as the 2026-10-09 decision above says), and so does any au
   due, and when the next one is) are `vendor-core/src/deadline.ts`.
 - **The vendor is not messaged.** The vendor sees the deadline in their own list; a reminder to the
   vendor needs a channel the server does not have. **Not built here:** cascading offers, reminders to
-  vendors, per-event filters (still #206), and a badge on the owner's list for a late job.
+  vendors, per-event filters (built later, issue #206), and a badge on the owner's list for a late job.
 - **Where the code lives.** The rules are `vendor-core/src/deadline.ts`; the tables (`.ctv` v7) and
   `fireDeadlineNotices`/`nextNoticeAt`/`setReminderLead` are `db/vendor/deadlines.ts`; the clock is in
   `WebhookDispatcher` (`server/src/webhooks.ts`), with `GET/PUT /api/webhooks/reminders` (owner only,
   `leadHours` a whole number from 0 to 720).
+
+**Implementation note (issue #206: an event filter per endpoint and a manual redelivery), written
+before the code (2026-12-05).** Louis chose this card and TypeScript (2026-12-05). Of the issue's five
+items, `assignment.overdue` was already built by the #155 note above; the portal's order events and
+ports other than 443 are left for a later card (below), since the first needs the portal's own outbox
+and the second widens what the server will dial.
+
+- **A filter is a list of event types per endpoint, and absence-based.** `webhook_endpoint_event
+  (endpoint_id, event_type)` (`.ctv` v12): no rows is every event, as before, so no existing endpoint
+  changes; rows are the only events that endpoint is sent. The types offered are every event but
+  `ping` (`WEBHOOK_FILTERABLE_EVENTS`): a test is sent because the owner asked for it on that
+  endpoint, so no filter stops it. An empty list is refused (removing the endpoint is how to stop
+  everything), and so is an unknown type; the list is stored once per type whatever order it came in.
+- **The filter decides at queueing, never at sending.** `enqueueWebhook`, inside the transaction of
+  the event, skips an endpoint whose list does not hold the event's type. A change applies to events
+  from then on: a row already queued is sent as it was queued, so a filter can never strand a
+  delivery half-way through its retries.
+- **The owner sets it at registration or later.** `POST /api/webhooks` takes an optional `events`
+  (absent or null is every event), and `PUT /api/webhooks/:id/events` replaces it whole. A change is
+  `webhook.events_changed` with the old and new lists (null for every event); a registration with a
+  list carries it in `webhook.created`'s detail. Event types are names from a closed list, so the
+  detail holds nothing personal.
+- **A redelivery sends a failed row again, as the same delivery.** Only a `failed` row can be sent
+  again. It goes back to `pending`, its attempts start again from 0 (the full retry schedule), and it
+  is due at once. Its id and body are unchanged, so a receiver that did get it after all dedupes it
+  as it would a retry; the signature's timestamp is taken at sending, so it is fresh. The filter does
+  not apply: the owner is sending again what was queued under the rules of its time.
+- **One row or all of an endpoint's failed rows**, `POST /api/webhooks/:id/redeliver` with an
+  optional `delivery` id. The pending ceiling (500 per endpoint) still holds: "all" sends the oldest
+  failed rows first, as many as fit, and answers how many were sent again and how many are left; a
+  single row with no room is a 409. A row pruned after 30 days is gone and cannot be sent. Logged as
+  `webhook.redelivered` with the endpoint, the count, and the delivery id for a single row (a random
+  id, never a name or a body).
+- **The owner sees what failed.** `GET /api/webhooks/:id/failed` lists the 50 newest failed rows:
+  delivery id, event type, the assignment it is about, when it was queued and given up on, attempts,
+  last status and the short error class, never the body or the URL. The Webhooks section shows them under an endpoint that has failures,
+  with "Send again" per row and for all of them, and a choice of events per endpoint.
+- **Owner only, as the rest.** The three new routes are on the session's own roster behind the same
+  `webhooks` role check; a missing endpoint and another tenant's are one 404. A delivery id from
+  another endpoint is the same 404 as a missing one (the row is found by endpoint and id together).
+- **Not built here, filed as issue #425:** the portal's order events (their own outbox in the
+  portal's file, never the roster's) and an allow-list of ports other than 443, each only on a
+  stated need.
 
 **Implementation note (#156 slice: the eligibility read), 2026-10-10.** Louis chose the part of issue
 #156 buildable from data the roster already holds, and **advisory** over enforced.

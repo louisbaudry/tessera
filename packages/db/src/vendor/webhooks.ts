@@ -22,7 +22,13 @@ import {
   type WebhookDeliveryStatus,
   type WebhookEventType,
 } from '@cat-tool/vendor-core/webhook';
-import type { AssignmentStatus } from '@cat-tool/vendor-core';
+import {
+  filterAllows,
+  parseEventFilter,
+  WEBHOOK_FILTERABLE_EVENTS,
+  type AssignmentStatus,
+  type WebhookFilterableEvent,
+} from '@cat-tool/vendor-core';
 import { randomUUID } from 'node:crypto';
 import type Database from 'better-sqlite3';
 
@@ -41,22 +47,68 @@ export interface WebhookEndpointView {
   readonly lastStatus: number | null;
   /** When the most recent attempt settled or was last tried, or null. */
   readonly lastAttemptAt: string | null;
+  /** The events this endpoint is sent, or null for every one (issue #206). */
+  readonly events: readonly WebhookFilterableEvent[] | null;
+}
+
+/** An endpoint's filter: null when it has none and is sent every event. */
+function endpointEvents(
+  db: Database.Database,
+  endpointId: number,
+): WebhookFilterableEvent[] | null {
+  const rows = db
+    .prepare('SELECT event_type AS t FROM webhook_endpoint_event WHERE endpoint_id = ?')
+    .all(endpointId) as Array<{ t: WebhookFilterableEvent }>;
+  if (rows.length === 0) return null;
+  const chosen = new Set(rows.map((r) => r.t));
+  // In the closed list's order, so a read and a log agree with what was asked.
+  return WEBHOOK_FILTERABLE_EVENTS.filter((t) => chosen.has(t));
+}
+
+function writeEndpointEvents(
+  db: Database.Database,
+  endpointId: number,
+  events: readonly WebhookFilterableEvent[] | null,
+): void {
+  db.prepare('DELETE FROM webhook_endpoint_event WHERE endpoint_id = ?').run(endpointId);
+  if (events === null) return;
+  const insert = db.prepare(
+    'INSERT INTO webhook_endpoint_event (endpoint_id, event_type) VALUES (?, ?)',
+  );
+  for (const t of new Set(events)) insert.run(endpointId, t);
+}
+
+function checkedEvents(
+  events: readonly WebhookFilterableEvent[] | null | undefined,
+): readonly WebhookFilterableEvent[] | null {
+  if (events === undefined || events === null) return null;
+  const parsed = parseEventFilter(events);
+  if (!parsed.ok) throw new VendorError(parsed.reason);
+  return parsed.events;
 }
 
 /**
  * Registers an endpoint. The URL must pass `validateWebhookUrl` (the address is
  * checked again on every attempt, since DNS can change). Returns the secret
  * exactly once: only this response ever carries it. Logged as `webhook.created`
- * with the host alone as detail.
+ * with the host as detail, and the event filter when one is given (issue #206).
  *
- * @throws VendorError for a URL that is not acceptable or a fourth endpoint.
+ * @param options.events The events the endpoint is sent; absent or null is every one.
+ * @throws VendorError for a URL that is not acceptable, an event filter that is
+ *   not (empty, unknown, `ping`), or a fourth endpoint.
  */
 export function addWebhookEndpoint(
   db: Database.Database,
-  options: { readonly url: string; readonly actor: AuditActor; readonly now?: Date },
+  options: {
+    readonly url: string;
+    readonly actor: AuditActor;
+    readonly now?: Date;
+    readonly events?: readonly WebhookFilterableEvent[] | null;
+  },
 ): { readonly id: number; readonly host: string; readonly secret: string } {
   const checked = validateWebhookUrl(options.url.trim());
   if (!checked.ok) throw new VendorError(checked.reason);
+  const events = checkedEvents(options.events);
   const secret = generateWebhookSecret();
   const at = (options.now ?? new Date()).toISOString();
   return db.transaction(() => {
@@ -73,12 +125,16 @@ export function addWebhookEndpoint(
         )
         .run(checked.url.toString(), checked.host, secret, at).lastInsertRowid,
     );
+    writeEndpointEvents(db, id, events);
     appendAuditEvent(db, {
       actor: options.actor,
       action: 'webhook.created',
       subjectType: 'webhook_endpoint',
       subjectId: String(id),
-      detail: { host: checked.host },
+      detail:
+        events === null
+          ? { host: checked.host }
+          : { host: checked.host, events: [...events] },
     });
     return { id, host: checked.host, secret };
   })();
@@ -100,8 +156,48 @@ export function listWebhookEndpoints(db: Database.Database): WebhookEndpointView
                 ORDER BY d.rowid DESC LIMIT 1) AS lastAttemptAt
          FROM webhook_endpoint e ORDER BY e.id`,
     )
-    .all() as WebhookEndpointView[];
-  return rows;
+    .all() as Array<Omit<WebhookEndpointView, 'events'>>;
+  return rows.map((r) => ({ ...r, events: endpointEvents(db, r.id) }));
+}
+
+/**
+ * Replaces an endpoint's event filter (issue #206): the events it is sent from
+ * now on, or null for every one. A row already queued is sent as it was queued.
+ * Logged as `webhook.events_changed` with the old and new lists (null for every
+ * event) when they differ; a setting that changes nothing logs nothing.
+ *
+ * @returns The filter now in force, or `undefined` when there is no such endpoint.
+ * @throws VendorError for an empty list, an unknown event or `ping`.
+ */
+export function setWebhookEvents(
+  db: Database.Database,
+  options: {
+    readonly id: number;
+    readonly events: readonly WebhookFilterableEvent[] | null;
+    readonly actor: AuditActor;
+  },
+): readonly WebhookFilterableEvent[] | null | undefined {
+  const events = checkedEvents(options.events);
+  return db.transaction(() => {
+    const exists = db
+      .prepare('SELECT 1 FROM webhook_endpoint WHERE id = ?')
+      .get(options.id);
+    if (!exists) return undefined;
+    const before = endpointEvents(db, options.id);
+    if (JSON.stringify(before) === JSON.stringify(events)) return events;
+    writeEndpointEvents(db, options.id, events);
+    appendAuditEvent(db, {
+      actor: options.actor,
+      action: 'webhook.events_changed',
+      subjectType: 'webhook_endpoint',
+      subjectId: String(options.id),
+      detail: {
+        from: before === null ? null : [...before],
+        to: events === null ? null : [...events],
+      },
+    });
+    return events;
+  })();
 }
 
 /**
@@ -118,6 +214,9 @@ export function deleteWebhookEndpoint(
       .get(options.id) as { host: string } | undefined;
     if (!row) return false;
     db.prepare('DELETE FROM webhook_delivery WHERE endpoint_id = ?').run(options.id);
+    db.prepare('DELETE FROM webhook_endpoint_event WHERE endpoint_id = ?').run(
+      options.id,
+    );
     db.prepare('DELETE FROM webhook_endpoint WHERE id = ?').run(options.id);
     appendAuditEvent(db, {
       actor: options.actor,
@@ -196,8 +295,9 @@ function insertDelivery(
 }
 
 /**
- * Queues `event` for every endpoint. Called from inside the transaction that
- * writes the event it reports (`appendEvent`, the payable lock), so the queue
+ * Queues `event` for every endpoint whose filter takes it (issue #206: no filter
+ * takes every event). Called from inside the transaction that writes the event
+ * it reports (`appendEvent`, the payable lock, a deadline notice), so the queue
  * and the log can never disagree. A queue already at `MAX_PENDING_WEBHOOKS` for
  * an endpoint takes the row as `failed` (`queue full`) instead of growing.
  * Returns how many rows were written.
@@ -207,11 +307,11 @@ export function enqueueWebhook(
   event: WebhookEvent,
   now: string = new Date().toISOString(),
 ): number {
-  const endpoints = db
-    .prepare('SELECT id FROM webhook_endpoint ORDER BY id')
-    .all() as Array<{
-    id: number;
-  }>;
+  const endpoints = (
+    db.prepare('SELECT id FROM webhook_endpoint ORDER BY id').all() as Array<{
+      id: number;
+    }>
+  ).filter((e) => filterAllows(endpointEvents(db, e.id), event.type));
   if (endpoints.length === 0) return 0;
   const vendorAccountId = vendorAccountOf(db, event.assignmentId);
   for (const e of endpoints) insertDelivery(db, e.id, event, vendorAccountId, now);
@@ -348,6 +448,139 @@ export function settleWebhook(
       id,
     );
     return 'pending';
+  })();
+}
+
+/** A delivery that failed for good, as the owner sees it: never the body or the URL. */
+export interface FailedWebhookView {
+  /** The delivery's id, the one the receiver dedupes on. */
+  readonly id: string;
+  readonly eventType: WebhookEventType;
+  /** The assignment the event is about, or null (a test). */
+  readonly assignmentId: number | null;
+  /** When the delivery was queued. */
+  readonly queuedAt: string;
+  /** When it was given up on. */
+  readonly failedAt: string | null;
+  readonly attempts: number;
+  readonly lastStatus: number | null;
+  /** A short class (`timeout`, `http`, `queue full`…), never a response body. */
+  readonly lastError: string | null;
+}
+
+/** How many failed deliveries `listFailedWebhooks` returns at most. */
+export const FAILED_WEBHOOKS_SHOWN = 50;
+
+/**
+ * An endpoint's failed deliveries, newest first, at most `FAILED_WEBHOOKS_SHOWN`
+ * (issue #206). Returns null when there is no such endpoint.
+ */
+export function listFailedWebhooks(
+  db: Database.Database,
+  endpointId: number,
+): FailedWebhookView[] | null {
+  const exists = db
+    .prepare('SELECT 1 FROM webhook_endpoint WHERE id = ?')
+    .get(endpointId);
+  if (!exists) return null;
+  const rows = db
+    .prepare(
+      `SELECT id, event_type AS eventType, body, created_at AS queuedAt,
+              settled_at AS failedAt, attempts, last_status AS lastStatus,
+              last_error AS lastError
+         FROM webhook_delivery
+        WHERE endpoint_id = ? AND status = 'failed'
+        ORDER BY COALESCE(settled_at, created_at) DESC, rowid DESC LIMIT ?`,
+    )
+    .all(endpointId, FAILED_WEBHOOKS_SHOWN) as Array<
+    Omit<FailedWebhookView, 'assignmentId'> & { body: string }
+  >;
+  return rows.map(({ body, ...r }) => ({
+    ...r,
+    assignmentId: (JSON.parse(body) as WebhookBody).assignmentId,
+  }));
+}
+
+/** What a redelivery came to. */
+export type RedeliveryOutcome =
+  | { readonly kind: 'requeued'; readonly requeued: number; readonly left: number }
+  /** No such endpoint. */
+  | { readonly kind: 'no-endpoint' }
+  /** A single delivery named that is not a failed row of this endpoint. */
+  | { readonly kind: 'no-delivery' }
+  /** A single delivery and no room under the pending ceiling. */
+  | { readonly kind: 'full' };
+
+/**
+ * Sends failed deliveries again (issue #206): one named row, or every failed row
+ * of the endpoint, oldest first. Each goes back to `pending` with its attempts
+ * from 0, due at `now`, with the same id and body, so a receiver dedupes it as a
+ * retry. The pending ceiling still holds: "all" requeues as many as fit and says
+ * how many are left. The filter does not apply. Logged as `webhook.redelivered`
+ * with the count (and the delivery id for one row) when anything was requeued.
+ */
+export function redeliverWebhooks(
+  db: Database.Database,
+  options: {
+    readonly endpointId: number;
+    /** One delivery's id; absent for all of the endpoint's failed rows. */
+    readonly deliveryId?: string;
+    readonly actor: AuditActor;
+    readonly now?: Date;
+  },
+): RedeliveryOutcome {
+  const at = (options.now ?? new Date()).toISOString();
+  return db.transaction((): RedeliveryOutcome => {
+    const exists = db
+      .prepare('SELECT 1 FROM webhook_endpoint WHERE id = ?')
+      .get(options.endpointId);
+    if (!exists) return { kind: 'no-endpoint' };
+    const { pending } = db
+      .prepare(
+        `SELECT COUNT(*) AS pending FROM webhook_delivery WHERE endpoint_id = ? AND status = 'pending'`,
+      )
+      .get(options.endpointId) as { pending: number };
+    const room = Math.max(0, MAX_PENDING_WEBHOOKS - pending);
+    const failed = (
+      options.deliveryId === undefined
+        ? db
+            .prepare(
+              `SELECT id FROM webhook_delivery WHERE endpoint_id = ? AND status = 'failed'
+                ORDER BY created_at, rowid`,
+            )
+            .all(options.endpointId)
+        : db
+            .prepare(
+              `SELECT id FROM webhook_delivery
+                WHERE endpoint_id = ? AND id = ? AND status = 'failed'`,
+            )
+            .all(options.endpointId, options.deliveryId)
+    ) as Array<{ id: string }>;
+    if (options.deliveryId !== undefined) {
+      if (failed.length === 0) return { kind: 'no-delivery' };
+      if (room === 0) return { kind: 'full' };
+    }
+    const take = failed.slice(0, room);
+    const requeue = db.prepare(
+      `UPDATE webhook_delivery
+          SET status = 'pending', attempts = 0, next_attempt_at = ?, last_error = NULL,
+              settled_at = NULL
+        WHERE id = ? AND status = 'failed'`,
+    );
+    for (const row of take) requeue.run(at, row.id);
+    if (take.length > 0) {
+      appendAuditEvent(db, {
+        actor: options.actor,
+        action: 'webhook.redelivered',
+        subjectType: 'webhook_endpoint',
+        subjectId: String(options.endpointId),
+        detail:
+          options.deliveryId === undefined
+            ? { count: take.length }
+            : { count: 1, delivery: options.deliveryId },
+      });
+    }
+    return { kind: 'requeued', requeued: take.length, left: failed.length - take.length };
   })();
 }
 

@@ -38,6 +38,7 @@ import {
   DEADLINE_NOTICE_KINDS,
   PAYMENT_KINDS,
   RATE_TIERS,
+  WEBHOOK_FILTERABLE_EVENTS,
 } from '@cat-tool/vendor-core';
 import {
   WEBHOOK_DELIVERY_STATUSES,
@@ -128,6 +129,7 @@ const DATABASES: Readonly<Record<string, Case>> = {
       'webhook_delivery.event_type': WEBHOOK_EVENT_TYPES,
       'webhook_delivery.status': WEBHOOK_DELIVERY_STATUSES,
       'assignment_notice.kind': DEADLINE_NOTICE_KINDS,
+      'webhook_endpoint_event.event_type': WEBHOOK_FILTERABLE_EVENTS,
     },
   },
   tm: {

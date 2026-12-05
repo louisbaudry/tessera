@@ -648,7 +648,12 @@ Epic 9 (`planning/vendor-spec.md`): `vendor-core` is the headless domain
   live in `@cat-tool/vendor-core/webhook`, a **subpath, not the package index**:
   they use `node:crypto` and `node:net`, and the SPA imports `vendor-core` at
   runtime, so a lint rule keeps the subpath out of `web`. A new outbound call
-  gets the same checks, never its own.
+  gets the same checks, never its own. **An endpoint's event filter decides at
+  queueing, never at sending** (issue #206, `webhook_endpoint_event`, absence-based:
+  no rows is every event, `ping` is never filtered), and a redelivery puts a
+  `failed` row back as the same delivery (same id and body, attempts from 0) under
+  the pending ceiling. The event names are `vendor-core/src/webhook-events.ts`, in
+  the package index, so the SPA offers the server's list.
 - **A deadline notice is a row, fired once, never held in memory** (backlog #126,
   `db/src/vendor/deadlines.ts`, vendor-spec.md's #155 note): `assignment_notice` is unique per
   (assignment, kind) and is written in the transaction that queues its webhook, so a restart

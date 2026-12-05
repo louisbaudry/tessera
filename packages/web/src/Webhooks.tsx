@@ -6,17 +6,28 @@
  */
 import { useCallback, useState, type FormEvent } from 'react';
 
-import { api, type WebhookView } from './api.js';
+import type { WebhookFilterableEvent } from '@cat-tool/vendor-core';
+
+import { api, type FailedWebhookView, type WebhookView } from './api.js';
 import { useAction } from './use-action.js';
 import { useLoad } from './use-load.js';
 import {
+  choiceFrom,
+  choiceProblem,
+  CHOOSABLE_EVENTS,
   deliverySummary,
+  EVENT_LABELS,
+  eventsSummary,
+  eventsToSave,
+  failedLine,
   lastAnswer,
   leadProblem,
   leadSummary,
   needsAttention,
+  redeliveredNote,
   SIGNATURE_HELP,
   urlProblem,
+  type EventChoice,
 } from './webhooks.js';
 
 export function Webhooks() {
@@ -32,7 +43,12 @@ export function Webhooks() {
       [version],
     ),
   );
-  const endpoints = list.state === 'done' ? list.data.webhooks : [];
+  // The last list read stays on screen while the next one loads, so an endpoint's
+  // line (and what it just said) is not torn down and rebuilt by every write.
+  const [endpoints, setEndpoints] = useState<readonly WebhookView[]>([]);
+  if (list.state === 'done' && list.data.webhooks !== endpoints) {
+    setEndpoints(list.data.webhooks);
+  }
   return (
     <section className="list webhooks" aria-label="Webhooks">
       <h2>Webhooks</h2>
@@ -153,7 +169,7 @@ function Endpoint({
   const [note, setNote] = useState<string | null>(null);
   const answer = lastAnswer(webhook);
   return (
-    <li>
+    <li className="endpoint-row">
       <span>
         {webhook.host}
         {needsAttention(webhook) && <span className="chip warn"> needs attention</span>}
@@ -161,7 +177,8 @@ function Endpoint({
       <span className="muted record">
         {deliverySummary(webhook)}
         {answer ? ` · ${answer}` : ''}
-        {note ? ` · ${note}` : ''}
+        {/* Always in the page, so what it says is heard when it changes. */}
+        <span role="status">{note ? ` · ${note}` : ''}</span>
         {action.error && <span className="error"> {action.error}</span>}
       </span>
       <span className="row-actions">
@@ -197,7 +214,203 @@ function Endpoint({
           Remove
         </button>
       </span>
+      <div className="endpoint-more">
+        <EventFilter
+          endpointId={webhook.id}
+          host={webhook.host}
+          events={webhook.events}
+          onSaved={onChanged}
+        />
+        {webhook.failed > 0 && (
+          <FailedDeliveries
+            endpointId={webhook.id}
+            host={webhook.host}
+            count={webhook.failed}
+            onChanged={(said) => {
+              // Said on the endpoint's line: the section closes once nothing has failed.
+              setNote(said);
+              onChanged();
+            }}
+          />
+        )}
+      </div>
     </li>
+  );
+}
+
+/**
+ * Which events an endpoint is sent (issue #206): every one, new ones included, or
+ * only those ticked. Folded under the endpoint; a change applies to events from now on.
+ */
+function EventFilter({
+  endpointId,
+  host,
+  events,
+  onSaved,
+}: {
+  endpointId: number;
+  host: string;
+  events: readonly WebhookFilterableEvent[] | null;
+  onSaved: () => void;
+}) {
+  const action = useAction();
+  const [choice, setChoice] = useState<EventChoice>(() => choiceFrom(events));
+  const problem = choiceProblem(choice);
+  const toggle = (e: WebhookFilterableEvent) => {
+    const chosen = new Set(choice.chosen);
+    if (chosen.has(e)) chosen.delete(e);
+    else chosen.add(e);
+    setChoice({ every: false, chosen });
+  };
+  const save = async (ev: FormEvent) => {
+    ev.preventDefault();
+    if (problem !== null) return;
+    const done = await action.run((token) =>
+      api.setWebhookEvents(token, endpointId, eventsToSave(choice)),
+    );
+    if (done) onSaved();
+  };
+  return (
+    <details className="endpoint-events">
+      <summary>Events: {eventsSummary(events)}</summary>
+      <form onSubmit={(e) => void save(e)}>
+        <fieldset>
+          <legend>Events sent to {host}</legend>
+          <label>
+            <input
+              type="radio"
+              name={`events-${endpointId}`}
+              checked={choice.every}
+              onChange={() => setChoice({ every: true, chosen: choice.chosen })}
+            />
+            Every event, including any added later
+          </label>
+          <label>
+            <input
+              type="radio"
+              name={`events-${endpointId}`}
+              checked={!choice.every}
+              onChange={() => setChoice({ every: false, chosen: choice.chosen })}
+            />
+            Only these:
+          </label>
+          <div className="event-boxes">
+            {CHOOSABLE_EVENTS.map((e) => (
+              <label key={e}>
+                <input
+                  type="checkbox"
+                  checked={!choice.every && choice.chosen.has(e)}
+                  disabled={choice.every}
+                  onChange={() => toggle(e)}
+                />
+                {EVENT_LABELS[e]}
+              </label>
+            ))}
+          </div>
+        </fieldset>
+        <div className="actions">
+          <button type="submit" disabled={action.busy || problem !== null}>
+            Save events
+          </button>
+          <span className="muted">
+            {problem ?? 'A test is always sent. A change applies to events from now on.'}
+          </span>
+          {action.error && <span className="error">{action.error}</span>}
+        </div>
+      </form>
+    </details>
+  );
+}
+
+/**
+ * The deliveries that failed for good (issue #206), read when the section is
+ * opened, each with "Send again", and one button for all of them.
+ */
+function FailedDeliveries({
+  endpointId,
+  host,
+  count,
+  onChanged,
+}: {
+  endpointId: number;
+  host: string;
+  count: number;
+  /** After a redelivery, with what it did in words. */
+  onChanged: (said: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  // Read again after a redelivery, so a row sent again leaves the list.
+  const [version, setVersion] = useState(0);
+  const action = useAction();
+  const failed = useLoad(
+    useCallback(
+      (token, signal) => {
+        void version;
+        return open
+          ? api.failedWebhooks(token, endpointId, signal)
+          : Promise.resolve({ failed: [] as FailedWebhookView[] });
+      },
+      [open, endpointId, version],
+    ),
+  );
+  const rows = failed.state === 'done' ? failed.data.failed : [];
+  const redeliver = (delivery?: string) =>
+    void action
+      .run((token) => api.redeliverWebhook(token, endpointId, delivery))
+      .then((done) => {
+        if (done) {
+          setVersion((v) => v + 1);
+          onChanged(redeliveredNote(done));
+        }
+      });
+  return (
+    <details className="endpoint-failed" onToggle={(e) => setOpen(e.currentTarget.open)}>
+      <summary>Failed deliveries ({count.toLocaleString()})</summary>
+      <div className="actions">
+        <button
+          type="button"
+          disabled={action.busy}
+          aria-label={`Send all failed deliveries to ${host} again`}
+          onClick={() => redeliver()}
+        >
+          Send all again
+        </button>
+        {action.error && (
+          <span className="error" role="alert">
+            {action.error}
+          </span>
+        )}
+      </div>
+      {failed.state === 'error' && <p className="error">{failed.message}</p>}
+      {rows.length > 0 && (
+        <ul>
+          {rows.map((f) => (
+            <li key={f.id}>
+              <span>
+                {failedLine(f)}
+                {f.failedAt && (
+                  <span className="muted">
+                    {' '}
+                    · {new Date(f.failedAt).toLocaleString()}
+                  </span>
+                )}
+              </span>
+              <button
+                type="button"
+                className="link"
+                disabled={action.busy}
+                onClick={() => redeliver(f.id)}
+              >
+                Send again
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {count > rows.length && rows.length > 0 && (
+        <p className="muted">The newest {rows.length} are shown.</p>
+      )}
+    </details>
   );
 }
 

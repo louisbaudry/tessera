@@ -20,6 +20,7 @@ import {
   createVendorFile,
   openPlatformDb,
   openVendorFile,
+  settleWebhook,
   type Account,
   type DueWebhook,
   type WebhookAttempt,
@@ -397,6 +398,187 @@ describe('delivery', () => {
     await settled(1);
     expect(sent.every((s) => s.delivery.url === URL1)).toBe(true);
     expect(erin.id).not.toBe(alice.id);
+  });
+});
+
+describe('an event filter per endpoint (issue #206)', () => {
+  const putEvents = (token: string, id: number | string, body: unknown) =>
+    app.inject({
+      method: 'PUT',
+      url: `/api/webhooks/${id}/events`,
+      headers: as(token),
+      payload: body as Record<string, unknown>,
+    });
+
+  it('sends only the chosen events, and lists the filter', async () => {
+    const a = await aliceWithProject();
+    const reg = await app.inject({
+      method: 'POST',
+      url: '/api/webhooks',
+      headers: as(a),
+      payload: { url: URL1, events: ['assignment.accepted'] },
+    });
+    expect(reg.statusCode, reg.body).toBe(201);
+    expect((await list(a))[0]).toMatchObject({ events: ['assignment.accepted'] });
+    const offer = await app.inject({
+      method: 'POST',
+      url: '/api/assignments',
+      headers: as(a),
+      payload: { project: 'client-acme-brochure', channel: 'direct', vendors: [bob.id] },
+    });
+    const id = offer.json<{ assignment: { id: number } }>().assignment.id;
+    const b = await login('bob');
+    await app.inject({
+      method: 'POST',
+      url: `/api/assignments/${id}/accept?tenant=${tenantOf(config, alice).id}`,
+      headers: as(b),
+    });
+    await settled(1);
+    await new Promise((r) => setTimeout(r, 60));
+    expect(sent.map((s) => s.delivery.eventType)).toEqual(['assignment.accepted']);
+  });
+
+  it('changes the filter, back to every event with null, and refuses what is not a choice', async () => {
+    const a = await login('alice');
+    const id = (await register(a, URL1)).json<{ webhook: { id: number } }>().webhook.id;
+    const set = await putEvents(a, id, {
+      events: ['payable.locked', 'assignment.overdue'],
+    });
+    expect(set.statusCode, set.body).toBe(200);
+    expect(set.json()).toEqual({ events: ['assignment.overdue', 'payable.locked'] });
+    expect((await list(a))[0]).toMatchObject({
+      events: ['assignment.overdue', 'payable.locked'],
+    });
+    for (const body of [{}, { events: [] }, { events: ['ping'] }, { events: 'all' }]) {
+      const res = await putEvents(a, id, body);
+      expect(res.statusCode, JSON.stringify(body)).toBe(400);
+    }
+    expect((await list(a))[0]).toMatchObject({
+      events: ['assignment.overdue', 'payable.locked'],
+    });
+    expect((await putEvents(a, id, { events: null })).json()).toEqual({ events: null });
+    expect((await list(a))[0]).toMatchObject({ events: null });
+    const bad = await app.inject({
+      method: 'POST',
+      url: '/api/webhooks',
+      headers: as(a),
+      payload: { url: URL1, events: [] },
+    });
+    expect(bad.statusCode).toBe(400);
+    expect(await list(a)).toHaveLength(1);
+  });
+
+  it('is the owner’s own: a vendor is refused, another owner and a missing one are 404', async () => {
+    const a = await login('alice');
+    const id = (await register(a, URL1)).json<{ webhook: { id: number } }>().webhook.id;
+    const body = { events: ['payable.locked'] };
+    expect((await putEvents(await login('bob'), id, body)).statusCode).toBe(403);
+    expect((await putEvents(await login('erin'), id, body)).statusCode).toBe(404);
+    expect((await putEvents(a, 9999, body)).statusCode).toBe(404);
+    expect((await list(a))[0]).toMatchObject({ events: null });
+  });
+});
+
+describe('sending a failed delivery again (issue #206)', () => {
+  /** Registers an endpoint, sends a test that fails for good, and returns both ids. */
+  async function failedPing(
+    token: string,
+  ): Promise<{ endpoint: number; delivery: string }> {
+    const endpoint = (await register(token, URL1)).json<{ webhook: { id: number } }>()
+      .webhook.id;
+    answer = () => ({ ok: false, httpStatus: 503, error: 'http' });
+    await app.inject({
+      method: 'POST',
+      url: `/api/webhooks/${endpoint}/test`,
+      headers: as(token),
+    });
+    await settled(1);
+    const delivery = sent[0]!.delivery.id;
+    // The rest of the schedule, spent at once: the dispatcher's clock never reaches it.
+    const roster = openVendorFile(
+      join(config.storageRoot, alice.storageRoot, 'vendors.ctv'),
+    );
+    await vi.waitFor(() =>
+      expect(
+        roster
+          .prepare('SELECT attempts FROM webhook_delivery WHERE id = ?')
+          .get(delivery),
+      ).toEqual({ attempts: 1 }),
+    );
+    for (let i = 0; i < 5; i++) {
+      settleWebhook(roster, delivery, { ok: false, httpStatus: 503, error: 'http' });
+    }
+    roster.close();
+    return { endpoint, delivery };
+  }
+  const failed = (token: string, id: number | string) =>
+    app.inject({ method: 'GET', url: `/api/webhooks/${id}/failed`, headers: as(token) });
+  const redeliver = (
+    token: string,
+    id: number | string,
+    body: Record<string, unknown> = {},
+  ) =>
+    app.inject({
+      method: 'POST',
+      url: `/api/webhooks/${id}/redeliver`,
+      headers: as(token),
+      payload: body,
+    });
+
+  it('lists the failure, sends it again as the same delivery, and it arrives', async () => {
+    const a = await login('alice');
+    const { endpoint, delivery } = await failedPing(a);
+    const listed = await failed(a, endpoint);
+    expect(listed.statusCode).toBe(200);
+    expect(listed.json()).toEqual({
+      failed: [
+        expect.objectContaining({
+          id: delivery,
+          eventType: 'ping',
+          attempts: 6,
+          lastStatus: 503,
+          lastError: 'http',
+        }),
+      ],
+    });
+    expect(listed.body).not.toContain('hunter2');
+    answer = () => ({ ok: true, httpStatus: 200, error: null });
+    const res = await redeliver(a, endpoint, { delivery });
+    expect(res.statusCode, res.body).toBe(200);
+    expect(res.json()).toEqual({ requeued: 1, left: 0 });
+    await settled(2);
+    expect(sent[1]!.delivery.id).toBe(delivery);
+    await vi.waitFor(async () =>
+      expect((await list(a))[0]).toMatchObject({ delivered: 1, failed: 0, pending: 0 }),
+    );
+    expect((await failed(a, endpoint)).json()).toEqual({ failed: [] });
+  });
+
+  it('sends all of an endpoint’s failures again', async () => {
+    const a = await login('alice');
+    const { endpoint } = await failedPing(a);
+    answer = () => ({ ok: true, httpStatus: 200, error: null });
+    expect((await redeliver(a, endpoint)).json()).toEqual({ requeued: 1, left: 0 });
+    await settled(2);
+    // nothing left to send: a second call sends none
+    expect((await redeliver(a, endpoint)).json()).toEqual({ requeued: 0, left: 0 });
+  });
+
+  it('is the owner’s own, and a delivery that is not a failed one of the endpoint is a 404', async () => {
+    const a = await login('alice');
+    const { endpoint, delivery } = await failedPing(a);
+    const b = await login('bob');
+    expect((await failed(b, endpoint)).statusCode).toBe(403);
+    expect((await redeliver(b, endpoint)).statusCode).toBe(403);
+    const e = await login('erin');
+    expect((await failed(e, endpoint)).statusCode).toBe(404);
+    expect((await redeliver(e, endpoint, { delivery })).statusCode).toBe(404);
+    expect((await failed(a, 9999)).statusCode).toBe(404);
+    expect((await redeliver(a, 9999)).statusCode).toBe(404);
+    expect((await redeliver(a, endpoint, { delivery: 'nope' })).statusCode).toBe(404);
+    expect((await redeliver(a, endpoint, { delivery: 7 })).statusCode).toBe(400);
+    // nothing moved
+    expect((await list(a))[0]).toMatchObject({ failed: 1, pending: 0 });
   });
 });
 
