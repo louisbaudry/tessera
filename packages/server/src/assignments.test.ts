@@ -517,6 +517,7 @@ describe('what each side sees', () => {
         status: 'pool_open',
         deadline: '2026-03-10T17:00:00.000Z',
         instructions: 'Formal register.',
+        specialty: null,
         reopenedFrom: null,
         offeredAt: expect.any(String),
       },
@@ -1051,6 +1052,8 @@ describe('the owner’s roster', () => {
       qaJobs: 2,
       qaBlocking: 0,
       qaWords: jobWords * 2,
+      // Its one decline gave no reason (issue #423).
+      declineReasons: { no_capacity: 0, rate: 0, subject: 0, language_pair: 0, other: 0 },
     });
     // A vendor nobody has offered anything has the empty record, not a missing one.
     expect(vendors.find((v) => v.accountId === carol.id)!.record).toEqual({
@@ -1062,6 +1065,7 @@ describe('the owner’s roster', () => {
       qaJobs: 0,
       qaBlocking: 0,
       qaWords: 0,
+      declineReasons: { no_capacity: 0, rate: 0, subject: 0, language_pair: 0, other: 0 },
     });
     for (const v of vendors) expect(Object.keys(v.record)).not.toContain('score');
   });
@@ -1411,6 +1415,113 @@ describe('the rest of the vendor record (issue #197)', () => {
     expect(everyone.find((f) => f.accountId === carol.id)!.pairRecord).toMatchObject({
       answered: 0,
     });
+  });
+});
+
+describe('a specialty at offer and a reason with a decline (issue #423)', () => {
+  const decline = (token: string, id: number, payload: Record<string, unknown>) =>
+    app.inject({
+      method: 'POST',
+      url: `/api/assignments/${id}/decline?tenant=${tenantOf(config, alice).id}`,
+      headers: as(token),
+      payload,
+    });
+  type Listed = {
+    vendors: Array<{
+      accountId: number;
+      record: { declineReasons: Record<string, number> } & Record<string, unknown>;
+      recordBySpecialty: {
+        specialties: Array<{ specialty: string; record: Record<string, unknown> }>;
+        unspecified: number;
+      };
+    }>;
+  };
+  const bobOf = async (a: string) =>
+    (await app.inject({ method: 'GET', url: '/api/vendors', headers: as(a) }))
+      .json<Listed>()
+      .vendors.find((v) => v.accountId === bob.id)!;
+
+  it('freezes the specialty the owner names and shows it to the vendor', async () => {
+    const a = await aliceWithProject();
+    const res = await post(a, offerBody({ specialty: '  Legal  ' }));
+    expect(res.statusCode).toBe(201);
+    expect(res.json().assignment.specialty).toBe('legal');
+    const b = await login('bob');
+    expect(
+      (await get(b, 1, tenantOf(config, alice).id)).json().assignment.specialty,
+    ).toBe('legal');
+  });
+
+  it('refuses a specialty that is not text, or too long, and offers nothing', async () => {
+    const a = await aliceWithProject();
+    expect((await post(a, offerBody({ specialty: 3 }))).statusCode).toBe(400);
+    const long = await post(a, offerBody({ specialty: 'x'.repeat(101) }));
+    expect(long.statusCode).toBe(400);
+    expect(long.json().error).toMatch(/at most 100/);
+    expect((await get(a, 1)).statusCode).toBe(404);
+  });
+
+  it('records a decline’s reason for the owner, never for the vendor, and counts it', async () => {
+    const a = await aliceWithProject();
+    expect((await post(a, offerBody({ specialty: 'legal' }))).statusCode).toBe(201);
+    const b = await login('bob');
+    const res = await decline(b, 1, { reason: 'no_capacity', note: 'away that week' });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().assignment).not.toHaveProperty('declineReason');
+    const owned = (await get(a, 1)).json().assignment;
+    expect(owned.declineReason).toBe('no_capacity');
+    expect(owned.events.at(-1)).toMatchObject({ to: 'declined', note: 'away that week' });
+    const listed = await bobOf(a);
+    expect(listed.record.declineReasons.no_capacity).toBe(1);
+    expect(listed.recordBySpecialty.specialties).toEqual([
+      {
+        specialty: 'legal',
+        record: expect.objectContaining({ answered: 1, accepted: 0 }),
+      },
+    ]);
+    expect(listed.recordBySpecialty.unspecified).toBe(0);
+  });
+
+  it('accepts a decline with no reason, and refuses an unknown one or one on another move', async () => {
+    const a = await aliceWithProject();
+    expect((await post(a, offerBody())).statusCode).toBe(201);
+    expect((await post(a, offerBody())).statusCode).toBe(201);
+    const b = await login('bob');
+    const unknown = await decline(b, 1, { reason: 'busy' });
+    expect(unknown.statusCode).toBe(400);
+    expect(unknown.json().error).toMatch(/no_capacity, rate, subject/);
+    const onAccept = await app.inject({
+      method: 'POST',
+      url: `/api/assignments/2/accept?tenant=${tenantOf(config, alice).id}`,
+      headers: as(b),
+      payload: { reason: 'rate' },
+    });
+    expect(onAccept.statusCode).toBe(400);
+    expect((await get(a, 2)).json().assignment.status).toBe('offered');
+    expect((await decline(b, 1, {})).statusCode).toBe(200);
+    expect((await get(a, 1)).json().assignment.declineReason).toBeNull();
+  });
+
+  it('gives each candidate their record in the specialty the owner types', async () => {
+    const a = await aliceWithProject();
+    expect((await post(a, offerBody({ specialty: 'legal' }))).statusCode).toBe(201);
+    expect((await act(await login('bob'), 1, 'accept')).statusCode).toBe(200);
+    type Fit = { accountId: number; specialtyRecord: Record<string, number> | null };
+    const read = async (q: string) => {
+      const body = (
+        await app.inject({
+          method: 'GET',
+          url: `/api/vendors/eligibility?project=job${q}`,
+          headers: as(a),
+        })
+      ).json<{ eligible: Fit[]; excluded: Fit[] }>();
+      return [...body.eligible, ...body.excluded].find((f) => f.accountId === bob.id)!;
+    };
+    expect((await read('&specialty=Legal')).specialtyRecord).toMatchObject({
+      answered: 1,
+      accepted: 1,
+    });
+    expect((await read('')).specialtyRecord).toBeNull();
   });
 });
 

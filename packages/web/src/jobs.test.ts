@@ -5,6 +5,9 @@ import {
   availableVerbs,
   CAPACITY_LABEL,
   CAPACITY_OPTIONS,
+  declineRequest,
+  DECLINE_REASON_CHOICES,
+  DECLINE_REASON_LABEL,
   noteChanged,
   FEED_GROUPS,
   formatDeadline,
@@ -146,5 +149,22 @@ describe('capacity', () => {
     expect(noteChanged('   ', null)).toBe(false);
     expect(noteChanged('x', null)).toBe(true);
     expect(noteChanged('', 'Back Monday')).toBe(true);
+  });
+});
+
+describe('declining with a reason (issue #423)', () => {
+  it('sends neither a reason nor a note unless the vendor gives one', () => {
+    expect(declineRequest('', '   ')).toEqual({ reason: null, note: null });
+    expect(declineRequest('rate', '  below my minimum ')).toEqual({
+      reason: 'rate',
+      note: 'below my minimum',
+    });
+  });
+
+  it('offers every reason, each with words', () => {
+    for (const r of DECLINE_REASON_CHOICES) {
+      expect(DECLINE_REASON_LABEL[r].length).toBeGreaterThan(0);
+    }
+    expect(DECLINE_REASON_CHOICES).toHaveLength(5);
   });
 });

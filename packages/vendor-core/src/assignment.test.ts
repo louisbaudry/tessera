@@ -5,8 +5,10 @@ import {
   ASSIGNMENT_STATUSES,
   AssignmentPartyError,
   canTransition,
+  DECLINE_REASONS,
   initialStatus,
   InvalidAssignmentTransitionError,
+  isDeclineReason,
   isTerminal,
   nextStatuses,
   transitionAssignment,
@@ -190,5 +192,20 @@ describe('the whole table', () => {
     for (const status of ASSIGNMENT_STATUSES.filter((s) => !isTerminal(s))) {
       expect(reaches(status), status).toBe(true);
     }
+  });
+});
+
+describe('decline reasons (issue #423)', () => {
+  it('are the five Louis approved, and nothing else', () => {
+    expect(DECLINE_REASONS).toEqual([
+      'no_capacity',
+      'rate',
+      'subject',
+      'language_pair',
+      'other',
+    ]);
+    expect(isDeclineReason('rate')).toBe(true);
+    expect(isDeclineReason('busy')).toBe(false);
+    expect(isDeclineReason(null)).toBe(false);
   });
 });

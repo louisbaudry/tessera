@@ -27,6 +27,25 @@ export const ASSIGNMENT_CHANNELS = ['direct', 'pool'] as const;
 export type AssignmentChannel = (typeof ASSIGNMENT_CHANNELS)[number];
 
 /**
+ * Why a vendor turned a job down, when they say (issue #423, `vendor-spec.md`'s #423
+ * note; the list approved by Louis, 2026-12-08): busy or a deadline too tight, the pay,
+ * outside their field, not their pair, or something else. Optional on a decline, and a
+ * closed set a `CHECK` freezes (`.ctv` v13), so a new reason is a migration.
+ */
+export const DECLINE_REASONS = [
+  'no_capacity',
+  'rate',
+  'subject',
+  'language_pair',
+  'other',
+] as const;
+export type DeclineReason = (typeof DECLINE_REASONS)[number];
+
+/** Whether `value` is one of `DECLINE_REASONS`. */
+export const isDeclineReason = (value: unknown): value is DeclineReason =>
+  (DECLINE_REASONS as readonly unknown[]).includes(value);
+
+/**
  * The kind of party making a move. Which vendor, or whose PM, is the
  * repository's check; this is only whether the move is a vendor's or a PM's.
  */

@@ -1,15 +1,20 @@
 /**
  * Each vendor's record on one roster (`planning/vendor-spec.md`, its #123 and #197
  * notes): a count over the assignments, their `delivered` events, the pair and the
- * analysis frozen at offer and the QA count fixed at delivery, read when asked and
+ * analysis frozen at offer, the QA count fixed at delivery, and (issue #423) the
+ * specialty named at offer and the reason given for a decline, read when asked and
  * never stored, so it cannot disagree with the history it summarises. The counting
- * rules are `vendor-core`'s `vendorRecord` and `vendorRecordByPair`; this only
+ * rules are `vendor-core`'s `vendorRecord`, `vendorRecordByPair` and
+ * `vendorRecordBySpecialty`; this only
  * gathers the rows.
  */
 import {
   vendorRecord,
   vendorRecordByPair,
+  vendorRecordBySpecialty,
+  type DeclineReason,
   type RecordByPair,
+  type RecordBySpecialty,
   type RecordRow,
   type VendorRecord,
 } from '@cat-tool/vendor-core';
@@ -24,6 +29,8 @@ interface Row {
   tgtLang: string | null;
   blockingQa: number | null;
   words: number | null;
+  specialty: string | null;
+  declineReason: DeclineReason | null;
 }
 
 /**
@@ -40,12 +47,14 @@ export function vendorRecordRows(db: Database): Map<number, RecordRow[]> {
               (SELECT MIN(e.at) FROM assignment_event e
                 WHERE e.assignment_id = a.id AND e.to_status = 'delivered') AS deliveredAt,
               a.src_lang AS srcLang, a.tgt_lang AS tgtLang,
+              a.specialty AS specialty, d.reason AS declineReason,
               q.blocking AS blockingQa,
               CASE WHEN a.analysed_at IS NULL THEN NULL
                    ELSE (SELECT COALESCE(SUM(t.words), 0) FROM assignment_analysis t
                           WHERE t.assignment_id = a.id) END AS words
          FROM assignment a
          LEFT JOIN assignment_delivery_qa q ON q.assignment_id = a.id
+         LEFT JOIN assignment_decline d ON d.assignment_id = a.id
         WHERE a.vendor_id IS NOT NULL`,
     )
     .all() as Row[];
@@ -77,5 +86,15 @@ export function vendorRecords(db: Database): Map<number, VendorRecord> {
 export function vendorRecordsByPair(db: Database): Map<number, RecordByPair> {
   return new Map(
     [...vendorRecordRows(db)].map(([id, held]) => [id, vendorRecordByPair(held)]),
+  );
+}
+
+/**
+ * Every vendor's record split by the specialty named on each job (issue #423), by vendor
+ * id. A vendor with no assignment has no entry (theirs is `vendorRecordBySpecialty([])`).
+ */
+export function vendorRecordsBySpecialty(db: Database): Map<number, RecordBySpecialty> {
+  return new Map(
+    [...vendorRecordRows(db)].map(([id, held]) => [id, vendorRecordBySpecialty(held)]),
   );
 }

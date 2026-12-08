@@ -4616,8 +4616,8 @@ rest of that range:
     review, a stale deferred project counting nothing, the eligibility read's `pairRecord`), each seen to
     fail with the server's change removed; the Roster in Chromium against a real server, in a new
     functional test. Not verified: a roster with hundreds of vendors; a real owner reading the figures.
-  - Not built, filed as #423: the record per specialty, rework rounds, decline reasons, and a sort or
-    filter on an offer screen (none exists).
+  - Not built here: the record per specialty and decline reasons (built as #423, below); rework rounds
+    and a sort or filter on an offer screen (none exists).
 
 - **Issue #206 · ~~An event filter per webhook endpoint, and sending a failed delivery again~~ · DONE — `vendor-core/src/webhook-events.ts` (`WEBHOOK_FILTERABLE_EVENTS`, `parseEventFilter`, `filterAllows`), `.ctv` v12 (`webhook_endpoint_event`, two audit actions), `db/src/vendor/webhooks.ts` (`setWebhookEvents`, `listFailedWebhooks`, `redeliverWebhooks`), three routes in `server/src/webhooks.ts`, `web/src/{webhooks.ts,Webhooks.tsx}`**
   (2026-12-05; design note: `vendor-spec.md`, the issue #206 note, written before the code.) Louis chose
@@ -4643,6 +4643,33 @@ rest of that range:
     Webhooks section in Chromium against a real server with a failing fake receiver. Not verified: a real
     receiver, and a roster with hundreds of failed rows (the list shows the newest 50).
   - Not built, filed as #425: the portal's order events, ports other than 443.
+
+- **Issue #423 · ~~The vendor record per specialty, and decline reasons~~ · DONE — `vendor-core/src/{assignment,record}.ts` (`DECLINE_REASONS`, `vendorRecordBySpecialty`, `vendorRecordInSpecialty`, `declineReasons` in the record), `.ctv` v13 (`assignment.specialty`, `assignment_decline`), `db/src/vendor/{assignments,record}.ts`, `server/src/assignments.ts`, `web/src/{Job.tsx,Vendors.tsx,jobs.ts,vendor-record.ts}`**
+  (2026-12-08; design note: `vendor-spec.md`, the issue #423 note, written before the code.) Louis chose
+  this card, TypeScript (asked first), the scope (the specialty and decline reasons; rework rounds and an
+  offer screen's sort left out) and the five reasons. What it taught:
+  - **The specialty had nowhere to live, so the offer names it.** A project has none; the owner typed one
+    only in the eligibility read. It is now an optional field of the offer, stored as a vendor's tags are
+    (`normalizeSpecialty`) and frozen by trigger, as the pair is, and a repost copies it. A missing or
+    unknown specialty refuses nothing.
+  - **The decline note already existed.** Every vendor move carried an optional note into
+    `assignment_event.note`, read only by the owner; no screen offered it. The form now does, and the
+    reason is a row of its own (`assignment_decline`, immutable, refused for a job that is not declined),
+    so the free text stays out of `audit_event` and out of the webhook body, which carry neither.
+  - **The reasons add up to the declines.** The record counts declines by reason and the roster names the
+    declines with none as "no reason given", so a vendor who chooses not to say is never read as having
+    said something. The caveat now adds that a busy month is not a bad vendor.
+  - **The answer form first sat beside Accept, centred.** Seen in a screenshot in Chromium; it now stacks
+    below the other answers while open.
+  - One query still reads the whole roster (`EXPLAIN`: the vendor index, then a primary-key seek on
+    `assignment_delivery_qa` and on `assignment_decline`).
+  - Verified: the counting and the labels in node; the migration, the triggers and the writes in `db`,
+    each of the two writes seen to fail its test when removed; the routes through Fastify's `inject` (the
+    specialty to the vendor, the reason to the owner only, a refused reason, the eligibility read's
+    `specialtyRecord`); the decline form and the roster's lines in Chromium against a real server, in a new
+    functional test. Not verified: a real vendor choosing a reason, or a roster with hundreds of jobs.
+  - Not built, filed as #427: rework rounds (a new state after `delivered`) and a sort or filter
+    on an offer screen (none exists yet).
 
 ### Epic 14 — Tenancy (spec'd 2026-10-23, not started)
 

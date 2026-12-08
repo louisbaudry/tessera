@@ -8,10 +8,12 @@
 import {
   CAPACITY_STATUSES,
   computePayable,
+  DECLINE_REASONS,
   RATE_TIERS,
   transitionAssignment,
   type AssignmentStatus,
   type CapacityStatus,
+  type DeclineReason,
   type RateTier,
 } from '@cat-tool/vendor-core';
 
@@ -42,6 +44,37 @@ export const VERB_LABEL: Record<VendorVerb, string> = {
   start: 'Start work',
   deliver: 'Deliver',
 };
+
+/**
+ * How a decline's reason reads, to the vendor choosing it and to the owner counting it
+ * (issue #423). A `Record` over the union, so a reason added in `vendor-core` fails
+ * typecheck here until it has words.
+ */
+export const DECLINE_REASON_LABEL: Record<DeclineReason, string> = {
+  no_capacity: 'No time: busy, or the deadline is too tight',
+  rate: 'The rate is too low',
+  subject: 'Outside my field',
+  language_pair: 'Not my language pair',
+  other: 'Another reason',
+};
+
+/** The reasons in the order the decline form offers them. */
+export const DECLINE_REASON_CHOICES: readonly DeclineReason[] = DECLINE_REASONS;
+
+/** The longest note a move carries (the server's own limit, `db/vendor/assignments.ts`). */
+export const DECLINE_NOTE_LIMIT = 2000;
+
+/**
+ * What a decline sends from the form's two fields: the reason chosen (`''` for none) and
+ * the note as typed. A blank note is no note; neither is ever required.
+ */
+export function declineRequest(
+  reason: DeclineReason | '',
+  note: string,
+): { reason: DeclineReason | null; note: string | null } {
+  const trimmed = note.trim();
+  return { reason: reason === '' ? null : reason, note: trimmed === '' ? null : trimmed };
+}
 
 /** The answers a vendor may give a job in this status: exactly the edges the machine has for them. */
 export function availableVerbs(status: AssignmentStatus): VendorVerb[] {

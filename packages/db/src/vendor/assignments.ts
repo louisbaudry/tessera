@@ -18,13 +18,16 @@
 import { formatActor, type AuditActor } from '@cat-tool/core';
 import {
   initialStatus,
+  isDeclineReason,
   isRateTier,
+  normalizeSpecialty,
   outsideClientPool,
   RATE_TIERS,
   transitionAssignment,
   type AssignmentChannel,
   type AssignmentParty,
   type AssignmentStatus,
+  type DeclineReason,
   type RateTier,
   type TierWords,
 } from '@cat-tool/vendor-core';
@@ -68,6 +71,13 @@ export interface Assignment {
    * with it (issue #197). Null for a job offered before `.ctv` v11, or offered with none.
    */
   readonly pair: LanguagePair | null;
+  /**
+   * The specialty the owner named at offer (normalised), frozen with it (issue #423).
+   * Null when none was named, or for a job offered before `.ctv` v13.
+   */
+  readonly specialty: string | null;
+  /** The reason the vendor gave when declining (issue #423), or null for none given. */
+  readonly declineReason: DeclineReason | null;
   readonly createdAt: string;
   readonly updatedAt: string;
 }
@@ -94,9 +104,18 @@ interface Row {
   reopened_from: number | null;
   src_lang: string | null;
   tgt_lang: string | null;
+  specialty: string | null;
+  decline_reason: DeclineReason | null;
   created_at: string;
   updated_at: string;
 }
+
+/**
+ * Every read of an assignment: the row and the reason its decline gave, if any. A view
+ * would be a second definition living in each file; this is one, in code.
+ */
+const SELECT_ASSIGNMENT = `SELECT a.*, d.reason AS decline_reason
+  FROM assignment a LEFT JOIN assignment_decline d ON d.assignment_id = a.id`;
 
 const fromRow = (r: Row): Assignment => ({
   id: r.id,
@@ -111,6 +130,8 @@ const fromRow = (r: Row): Assignment => ({
     r.src_lang !== null && r.tgt_lang !== null
       ? { src: r.src_lang, tgt: r.tgt_lang }
       : null,
+  specialty: r.specialty,
+  declineReason: r.decline_reason,
   createdAt: r.created_at,
   updatedAt: r.updated_at,
 });
@@ -130,6 +151,18 @@ function cleanDeadline(deadline: string | null | undefined): string | null {
   const d = deadline.trim();
   if (Number.isNaN(Date.parse(d))) throw new VendorError(`"${d}" is not a deadline`);
   return new Date(d).toISOString();
+}
+
+/** The longest specialty an offer names, as a vendor's own tags are short labels. */
+export const SPECIALTY_LIMIT = 100;
+
+/** The specialty an offer stores: normalised as a vendor's tags are, or null for none. */
+function cleanSpecialty(specialty: string | null | undefined): string | null {
+  const tag = normalizeSpecialty(specialty ?? '');
+  if (tag.length > SPECIALTY_LIMIT) {
+    throw new VendorError(`a specialty is at most ${SPECIALTY_LIMIT} characters`);
+  }
+  return tag === '' ? null : tag;
 }
 
 function cleanProject(name: string): string {
@@ -183,6 +216,12 @@ export interface JobFields {
    * same: a record's input is never a reason to refuse an offer.
    */
   readonly pair?: LanguagePair | null;
+  /**
+   * The specialty the owner names for this job (issue #423), frozen with it for the
+   * vendor's record per specialty. Stored as `normalizeSpecialty` makes it; omitted or
+   * blank, none. Longer than `SPECIALTY_LIMIT` is refused (`VendorError`).
+   */
+  readonly specialty?: string | null;
   /** Who is offering it — required (audit-spec.md decision 3). */
   readonly actor: AuditActor;
   /**
@@ -292,8 +331,8 @@ export function createDirectOffer(
       .prepare(
         `INSERT INTO assignment
            (project_name, channel, status, vendor_id, deadline, instructions, src_lang, tgt_lang,
-            created_at, updated_at)
-         VALUES (?, 'direct', ?, ?, ?, ?, ?, ?, ?, ?)`,
+            specialty, created_at, updated_at)
+         VALUES (?, 'direct', ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         cleanProject(options.projectName),
@@ -303,6 +342,7 @@ export function createDirectOffer(
         cleanText(options.instructions, 'instructions'),
         pair?.src ?? null,
         pair?.tgt ?? null,
+        cleanSpecialty(options.specialty),
         at,
         at,
       );
@@ -342,8 +382,8 @@ export function postToPool(db: Database.Database, options: PoolPostOptions): Ass
       .prepare(
         `INSERT INTO assignment
            (project_name, channel, status, vendor_id, deadline, instructions, src_lang, tgt_lang,
-            created_at, updated_at)
-         VALUES (?, 'pool', ?, NULL, ?, ?, ?, ?, ?, ?)`,
+            specialty, created_at, updated_at)
+         VALUES (?, 'pool', ?, NULL, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         cleanProject(options.projectName),
@@ -352,6 +392,7 @@ export function postToPool(db: Database.Database, options: PoolPostOptions): Ass
         cleanText(options.instructions, 'instructions'),
         pair?.src ?? null,
         pair?.tgt ?? null,
+        cleanSpecialty(options.specialty),
         at,
         at,
       );
@@ -437,7 +478,7 @@ export function getAssignmentAnalysis(
 }
 
 export function getAssignment(db: Database.Database, id: number): Assignment | null {
-  const row = db.prepare('SELECT * FROM assignment WHERE id = ?').get(id) as
+  const row = db.prepare(`${SELECT_ASSIGNMENT} WHERE a.id = ?`).get(id) as
     Row | undefined;
   return row ? fromRow(row) : null;
 }
@@ -491,6 +532,12 @@ export interface MoveOptions {
   readonly vendorId?: number;
   readonly actor: AuditActor;
   readonly note?: string | null;
+  /**
+   * Why the vendor declines (issue #423): only on a move to `declined`, and optional
+   * there. Stored in `assignment_decline` in the move's own transaction. Refused
+   * (`VendorError`) on any other move, or when it is not one of `DECLINE_REASONS`.
+   */
+  readonly declineReason?: DeclineReason | null;
   readonly now?: Date;
   /**
    * Runs inside the move's own transaction, after the status is changed and the
@@ -534,6 +581,13 @@ export function moveAssignment(db: Database.Database, options: MoveOptions): Ass
       }
 
       transitionAssignment(before.status, options.to, options.by);
+      const reason = options.declineReason ?? null;
+      if (reason !== null) {
+        if (options.to !== 'declined') {
+          throw new VendorError('a reason is given only when declining');
+        }
+        if (!isDeclineReason(reason)) throw new VendorError(`unknown reason "${reason}"`);
+      }
 
       // The conditional write is the second wall: the transaction took the
       // write lock first (`.immediate()`), so the read above is not stale, and
@@ -562,6 +616,11 @@ export function moveAssignment(db: Database.Database, options: MoveOptions): Ass
         note: cleanText(options.note, 'a note'),
         at,
       });
+      if (reason !== null) {
+        db.prepare(
+          'INSERT INTO assignment_decline (assignment_id, reason, at) VALUES (?, ?, ?)',
+        ).run(before.id, reason, at);
+      }
 
       if (
         options.to === 'declined' &&
@@ -592,8 +651,8 @@ function repostToRest(
     .prepare(
       `INSERT INTO assignment
          (project_name, channel, status, vendor_id, deadline, instructions, reopened_from,
-          src_lang, tgt_lang, created_at, updated_at)
-       VALUES (?, 'pool', ?, NULL, ?, ?, ?, ?, ?, ?, ?)`,
+          src_lang, tgt_lang, specialty, created_at, updated_at)
+       VALUES (?, 'pool', ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       declined.projectName,
@@ -603,6 +662,7 @@ function repostToRest(
       declined.id,
       declined.pair?.src ?? null,
       declined.pair?.tgt ?? null,
+      declined.specialty,
       at,
       at,
     ).lastInsertRowid as number;
@@ -637,7 +697,7 @@ export const declineAssignment = (db: Database.Database, o: VendorMove) =>
 
 /** Every assignment on the roster, newest first: the owner's list (backlog #51). */
 export function listAssignments(db: Database.Database): Assignment[] {
-  return (db.prepare('SELECT * FROM assignment ORDER BY id DESC').all() as Row[]).map(
+  return (db.prepare(`${SELECT_ASSIGNMENT} ORDER BY a.id DESC`).all() as Row[]).map(
     fromRow,
   );
 }
@@ -649,7 +709,7 @@ export function listAssignmentsFor(
 ): Assignment[] {
   return (
     db
-      .prepare('SELECT * FROM assignment WHERE vendor_id = ? ORDER BY id DESC')
+      .prepare(`${SELECT_ASSIGNMENT} WHERE a.vendor_id = ? ORDER BY a.id DESC`)
       .all(vendorId) as Row[]
   ).map(fromRow);
 }
@@ -659,7 +719,7 @@ export function listClaimable(db: Database.Database, vendorId: number): Assignme
   return (
     db
       .prepare(
-        `SELECT a.* FROM assignment a
+        `${SELECT_ASSIGNMENT}
          JOIN assignment_pool_member m ON m.assignment_id = a.id
          WHERE a.status = 'pool_open' AND m.vendor_id = ?
          ORDER BY a.id DESC`,

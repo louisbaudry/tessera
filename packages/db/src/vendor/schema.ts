@@ -19,6 +19,7 @@ import type {
   AssignmentStatus,
   CapacityStatus,
   DeadlineNoticeKind,
+  DeclineReason,
   PaymentKind,
   RateTier,
   WebhookFilterableEvent,
@@ -681,6 +682,52 @@ const v12: Migration = {
   },
 };
 
+/** `assignment_decline.reason` since v13: `DECLINE_REASONS` as of issue #423. */
+const V13_DECLINE_REASONS = [
+  'no_capacity',
+  'rate',
+  'subject',
+  'language_pair',
+  'other',
+] as const satisfies readonly DeclineReason[];
+
+/**
+ * v13 (issue #423, vendor-spec.md's #423 note): the specialty named at offer, frozen on
+ * the assignment as the pair is (non-empty when set, never changed once written), and the
+ * reason a vendor gave for a decline, one row per declined job and immutable, written in
+ * the decline's own transaction. Absence is meaningful in both: no specialty named, no
+ * reason given. Older jobs keep neither.
+ */
+const v13: Migration = {
+  version: 13,
+  description: 'the specialty frozen at offer and a decline’s reason (issue #423)',
+  up: (db) => {
+    db.exec(`
+      ALTER TABLE assignment ADD COLUMN specialty TEXT;
+
+      CREATE TRIGGER assignment_specialty_named BEFORE INSERT ON assignment
+      WHEN NEW.specialty = ''
+      BEGIN SELECT RAISE(ABORT, 'an assignment''s specialty is named or null'); END;
+      CREATE TRIGGER assignment_specialty_frozen BEFORE UPDATE ON assignment
+      WHEN NEW.specialty IS NOT OLD.specialty
+      BEGIN SELECT RAISE(ABORT, 'an assignment''s specialty is frozen at offer'); END;
+
+      CREATE TABLE assignment_decline (
+        assignment_id INTEGER PRIMARY KEY REFERENCES assignment(id),
+        reason        TEXT    NOT NULL CHECK (reason IN (${sqlList(V13_DECLINE_REASONS)})),
+        at            TEXT    NOT NULL
+      );
+      CREATE TRIGGER assignment_decline_of_a_decline BEFORE INSERT ON assignment_decline
+      WHEN (SELECT status FROM assignment WHERE id = NEW.assignment_id) IS NOT 'declined'
+      BEGIN SELECT RAISE(ABORT, 'a decline reason is for a declined assignment'); END;
+      CREATE TRIGGER assignment_decline_no_update BEFORE UPDATE ON assignment_decline
+      BEGIN SELECT RAISE(ABORT, 'assignment_decline is fixed at the decline'); END;
+      CREATE TRIGGER assignment_decline_no_delete BEFORE DELETE ON assignment_decline
+      BEGIN SELECT RAISE(ABORT, 'assignment_decline is fixed at the decline'); END;
+    `);
+  },
+};
+
 export const VENDOR_MIGRATIONS: readonly Migration[] = [
   v1,
   v2,
@@ -694,4 +741,5 @@ export const VENDOR_MIGRATIONS: readonly Migration[] = [
   v10,
   v11,
   v12,
+  v13,
 ];

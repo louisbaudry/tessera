@@ -1030,7 +1030,44 @@ speed up). The #123 rules hold unchanged: counts with their samples, read when a
 - **Not built, filed as issue #423:** the record per specialty (a project has no specialty; the owner
   types one only in the eligibility read, so it would have to be named at offer), rework rounds (no
   state sends a delivered job back yet), decline reasons, and a sort or filter on an offer screen
-  (there is none).
+  (there is none). The first two of those that need no new state are built: see the #423 note
+  below.
+
+**Implementation note (issue #423), written before the code (2026-12-08).** The third slice of the
+record, scoped by Louis: **the record per specialty, and decline reasons**. Stack: TypeScript (asked,
+2026-12-08: counts over the same rows as #197). Rework rounds (a new state after `delivered`) and a
+sort or filter on an offer screen (there is none) are left out, filed as issue #427. The #123 rules
+hold unchanged: counts with their samples, read when asked, owner-only, advisory only.
+
+- **A specialty is named at offer and frozen on the job** (`.ctv` v13, `assignment.specialty`), as the
+  pair is: the project has no specialty of its own, so the owner names one in the offer
+  (`POST /api/assignments`, `specialty`), in the same form a vendor's tags are stored
+  (`normalizeSpecialty`: trimmed, lower-case, inner spaces collapsed), at most 100 characters. Optional:
+  an offer with none stores null, and nothing is refused for a missing or unknown specialty (a record's
+  input never gates an offer). A trigger refuses an empty string and any change once written; a repost
+  after a decline copies it. The vendor sees the specialty on the job, as they see the instructions.
+- **By specialty, like by pair.** `vendorRecordBySpecialty` groups the vendor's jobs by the specialty
+  frozen on each, ordered by name (never by figure), and says how many answered offers named none
+  (offered without one, or before v13), which are in the totals only. The Roster shows the lines
+  under "By specialty" beside "By language pair"; the eligibility read, when the owner types a
+  specialty, gives each candidate their record in it (`specialtyRecord`) beside `pairRecord`.
+- **A decline may give one reason from a closed list**, approved by Louis (2026-12-08): `no_capacity`
+  (busy, or the deadline is too tight), `rate` (the pay is too low), `subject` (outside my field),
+  `language_pair` (not my pair), `other`. `DECLINE_REASONS` in `vendor-core` is the one definition; the
+  migration writes the list as a frozen literal (`db/check-lists.test.ts` ties the two). It is stored
+  in `assignment_decline` (one row per declined job, immutable by trigger), written in the decline's
+  own transaction by `moveAssignment`, and only for a move to `declined`. Giving no reason is allowed
+  and stores no row; a declined job with no row is "no reason given", never guessed.
+- **The note is the event's note, as it already was.** A vendor's move already carried an optional
+  note into `assignment_event.note`, which only the owner reads in the job's history; the decline form
+  now offers it. It is free text and may hold personal data, so it stays out of `audit_event` and out of
+  the webhook body (ids and states only, the #125 rule), and the reason is not added to the webhook
+  either.
+- **In the record, the reasons are counts of declines.** `VendorRecord.declineReasons` counts the
+  declines by reason; the screen reads "Declined 3: 2 no capacity, 1 rate" and names the declines with
+  no reason given, so the parts always add up to the declines. A reason says why one job was turned
+  down; a vendor who often says `no_capacity` is a busy vendor, not a bad one, and the caveat says so.
+  A direct offer left unanswered is still no decline and has no reason (§4, settled).
 
 **Implementation note (#124, issue #190 part 2), written before the code (2026-10-09).** Whether a
 vendor editing a project sees the editor's Resources panel (backlog #114), decided by Louis:

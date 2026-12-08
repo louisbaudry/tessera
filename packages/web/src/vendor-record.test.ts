@@ -3,10 +3,12 @@ import { describe, expect, it } from 'vitest';
 
 import {
   acceptanceLabel,
+  declinesLabel,
   onTimeLabel,
   pairLabel,
   qaLabel,
   unpairedLabel,
+  unspecifiedLabel,
 } from './vendor-record.js';
 
 const record = (over: Partial<VendorRecord> = {}): VendorRecord => ({
@@ -18,6 +20,7 @@ const record = (over: Partial<VendorRecord> = {}): VendorRecord => ({
   qaJobs: 0,
   qaBlocking: 0,
   qaWords: 0,
+  declineReasons: { no_capacity: 0, rate: 0, subject: 0, language_pair: 0, other: 0 },
   ...over,
 });
 
@@ -99,6 +102,47 @@ describe('pairLabel and unpairedLabel (issue #197)', () => {
     expect(unpairedLabel(0)).toBeNull();
     expect(unpairedLabel(1)).toBe(
       '1 offer answered before the pair was recorded, in the totals only',
+    );
+  });
+});
+
+describe('declinesLabel (issue #423)', () => {
+  const reasons = (over: Partial<VendorRecord['declineReasons']>) => ({
+    ...record().declineReasons,
+    ...over,
+  });
+
+  it('says nothing for a vendor who declined nothing', () => {
+    expect(declinesLabel(record({ answered: 2, accepted: 2 }))).toBeNull();
+  });
+
+  it('names each reason given, then the declines with none, adding up to the declines', () => {
+    expect(
+      declinesLabel(
+        record({
+          answered: 5,
+          accepted: 1,
+          declineReasons: reasons({ no_capacity: 2, rate: 1 }),
+        }),
+      ),
+    ).toBe('Declined 4: 2 no capacity, 1 rate, 1 no reason given');
+  });
+
+  it('says so when no decline gave a reason', () => {
+    expect(declinesLabel(record({ answered: 1, accepted: 0 }))).toBe(
+      'Declined 1: 1 no reason given',
+    );
+  });
+});
+
+describe('unspecifiedLabel (issue #423)', () => {
+  it('says nothing when every answered offer named a specialty', () => {
+    expect(unspecifiedLabel(0)).toBeNull();
+  });
+
+  it('counts the offers that named none', () => {
+    expect(unspecifiedLabel(1)).toBe(
+      '1 offer answered with no specialty named, in the totals only',
     );
   });
 });
