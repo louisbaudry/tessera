@@ -20,11 +20,13 @@ import { useAction } from './use-action.js';
 import { Webhooks } from './Webhooks.js';
 import {
   acceptanceLabel,
+  declinesLabel,
   onTimeLabel,
   pairLabel,
   qaLabel,
   RECORD_CAVEAT,
   unpairedLabel,
+  unspecifiedLabel,
 } from './vendor-record.js';
 import { useLoad } from './use-load.js';
 
@@ -218,12 +220,19 @@ function InvitationLine({
   );
 }
 
-/** One record as a line of counts: acceptance, on time, and the QA count when there is one. */
+/**
+ * One record as a line of counts: acceptance, the declines by reason when there are any
+ * (issue #423), on time, and the QA count when there is one.
+ */
 function recordLine(record: RosterEntry['record']): string {
   const qa = qaLabel(record);
-  return [acceptanceLabel(record), onTimeLabel(record), ...(qa ? [qa] : [])].join(
-    ' \u00b7 ',
-  );
+  const declines = declinesLabel(record);
+  return [
+    acceptanceLabel(record),
+    ...(declines ? [declines] : []),
+    onTimeLabel(record),
+    ...(qa ? [qa] : []),
+  ].join(' \u00b7 ');
 }
 
 function Roster() {
@@ -257,6 +266,21 @@ function Roster() {
                       ))}
                       {unpairedLabel(v.recordByPair.unpaired) && (
                         <li>{unpairedLabel(v.recordByPair.unpaired)}</li>
+                      )}
+                    </ul>
+                  </details>
+                )}
+                {v.recordBySpecialty.specialties.length > 0 && (
+                  <details className="record-pairs">
+                    <summary>By specialty</summary>
+                    <ul>
+                      {v.recordBySpecialty.specialties.map((s) => (
+                        <li key={s.specialty}>
+                          <strong>{s.specialty}</strong> {recordLine(s.record)}
+                        </li>
+                      ))}
+                      {unspecifiedLabel(v.recordBySpecialty.unspecified) && (
+                        <li>{unspecifiedLabel(v.recordBySpecialty.unspecified)}</li>
                       )}
                     </ul>
                   </details>

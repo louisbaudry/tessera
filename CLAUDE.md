@@ -629,12 +629,16 @@ Epic 9 (`planning/vendor-spec.md`): `vendor-core` is the headless domain
   `vendor-core/src/record.ts`, `db/src/vendor/record.ts`): of the offers answered how
   many were accepted, of the deliveries with a deadline how many were on time, and the
   blocking QA findings at delivery over the words paid, each shown with its sample and
-  never a lone percentage or one merged number, overall and per language pair. It is read
+  never a lone percentage or one merged number, overall, per language pair and per specialty
+  (issue #423), with the declines by reason. It is read
   when asked and never stored, so it cannot disagree with `assignment_event`, and it is
   advisory: nothing sorts, filters or excludes a vendor by it. Its two inputs that cannot be
   read later are frozen (`.ctv` v11): the pair on the assignment at offer, and the QA count
   in `assignment_delivery_qa` at delivery, never at review (review requires none left), and
-  a count that could not be taken is no row, never 0. Silence on a direct
+  a count that could not be taken is no row, never 0. The specialty the owner names at offer
+  is frozen the same way (`.ctv` v13). A decline's reason is one of `DECLINE_REASONS`, optional,
+  a row in `assignment_decline` written in the decline's transaction; its note is the event's
+  note, which stays out of `audit_event` and the webhook body. Silence on a direct
   offer is not a decline, and §4 is settled (2026-10-09): a declined or missed direct offer
   is never converted to a pool post by itself, the owner re-offers.
 - **A webhook is the only call the server makes to a URL a person typed, and it

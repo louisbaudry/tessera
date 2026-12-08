@@ -5,11 +5,16 @@
  * side and **no total** (decision 10): the sum is the vendor's to read, and
  * becomes a fact only at delivery, when it appears here as what locked.
  */
+import type { DeclineReason } from '@cat-tool/vendor-core';
 import { useCallback, useState } from 'react';
 
 import { api, type LockedPayable, type OfferDetail } from './api.js';
 import {
   availableVerbs,
+  DECLINE_NOTE_LIMIT,
+  DECLINE_REASON_CHOICES,
+  DECLINE_REASON_LABEL,
+  declineRequest,
   formatDeadline,
   formatMicros,
   isWorkable,
@@ -81,6 +86,12 @@ function Job({
         <p className="muted">
           Deadline: {formatDeadline(job.deadline)} {'·'} offered{' '}
           {formatDeadline(job.offeredAt)}
+          {job.specialty !== null && (
+            <>
+              {' '}
+              {'·'} specialty: {job.specialty}
+            </>
+          )}
         </p>
       </header>
 
@@ -256,9 +267,15 @@ function Answers({
 }) {
   const action = useAction();
   const [confirmDecline, setConfirmDecline] = useState(false);
+  // A decline's reason and note (issue #423): both optional, both for the owner only.
+  const [reason, setReason] = useState<DeclineReason | ''>('');
+  const [note, setNote] = useState('');
 
   const answer = async (verb: VendorVerb) => {
-    const done = await action.run((token) => api.answerJob(token, tenantId, id, verb));
+    const why = verb === 'decline' ? declineRequest(reason, note) : {};
+    const done = await action.run((token) =>
+      api.answerJob(token, tenantId, id, verb, why),
+    );
     if (done) onAnswered();
   };
 
@@ -269,23 +286,49 @@ function Answers({
           {verbs.map((verb) =>
             verb === 'decline' ? (
               confirmDecline ? (
-                <span key={verb} className="confirm">
-                  Decline this job?{' '}
-                  <button
-                    type="button"
-                    disabled={action.busy}
-                    onClick={() => void answer('decline')}
-                  >
-                    Yes, decline
-                  </button>{' '}
-                  <button
-                    type="button"
-                    className="link"
-                    onClick={() => setConfirmDecline(false)}
-                  >
-                    Cancel
-                  </button>
-                </span>
+                <fieldset key={verb} className="confirm decline-form">
+                  <legend>Decline this job?</legend>
+                  <label>
+                    Reason (optional){' '}
+                    <select
+                      value={reason}
+                      onChange={(e) => setReason(e.target.value as DeclineReason | '')}
+                    >
+                      <option value="">No reason given</option>
+                      {DECLINE_REASON_CHOICES.map((r) => (
+                        <option key={r} value={r}>
+                          {DECLINE_REASON_LABEL[r]}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label>
+                    Note to the project manager (optional)
+                    <textarea
+                      value={note}
+                      maxLength={DECLINE_NOTE_LIMIT}
+                      rows={2}
+                      onChange={(e) => setNote(e.target.value)}
+                    />
+                  </label>
+                  <p className="muted">Only the project manager sees these.</p>
+                  <div>
+                    <button
+                      type="button"
+                      disabled={action.busy}
+                      onClick={() => void answer('decline')}
+                    >
+                      Yes, decline
+                    </button>{' '}
+                    <button
+                      type="button"
+                      className="link"
+                      onClick={() => setConfirmDecline(false)}
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </fieldset>
               ) : (
                 <button
                   key={verb}

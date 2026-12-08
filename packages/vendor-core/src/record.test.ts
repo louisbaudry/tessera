@@ -4,7 +4,9 @@ import {
   blockingPerThousandWords,
   vendorRecord,
   vendorRecordByPair,
+  vendorRecordBySpecialty,
   vendorRecordInPair,
+  vendorRecordInSpecialty,
   type RecordRow,
 } from './record.js';
 
@@ -15,6 +17,8 @@ const row = (over: Partial<RecordRow> = {}): RecordRow => ({
   pair: null,
   blockingQa: null,
   words: null,
+  specialty: null,
+  declineReason: null,
   ...over,
 });
 
@@ -29,6 +33,7 @@ describe('vendorRecord', () => {
       qaJobs: 0,
       qaBlocking: 0,
       qaWords: 0,
+      declineReasons: { no_capacity: 0, rate: 0, subject: 0, language_pair: 0, other: 0 },
     });
   });
 
@@ -191,5 +196,88 @@ describe('vendorRecordInPair (issue #197)', () => {
       { src: 'en-GB', tgt: 'fr-CA' },
     );
     expect([r.answered, r.accepted]).toEqual([1, 1]);
+  });
+});
+
+describe('decline reasons (issue #423)', () => {
+  it('counts the declines that gave a reason, by reason, and no other row', () => {
+    const r = vendorRecord([
+      row({ status: 'declined', declineReason: 'no_capacity' }),
+      row({ status: 'declined', declineReason: 'no_capacity' }),
+      row({ status: 'declined', declineReason: 'rate' }),
+      row({ status: 'declined' }),
+      // A reason on a row that is not a decline is not a decline's reason.
+      row({ status: 'accepted', declineReason: 'subject' }),
+    ]);
+    expect(r.answered - r.accepted).toBe(4);
+    expect(r.declineReasons).toEqual({
+      no_capacity: 2,
+      rate: 1,
+      subject: 0,
+      language_pair: 0,
+      other: 0,
+    });
+  });
+
+  it('never counts an unanswered offer as a decline, reason or not', () => {
+    const r = vendorRecord([row({ status: 'offered' })]);
+    expect(Object.values(r.declineReasons).every((n) => n === 0)).toBe(true);
+    expect(r.answered).toBe(0);
+  });
+});
+
+describe('vendorRecordBySpecialty (issue #423)', () => {
+  it('gives each specialty its own record, ordered by name', () => {
+    const by = vendorRecordBySpecialty([
+      row({ status: 'accepted', specialty: 'medical' }),
+      row({ status: 'declined', specialty: 'legal', declineReason: 'subject' }),
+      row({ status: 'accepted', specialty: 'legal' }),
+    ]);
+    expect(by.specialties.map((s) => s.specialty)).toEqual(['legal', 'medical']);
+    expect(by.specialties[0]!.record.answered).toBe(2);
+    expect(by.specialties[0]!.record.declineReasons.subject).toBe(1);
+    expect(by.specialties[1]!.record.accepted).toBe(1);
+    expect(by.unspecified).toBe(0);
+  });
+
+  it('puts a job with no specialty in no line and counts the answered offers it leaves out', () => {
+    const by = vendorRecordBySpecialty([
+      row({ status: 'accepted' }),
+      row({ status: 'declined' }),
+      row({ status: 'offered' }),
+      row({ status: 'accepted', specialty: 'legal' }),
+    ]);
+    expect(by.specialties).toHaveLength(1);
+    expect(by.unspecified).toBe(2);
+  });
+
+  it('adds up, line by line plus the unspecified, to the whole record', () => {
+    const rows = [
+      row({ status: 'accepted', specialty: 'legal' }),
+      row({ status: 'declined', specialty: 'medical' }),
+      row({ status: 'declined' }),
+      row({ status: 'reviewed', specialty: 'legal' }),
+    ];
+    const by = vendorRecordBySpecialty(rows);
+    const lines = by.specialties.reduce((n, s) => n + s.record.answered, 0);
+    expect(lines + by.unspecified).toBe(vendorRecord(rows).answered);
+  });
+
+  it('has nothing to show for a vendor with no jobs', () => {
+    expect(vendorRecordBySpecialty([])).toEqual({ specialties: [], unspecified: 0 });
+  });
+});
+
+describe('vendorRecordInSpecialty (issue #423)', () => {
+  it('reads the jobs of one specialty, as the owner typed it', () => {
+    const rows = [
+      row({ status: 'accepted', specialty: 'legal contracts' }),
+      row({ status: 'declined', specialty: 'medical' }),
+      row({ status: 'accepted' }),
+    ];
+    const r = vendorRecordInSpecialty(rows, '  Legal   Contracts ');
+    expect(r.answered).toBe(1);
+    expect(r.accepted).toBe(1);
+    expect(vendorRecordInSpecialty(rows, 'finance').answered).toBe(0);
   });
 });

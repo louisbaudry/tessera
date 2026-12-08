@@ -7,13 +7,15 @@
  */
 import {
   blockingPerThousandWords,
+  DECLINE_REASONS,
+  type DeclineReason,
   type RecordPair,
   type VendorRecord,
 } from '@cat-tool/vendor-core';
 
 /** Said once beside the figures: they inform a person's choice, they never make it. */
 export const RECORD_CAVEAT =
-  'Counted from each job’s history. Small numbers say little, and a hard file, a tight deadline or a QA finding the source already carried is not a bad vendor. Nothing here ranks or excludes anyone.';
+  'Counted from each job’s history. Small numbers say little, and a hard file, a tight deadline, a QA finding the source already carried or a busy month is not a bad vendor. Nothing here ranks or excludes anyone.';
 
 const plural = (n: number, one: string, many: string): string =>
   `${n.toLocaleString()} ${n === 1 ? one : many}`;
@@ -67,4 +69,38 @@ export function pairLabel(pair: RecordPair): string {
 export function unpairedLabel(unpaired: number): string | null {
   if (unpaired === 0) return null;
   return `${plural(unpaired, 'offer', 'offers')} answered before the pair was recorded, in the totals only`;
+}
+
+/** A decline's reason as the roster counts it: short, beside a number (issue #423). */
+export const DECLINE_REASON_SHORT: Record<DeclineReason, string> = {
+  no_capacity: 'no capacity',
+  rate: 'rate',
+  subject: 'outside their field',
+  language_pair: 'not their pair',
+  other: 'other',
+};
+
+/**
+ * "Declined 3: 2 no capacity, 1 rate", with the declines that gave no reason named as
+ * such, so the parts always add up to the declines (issue #423). Null with no decline.
+ */
+export function declinesLabel(record: VendorRecord): string | null {
+  const declined = record.answered - record.accepted;
+  if (declined === 0) return null;
+  const parts = DECLINE_REASONS.filter((r) => record.declineReasons[r] > 0).map(
+    (r) => `${record.declineReasons[r].toLocaleString()} ${DECLINE_REASON_SHORT[r]}`,
+  );
+  const given = DECLINE_REASONS.reduce((n, r) => n + record.declineReasons[r], 0);
+  if (declined - given > 0)
+    parts.push(`${(declined - given).toLocaleString()} no reason given`);
+  return `Declined ${declined.toLocaleString()}: ${parts.join(', ')}`;
+}
+
+/**
+ * What the specialty lines leave out, or null when nothing: offers answered that named
+ * no specialty at offer (issue #423), which are in the totals above.
+ */
+export function unspecifiedLabel(unspecified: number): string | null {
+  if (unspecified === 0) return null;
+  return `${plural(unspecified, 'offer', 'offers')} answered with no specialty named, in the totals only`;
 }

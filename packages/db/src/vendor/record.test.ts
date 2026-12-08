@@ -25,6 +25,7 @@ import {
   VENDOR_MIGRATIONS,
   vendorRecords,
   vendorRecordsByPair,
+  vendorRecordsBySpecialty,
 } from './index.js';
 
 const owner = { ...TEST_ACTOR, label: 'owner' };
@@ -301,5 +302,151 @@ describe('a roster from before v11', () => {
     } finally {
       migrated.close();
     }
+  });
+});
+
+describe('the specialty named at offer (issue #423)', () => {
+  it('is stored as a vendor tag is, and none when blank', () => {
+    const a = createDirectOffer(roster, {
+      projectName: 'p',
+      vendorId: ana,
+      actor: owner,
+      specialty: '  Legal   Contracts ',
+    });
+    expect(getAssignment(roster, a.id)!.specialty).toBe('legal contracts');
+    const b = createDirectOffer(roster, {
+      projectName: 'p',
+      vendorId: ana,
+      actor: owner,
+      specialty: '   ',
+    });
+    expect(getAssignment(roster, b.id)!.specialty).toBeNull();
+  });
+
+  it('refuses one too long to be a label, and offers nothing then', () => {
+    expect(() =>
+      createDirectOffer(roster, {
+        projectName: 'p',
+        vendorId: ana,
+        actor: owner,
+        specialty: 'x'.repeat(101),
+      }),
+    ).toThrow(/at most 100/);
+    expect(listAssignments(roster)).toHaveLength(0);
+  });
+
+  it('is frozen once written, and copied to the repost of a declined pool job', () => {
+    const a = postToPool(roster, {
+      projectName: 'p',
+      vendorIds: [ana, ben],
+      actor: owner,
+      specialty: 'medical',
+    });
+    expect(() =>
+      roster.prepare("UPDATE assignment SET specialty = 'legal' WHERE id = ?").run(a.id),
+    ).toThrow(/frozen at offer/);
+    claimAssignment(roster, { assignmentId: a.id, vendorId: ana, actor: vendorActor });
+    declineAssignment(roster, { assignmentId: a.id, vendorId: ana, actor: vendorActor });
+    const repost = listAssignments(roster).find((x) => x.reopenedFrom === a.id)!;
+    expect(repost.specialty).toBe('medical');
+  });
+
+  it('splits the record by specialty, with the offers that named none counted apart', () => {
+    for (const specialty of ['legal', 'legal', 'medical', null]) {
+      const a = createDirectOffer(roster, {
+        projectName: 'p',
+        vendorId: ana,
+        actor: owner,
+        specialty,
+      });
+      moveAssignment(roster, {
+        assignmentId: a.id,
+        vendorId: ana,
+        to: 'accepted',
+        by: 'vendor',
+        actor: vendorActor,
+      });
+    }
+    const by = vendorRecordsBySpecialty(roster).get(ana)!;
+    expect(by.specialties.map((x) => [x.specialty, x.record.accepted])).toEqual([
+      ['legal', 2],
+      ['medical', 1],
+    ]);
+    expect(by.unspecified).toBe(1);
+  });
+});
+
+describe("a decline's reason (issue #423)", () => {
+  const direct = () =>
+    createDirectOffer(roster, { projectName: 'p', vendorId: ana, actor: owner }).id;
+
+  it('is stored with the decline and counted in the record by reason', () => {
+    const a = direct();
+    declineAssignment(roster, {
+      assignmentId: a,
+      vendorId: ana,
+      actor: vendorActor,
+      declineReason: 'rate',
+      note: 'the pay is below my minimum',
+    });
+    declineAssignment(roster, {
+      assignmentId: direct(),
+      vendorId: ana,
+      actor: vendorActor,
+    });
+    expect(getAssignment(roster, a)!.declineReason).toBe('rate');
+    const record = vendorRecords(roster).get(ana)!;
+    expect(record.answered - record.accepted).toBe(2);
+    expect(record.declineReasons).toMatchObject({ rate: 1, no_capacity: 0 });
+  });
+
+  it('is refused on any move but a decline, and an unknown one is refused, moving nothing', () => {
+    const a = direct();
+    expect(() =>
+      moveAssignment(roster, {
+        assignmentId: a,
+        vendorId: ana,
+        to: 'accepted',
+        by: 'vendor',
+        actor: vendorActor,
+        declineReason: 'rate',
+      }),
+    ).toThrow(/only when declining/);
+    expect(() =>
+      declineAssignment(roster, {
+        assignmentId: a,
+        vendorId: ana,
+        actor: vendorActor,
+        declineReason: 'busy' as never,
+      }),
+    ).toThrow(/unknown reason/);
+    expect(getAssignment(roster, a)!.status).toBe('offered');
+    expect(roster.prepare('SELECT COUNT(*) AS n FROM assignment_decline').get()).toEqual({
+      n: 0,
+    });
+  });
+
+  it('cannot be changed, removed or written for a job that was not declined', () => {
+    const a = direct();
+    declineAssignment(roster, {
+      assignmentId: a,
+      vendorId: ana,
+      actor: vendorActor,
+      declineReason: 'subject',
+    });
+    expect(() =>
+      roster.prepare("UPDATE assignment_decline SET reason = 'other'").run(),
+    ).toThrow(/fixed at the decline/);
+    expect(() => roster.prepare('DELETE FROM assignment_decline').run()).toThrow(
+      /fixed at the decline/,
+    );
+    const open = direct();
+    expect(() =>
+      roster
+        .prepare(
+          "INSERT INTO assignment_decline (assignment_id, reason, at) VALUES (?, 'rate', 'n')",
+        )
+        .run(open),
+    ).toThrow(/for a declined assignment/);
   });
 });

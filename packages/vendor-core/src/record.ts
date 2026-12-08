@@ -3,14 +3,20 @@
  * how many of the offers they answered they accepted, how many of the jobs they
  * delivered came in by the deadline, and (issue #197) how many blocking QA findings
  * their deliveries carried for the words they were paid for, overall and per language
- * pair. Counts, each with its sample size, and deliberately never one score: a rate
+ * pair, and (issue #423) per specialty and with the reasons given for each decline.
+ * Counts, each with its sample size, and deliberately never one score: a rate
  * without its denominator, or a number that ranks people, is what this must not
  * become. Pure: rows in, counts out. Which assignments a vendor holds, when their
  * `delivered` event happened and what was counted at delivery is `db`'s.
  */
 import { primarySubtag } from '@cat-tool/core/model';
 
-import type { AssignmentStatus } from './assignment.js';
+import { normalizeSpecialty } from './profile.js';
+import {
+  DECLINE_REASONS,
+  type AssignmentStatus,
+  type DeclineReason,
+} from './assignment.js';
 
 /** One assignment held by a vendor, as the record reads it. */
 export interface RecordRow {
@@ -32,6 +38,13 @@ export interface RecordRow {
   readonly blockingQa: number | null;
   /** The words of the analysis frozen at offer, or null when the job had none. */
   readonly words: number | null;
+  /**
+   * The specialty named at offer (stored normalised), or null when the owner named none
+   * or the job was offered before `.ctv` v13 (issue #423).
+   */
+  readonly specialty: string | null;
+  /** The reason the vendor gave for declining, or null for none given (or not declined). */
+  readonly declineReason: DeclineReason | null;
 }
 
 /** A language pair as the record groups by it: primary subtags, as frozen at offer. */
@@ -68,6 +81,11 @@ export interface VendorRecord {
   readonly qaBlocking: number;
   /** Of `qaJobs`, the words of their frozen analyses, summed. */
   readonly qaWords: number;
+  /**
+   * The declines (`answered - accepted`) that gave a reason, by reason (issue #423). A
+   * decline with no reason is in none of them, so the screen names the rest as such.
+   */
+  readonly declineReasons: Readonly<Record<DeclineReason, number>>;
 }
 
 /** A vendor's record in one language pair. */
@@ -85,6 +103,23 @@ export interface RecordByPair {
    * before pairs were recorded; counted as offers answered, the same unit as `answered`.
    */
   readonly unpaired: number;
+}
+
+/** A vendor's record for one specialty named at offer (issue #423). */
+export interface SpecialtyRecord {
+  readonly specialty: string;
+  readonly record: VendorRecord;
+}
+
+/** A vendor's record split by the specialty named on each job. */
+export interface RecordBySpecialty {
+  /** One entry per specialty the vendor holds a job in, by name (never by figure). */
+  readonly specialties: readonly SpecialtyRecord[];
+  /**
+   * Answered offers in the totals that named no specialty (offered without one, or before
+   * `.ctv` v13), and so are in no line: the same unit as `answered`.
+   */
+  readonly unspecified: number;
 }
 
 /** The instant of an ISO string, or null when it does not parse (a deadline is checked on write). */
@@ -109,9 +144,16 @@ export function vendorRecord(rows: readonly RecordRow[]): VendorRecord {
   let qaJobs = 0;
   let qaBlocking = 0;
   let qaWords = 0;
+  const declineReasons = Object.fromEntries(DECLINE_REASONS.map((r) => [r, 0])) as Record<
+    DeclineReason,
+    number
+  >;
   for (const row of rows) {
     if (ACCEPTED.has(row.status)) accepted += 1;
-    else if (row.status === 'declined') declined += 1;
+    else if (row.status === 'declined') {
+      declined += 1;
+      if (row.declineReason !== null) declineReasons[row.declineReason] += 1;
+    }
     if (row.status !== 'delivered' && row.status !== 'reviewed') continue;
     delivered += 1;
     if (row.blockingQa !== null && row.words !== null && row.words > 0) {
@@ -134,7 +176,42 @@ export function vendorRecord(rows: readonly RecordRow[]): VendorRecord {
     qaJobs,
     qaBlocking,
     qaWords,
+    declineReasons,
   };
+}
+
+/** Whether a row is an answered offer, the unit the "in no line" counts are in. */
+const answered = (row: RecordRow): boolean =>
+  ACCEPTED.has(row.status) || row.status === 'declined';
+
+/**
+ * The rows grouped by a key, each group's record, ordered by `compare` (by name, never by
+ * figure): the one shape of "by pair" and "by specialty". `idOf` is only the map key. A
+ * row with no key is in no group, and counted in `none` when it is an answered offer.
+ */
+function groupRecords<K>(
+  rows: readonly RecordRow[],
+  keyOf: (row: RecordRow) => K | null,
+  idOf: (key: K) => string,
+  compare: (a: K, b: K) => number,
+): { groups: Array<{ key: K; record: VendorRecord }>; none: number } {
+  const byLabel = new Map<string, { key: K; rows: RecordRow[] }>();
+  let none = 0;
+  for (const row of rows) {
+    const key = keyOf(row);
+    if (key === null) {
+      if (answered(row)) none += 1;
+      continue;
+    }
+    const at = idOf(key);
+    const held = byLabel.get(at);
+    if (held) held.rows.push(row);
+    else byLabel.set(at, { key, rows: [row] });
+  }
+  const groups = [...byLabel.values()]
+    .sort((a, b) => compare(a.key, b.key))
+    .map(({ key, rows: held }) => ({ key, record: vendorRecord(held) }));
+  return { groups, none };
 }
 
 /**
@@ -144,26 +221,51 @@ export function vendorRecord(rows: readonly RecordRow[]): VendorRecord {
  * answered offers that leaves out, so the lines never silently add up to less.
  */
 export function vendorRecordByPair(rows: readonly RecordRow[]): RecordByPair {
-  const byKey = new Map<string, { pair: RecordPair; rows: RecordRow[] }>();
-  let unpaired = 0;
-  for (const row of rows) {
-    if (row.pair === null) {
-      if (ACCEPTED.has(row.status) || row.status === 'declined') unpaired += 1;
-      continue;
-    }
-    const key = `${row.pair.src}\u0000${row.pair.tgt}`;
-    const held = byKey.get(key);
-    if (held) held.rows.push(row);
-    else byKey.set(key, { pair: { src: row.pair.src, tgt: row.pair.tgt }, rows: [row] });
-  }
-  const pairs = [...byKey.values()]
-    .sort(
-      (a, b) =>
-        a.pair.src.localeCompare(b.pair.src, 'en') ||
-        a.pair.tgt.localeCompare(b.pair.tgt, 'en'),
-    )
-    .map(({ pair, rows: held }) => ({ pair, record: vendorRecord(held) }));
-  return { pairs, unpaired };
+  const { groups, none } = groupRecords(
+    rows,
+    (row) => row.pair,
+    (pair) => `${pair.src}\u0000${pair.tgt}`,
+    (a, b) => a.src.localeCompare(b.src, 'en') || a.tgt.localeCompare(b.tgt, 'en'),
+  );
+  return {
+    pairs: groups.map(({ key, record }) => ({
+      pair: { src: key.src, tgt: key.tgt },
+      record,
+    })),
+    unpaired: none,
+  };
+}
+
+/**
+ * The same record, split by the specialty named on each job at offer (issue #423),
+ * ordered by name, so nothing here ranks one specialty, or one vendor, above another.
+ * `unspecified` says how many answered offers named none, so the lines never silently
+ * add up to less than the totals.
+ */
+export function vendorRecordBySpecialty(rows: readonly RecordRow[]): RecordBySpecialty {
+  const { groups, none } = groupRecords(
+    rows,
+    (row) => row.specialty,
+    (specialty) => specialty,
+    (a, b) => a.localeCompare(b, 'en'),
+  );
+  return {
+    specialties: groups.map(({ key, record }) => ({ specialty: key, record })),
+    unspecified: none,
+  };
+}
+
+/**
+ * The record of the jobs offered in one specialty (issue #423): what the eligibility read
+ * shows beside each candidate when the owner names a specialty. Compared in the stored
+ * form (`normalizeSpecialty`), so "Legal " reads the `legal` jobs.
+ */
+export function vendorRecordInSpecialty(
+  rows: readonly RecordRow[],
+  specialty: string,
+): VendorRecord {
+  const wanted = normalizeSpecialty(specialty);
+  return vendorRecord(rows.filter((r) => r.specialty !== null && r.specialty === wanted));
 }
 
 /**

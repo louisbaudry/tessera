@@ -98,7 +98,10 @@ import {
 import {
   AssignmentPartyError,
   daysToPay,
+  DECLINE_REASONS,
   isCapacityStatus,
+  isDeclineReason,
+  normalizeSpecialty,
   parseTimeOff,
   type DateWindow,
   InvalidAssignmentTransitionError,
@@ -106,7 +109,9 @@ import {
   totalsByCurrency,
   vendorRecord,
   vendorRecordByPair,
+  vendorRecordBySpecialty,
   vendorRecordInPair,
+  vendorRecordInSpecialty,
   type PaymentStatus,
   type RateTier,
   type TierWords,
@@ -261,6 +266,8 @@ export function registerAssignmentRoutes(
       getVendor(roster, vendorId)?.accountId ?? null;
     return {
       ...vendorView(a),
+      // Why the vendor declined, when they said (issue #423): owner-only, as the history is.
+      declineReason: a.declineReason,
       analysis: getAssignmentAnalysis(roster, a.id),
       payable: getAssignmentPayable(roster, a.id),
       payment: getPaymentState(roster, a.id),
@@ -285,6 +292,8 @@ export function registerAssignmentRoutes(
       status: a.status,
       deadline: a.deadline,
       instructions: a.instructions,
+      // The specialty the owner named for the job (issue #423), shown like the instructions.
+      specialty: a.specialty,
       reopenedFrom: a.reopenedFrom,
       offeredAt: a.createdAt,
     };
@@ -351,13 +360,21 @@ export function registerAssignmentRoutes(
       vendors?: unknown;
       deadline?: unknown;
       instructions?: unknown;
+      specialty?: unknown;
       overrideClientPool?: unknown;
     };
   }>('/api/assignments', async (req, reply) => {
     const tenant = deps.ownTenant(req);
     const body = req.body ?? {};
-    const { project, channel, vendors, deadline, instructions, overrideClientPool } =
-      body;
+    const {
+      project,
+      channel,
+      vendors,
+      deadline,
+      instructions,
+      specialty,
+      overrideClientPool,
+    } = body;
     if (typeof project !== 'string' || !isSlug(project)) {
       return reply.code(400).send({ error: 'project must be a project name' });
     }
@@ -376,6 +393,7 @@ export function registerAssignmentRoutes(
     for (const [field, value] of [
       ['deadline', deadline],
       ['instructions', instructions],
+      ['specialty', specialty],
     ] as const) {
       if (value !== undefined && value !== null && typeof value !== 'string') {
         return reply.code(400).send({ error: `${field} must be text` });
@@ -408,8 +426,10 @@ export function registerAssignmentRoutes(
         // The project's words by tier as they stand now, frozen with the offer
         // (backlog #116): a tier cannot be read from a segment later.
         analysis: await analyseProject(projectPath(storageRoot, tenant, project)),
-        // The pair too, for the vendor's record per pair (issue #197).
+        // The pair too, for the vendor's record per pair (issue #197), and the specialty
+        // the owner names, for the record per specialty (issue #423).
         pair: job.pair,
+        specialty: (specialty as string | null | undefined) ?? null,
         actor: deps.sessionActor(req),
         clientPool: {
           portalClientId: job.portalClientId,
@@ -1058,6 +1078,8 @@ export function registerAssignmentRoutes(
             // #197 notes); per pair as frozen at offer, with what no pair covers.
             record: vendorRecord(held),
             recordByPair: vendorRecordByPair(held),
+            // And per specialty named at offer (issue #423).
+            recordBySpecialty: vendorRecordBySpecialty(held),
           };
         }),
       };
@@ -1097,6 +1119,7 @@ export function registerAssignmentRoutes(
         : null;
       if (!tenant || !job) return reply.code(404).send({ error: 'no such project' });
       const { pair, portalClientId } = job;
+      const named = normalizeSpecialty(specialty ?? '');
       const roster = openRoster(tenant);
       const fits = roster
         ? assessRoster(roster, { ...pair, specialty, window }, { portalClientId })
@@ -1109,6 +1132,10 @@ export function registerAssignmentRoutes(
         // Their record in this project's pair (issue #197): advice beside the fit, which
         // filters and sorts nothing (vendor-spec.md, the #123 and #197 notes).
         pairRecord: vendorRecordInPair(rows.get(f.vendorId) ?? [], pair),
+        // In the specialty the owner typed, when they typed one (issue #423); null otherwise.
+        specialtyRecord: named
+          ? vendorRecordInSpecialty(rows.get(f.vendorId) ?? [], named)
+          : null,
       });
       return {
         pair,
@@ -1344,51 +1371,62 @@ export function registerAssignmentRoutes(
       tenant: Tenant,
     ) => Assignment,
   ): void {
-    app.post<{ Params: { id: string }; Body: { note?: unknown } | undefined }>(
-      `/api/assignments/:id/${verb}`,
-      async (req, reply) => {
-        const me = deps.account(req);
-        const tenant = tenantParam(req);
-        const id = /^[1-9]\d{0,14}$/.test(req.params.id) ? Number(req.params.id) : 0;
-        if (!tenant || id === 0 || isOwn(req, tenant)) return noSuch(reply);
-        const note = req.body?.note;
-        if (note !== undefined && note !== null && typeof note !== 'string') {
-          return reply.code(400).send({ error: 'note must be text' });
+    app.post<{
+      Params: { id: string };
+      Body: { note?: unknown; reason?: unknown } | undefined;
+    }>(`/api/assignments/:id/${verb}`, async (req, reply) => {
+      const me = deps.account(req);
+      const tenant = tenantParam(req);
+      const id = /^[1-9]\d{0,14}$/.test(req.params.id) ? Number(req.params.id) : 0;
+      if (!tenant || id === 0 || isOwn(req, tenant)) return noSuch(reply);
+      const note = req.body?.note;
+      if (note !== undefined && note !== null && typeof note !== 'string') {
+        return reply.code(400).send({ error: 'note must be text' });
+      }
+      // A decline's reason (issue #423): one of the closed list, and only on a decline.
+      const reason = req.body?.reason ?? null;
+      if (reason !== null && (verb !== 'decline' || !isDeclineReason(reason))) {
+        return reply.code(400).send({
+          error:
+            verb === 'decline'
+              ? `reason must be one of ${DECLINE_REASONS.join(', ')}`
+              : 'a reason is given only when declining',
+        });
+      }
+      const roster = openRoster(tenant);
+      if (!roster) return noSuch(reply);
+      try {
+        const vendor = getVendorByAccount(roster, me.id);
+        if (!vendor) return noSuch(reply);
+        const assignment = move(
+          roster,
+          {
+            assignmentId: id,
+            vendorId: vendor.id,
+            note: (note as string | null | undefined) ?? null,
+            declineReason: reason,
+            actor: deps.sessionActor(req),
+          },
+          tenant,
+        );
+        if (verb === 'accept') {
+          // Accepting opens the editor: the grant of #45. Two files, so not
+          // one transaction: the move is committed, the grant is idempotent
+          // and follows (vendor-spec §4, #48 note).
+          grantProjectAuthorization(platform, {
+            accountId: me.id,
+            project: { tenantId: tenant.id, name: assignment.projectName },
+            scope: 'assigned_translator',
+            actor: deps.sessionActor(req),
+          });
         }
-        const roster = openRoster(tenant);
-        if (!roster) return noSuch(reply);
-        try {
-          const vendor = getVendorByAccount(roster, me.id);
-          if (!vendor) return noSuch(reply);
-          const assignment = move(
-            roster,
-            {
-              assignmentId: id,
-              vendorId: vendor.id,
-              note: (note as string | null | undefined) ?? null,
-              actor: deps.sessionActor(req),
-            },
-            tenant,
-          );
-          if (verb === 'accept') {
-            // Accepting opens the editor: the grant of #45. Two files, so not
-            // one transaction: the move is committed, the grant is idempotent
-            // and follows (vendor-spec §4, #48 note).
-            grantProjectAuthorization(platform, {
-              accountId: me.id,
-              project: { tenantId: tenant.id, name: assignment.projectName },
-              scope: 'assigned_translator',
-              actor: deps.sessionActor(req),
-            });
-          }
-          return { assignment: vendorView(assignment) };
-        } catch (err) {
-          return mapError(err, reply);
-        } finally {
-          roster.close();
-        }
-      },
-    );
+        return { assignment: vendorView(assignment) };
+      } catch (err) {
+        return mapError(err, reply);
+      } finally {
+        roster.close();
+      }
+    });
   }
 
   vendorMove('claim', claimAssignment);

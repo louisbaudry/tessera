@@ -24,7 +24,9 @@ import type {
   InvitationStatus,
   PaymentStatus,
   RateTier,
+  DeclineReason,
   RecordByPair,
+  RecordBySpecialty,
   VendorRecord,
   WebhookEventType,
   WebhookFilterableEvent,
@@ -110,6 +112,8 @@ export interface VendorJob {
   readonly status: AssignmentStatus;
   readonly deadline: string | null;
   readonly instructions: string | null;
+  /** The specialty the owner named for the job, if any (issue #423). */
+  readonly specialty: string | null;
   readonly reopenedFrom: number | null;
   readonly offeredAt: string;
 }
@@ -233,6 +237,8 @@ export interface RosterEntry extends RosterVendor {
   readonly record: VendorRecord;
   /** The same record per language pair frozen at offer, and what no pair covers (issue #197). */
   readonly recordByPair: RecordByPair;
+  /** The same record per specialty named at offer, and what named none (issue #423). */
+  readonly recordBySpecialty: RecordBySpecialty;
 }
 
 /** A registered webhook endpoint: its host and what has become of what was sent to it. */
@@ -614,12 +620,15 @@ export const api = {
     tenantId: number,
     id: number,
     verb: 'claim' | 'accept' | 'decline' | 'start' | 'deliver',
+    /** A decline's optional reason and note (issue #423); nothing for another answer. */
+    why: { reason?: DeclineReason | null; note?: string | null } = {},
   ) =>
     call<{ assignment: VendorJob }>(
       `/api/assignments/${id}/${verb}?tenant=${tenantId}`,
       token,
       {
         method: 'POST',
+        body: why,
       },
     ),
   /** The owner's roster, for the pay run's vendor filter (backlog #113). */
