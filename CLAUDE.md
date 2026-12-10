@@ -665,6 +665,11 @@ Epic 9 (`planning/vendor-spec.md`): `vendor-core` is the headless domain
   endpoint added later). The clock lives in `WebhookDispatcher`, which keeps each owner's next
   notice time and leaves a roster closed until then. An unanswered offer past its deadline is
   overdue and stays `offered`; nothing reposts or reassigns it on a timer.
+- **The vendor's reminder is a state on the job, never a message** (issue #209, `deadlineState` in
+  `vendor-core/src/deadline.ts`): `overdue` or `due_soon`, read at the server's clock with the owner's
+  lead whenever a job is read, never stored. The feed puts those jobs first in each group in the SPA
+  (`byUrgency`), not in its JSON. A reminder by mail waits for a mail sender (#188), and cascading
+  offers are their own card (#429).
 - **A grant is mended against the roster, never by repeating a step**
   (backlog #51c, `reconcileAssignmentGrants`): accept and review each
   change two files, and a failed revoke after a review cannot be retried

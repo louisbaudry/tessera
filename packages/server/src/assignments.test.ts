@@ -520,6 +520,8 @@ describe('what each side sees', () => {
         specialty: null,
         reopenedFrom: null,
         offeredAt: expect.any(String),
+        // The fixture's deadline is long past on the real clock (issue #209).
+        deadlineState: 'overdue',
       },
     });
     expect(res.body).not.toContain('alice@example.com');
@@ -632,6 +634,88 @@ describe('a vendor’s job feed', () => {
         })
       ).statusCode,
     ).toBe(401);
+  });
+});
+
+describe('a job’s deadline state (issue #209)', () => {
+  type Stated = { id: number; deadlineState: string | null };
+  let clock: Date;
+  const states = async (token: string) => {
+    const body = (await feedOf(token)).json() as Record<keyof FeedBody, Stated[]>;
+    return Object.fromEntries(
+      [...body.needsResponse, ...body.claimable, ...body.active].map((x) => [
+        x.id,
+        x.deadlineState,
+      ]),
+    );
+  };
+
+  beforeEach(async () => {
+    // The dispatcher's clock is the one the state is read at, so one clock moves both.
+    await app.close();
+    clock = new Date('2026-03-10T00:00:00Z');
+    app = await buildApp({ config, logger: false, webhooks: { now: () => clock } });
+  });
+
+  it('is null before the owner’s lead, due soon inside it, overdue from the deadline on', async () => {
+    const a = await aliceWithProject();
+    await post(a, offerBody()); // #1, due 2026-03-10T17:00Z
+    await post(a, offerBody({ deadline: '2026-03-20T17:00:00Z' })); // #2
+    await post(a, offerBody({ deadline: null })); // #3
+    const b = await login('bob');
+
+    clock = new Date('2026-03-09T16:59:00Z'); // 24 h 1 min before #1: outside the default lead
+    expect(await states(b)).toEqual({ 1: null, 2: null, 3: null });
+    clock = new Date('2026-03-10T00:00:00Z');
+    expect(await states(b)).toEqual({ 1: 'due_soon', 2: null, 3: null });
+    clock = new Date('2026-03-10T17:00:00Z');
+    expect(await states(b)).toEqual({ 1: 'overdue', 2: null, 3: null });
+
+    // the job's own screen says the same, and so does the owner's view of it
+    expect((await get(b, 1, tenantOf(config, alice).id)).json()).toMatchObject({
+      assignment: { deadlineState: 'overdue' },
+    });
+    expect((await get(a, 1)).json()).toMatchObject({
+      assignment: { deadlineState: 'overdue' },
+    });
+  });
+
+  it('follows the owner’s lead: off is no due soon, never no overdue', async () => {
+    const a = await aliceWithProject();
+    await post(a, offerBody());
+    const b = await login('bob');
+    const lead = (leadHours: number) =>
+      app.inject({
+        method: 'PUT',
+        url: '/api/webhooks/reminders',
+        headers: as(a),
+        payload: { leadHours },
+      });
+
+    clock = new Date('2026-03-08T17:00:00Z'); // 48 h before
+    expect(await states(b)).toEqual({ 1: null });
+    expect((await lead(72)).statusCode).toBe(200);
+    expect(await states(b)).toEqual({ 1: 'due_soon' });
+    expect((await lead(0)).statusCode).toBe(200);
+    clock = new Date('2026-03-10T16:00:00Z');
+    expect(await states(b)).toEqual({ 1: null });
+    clock = new Date('2026-03-10T18:00:00Z');
+    expect(await states(b)).toEqual({ 1: 'overdue' });
+  });
+
+  it('is null once the job is delivered or declined, whatever the clock says', async () => {
+    const a = await aliceWithProject();
+    await post(a, offerBody()); // #1
+    await post(a, offerBody()); // #2
+    const b = await login('bob');
+    await act(b, 1, 'decline');
+    clock = new Date('2026-03-11T00:00:00Z');
+    expect((await get(b, 1, tenantOf(config, alice).id)).json()).toMatchObject({
+      assignment: { status: 'declined', deadlineState: null },
+    });
+    expect((await get(b, 2, tenantOf(config, alice).id)).json()).toMatchObject({
+      assignment: { status: 'offered', deadlineState: 'overdue' },
+    });
   });
 });
 

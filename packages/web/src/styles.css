@@ -1170,6 +1170,9 @@ button.chip-button:hover {
   display: grid;
   gap: 0.15rem;
 }
+.job-main .chip {
+  justify-self: start;
+}
 .chip {
   display: inline-block;
   padding: 0.1rem 0.55rem;
@@ -1192,6 +1195,16 @@ button.chip-button:hover {
 }
 .chip.status-declined {
   color: var(--status-locked);
+}
+/* A job's deadline state (issue #209): the QA colours, whose pairs with
+   --on-accent are already in theme-contrast.test.ts. */
+.chip.deadline-overdue {
+  background: var(--qa-error);
+  color: var(--on-accent);
+}
+.chip.deadline-due_soon {
+  background: var(--qa-warning);
+  color: var(--on-accent);
 }
 .job h1 {
   display: flex;

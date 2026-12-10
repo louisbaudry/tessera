@@ -18,6 +18,7 @@ import type {
 import type {
   AssignmentChannel,
   AssignmentStatus,
+  DeadlineState,
   CapacityStatus,
   CurrencyTotal,
   DateWindow,
@@ -116,6 +117,8 @@ export interface VendorJob {
   readonly specialty: string | null;
   readonly reopenedFrom: number | null;
   readonly offeredAt: string;
+  /** Overdue, due soon or neither, read at the server's clock (issue #209). */
+  readonly deadlineState: DeadlineState | null;
 }
 
 /** One entry of the cross-tenant feed: the job and whose it is (a tenant id). */

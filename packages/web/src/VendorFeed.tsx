@@ -8,7 +8,8 @@ import { useCallback } from 'react';
 
 import { api, type FeedJob } from './api.js';
 import { Capacity } from './Capacity.js';
-import { FEED_GROUPS, formatDeadline, STATUS_LABEL } from './jobs.js';
+import { DeadlineChip } from './DeadlineChip.js';
+import { byUrgency, FEED_GROUPS, formatDeadline, STATUS_LABEL } from './jobs.js';
 import { formatRoute } from './route.js';
 import { useLoad } from './use-load.js';
 
@@ -56,7 +57,7 @@ function FeedBody() {
               {title} <span className="muted">{jobs.length}</span>
             </h2>
             <ul>
-              {jobs.map((job) => (
+              {byUrgency(jobs).map((job) => (
                 <JobRow key={`${job.tenantId}/${job.id}`} job={job} />
               ))}
             </ul>
@@ -75,6 +76,7 @@ function JobRow({ job }: { job: FeedJob }) {
           {job.project}
         </a>
         <span className="muted">{formatDeadline(job.deadline)}</span>
+        <DeadlineChip state={job.deadlineState} />
       </span>
       <span className={`chip status-${job.status}`}>{STATUS_LABEL[job.status]}</span>
     </li>

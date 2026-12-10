@@ -88,6 +88,7 @@ import {
   vendorFeed,
   vendorRateCardAt,
   VendorError,
+  getReminderLead,
   type Account,
   type Tenant,
   type Assignment,
@@ -98,6 +99,7 @@ import {
 import {
   AssignmentPartyError,
   daysToPay,
+  deadlineState,
   DECLINE_REASONS,
   isCapacityStatus,
   isDeclineReason,
@@ -137,6 +139,8 @@ export interface AssignmentRouteDeps {
   /** The session's tenant, or null for an account with none (a vendor). */
   readonly ownTenant: (req: FastifyRequest) => Tenant | null;
   readonly sessionActor: (req: FastifyRequest) => AuditActor;
+  /** The clock a job's deadline state is read at (issue #209); the dispatcher's, so tests share one. */
+  readonly now?: () => Date;
 }
 
 /** What a vendor sees of the source before answering: a few segments, capped (vendor-spec §7, #50). */
@@ -265,7 +269,7 @@ export function registerAssignmentRoutes(
     const accountOf = (vendorId: number) =>
       getVendor(roster, vendorId)?.accountId ?? null;
     return {
-      ...vendorView(a),
+      ...vendorView(a, roster),
       // Why the vendor declined, when they said (issue #423): owner-only, as the history is.
       declineReason: a.declineReason,
       analysis: getAssignmentAnalysis(roster, a.id),
@@ -284,7 +288,7 @@ export function registerAssignmentRoutes(
   }
 
   /** What a vendor sees: the job, never another person's address or the history. */
-  function vendorView(a: Assignment) {
+  function vendorView(a: Assignment, roster: Roster) {
     return {
       id: a.id,
       project: a.projectName,
@@ -296,6 +300,13 @@ export function registerAssignmentRoutes(
       specialty: a.specialty,
       reopenedFrom: a.reopenedFrom,
       offeredAt: a.createdAt,
+      // Overdue, due soon or neither, read now and never stored (issue #209): the
+      // vendor's reminder, by the same rules and lead as the owner's notices.
+      deadlineState: deadlineState(
+        { status: a.status, deadline: a.deadline, createdAt: a.createdAt },
+        getReminderLead(roster),
+        (deps.now ?? (() => new Date()))().getTime(),
+      ),
     };
   }
 
@@ -478,7 +489,7 @@ export function registerAssignmentRoutes(
         vendor !== null &&
         (assignment.vendorId === vendor.id ||
           listPoolMembers(roster, assignment.id).includes(vendor.id));
-      return mine ? { assignment: vendorView(assignment) } : noSuch(reply);
+      return mine ? { assignment: vendorView(assignment, roster) } : noSuch(reply);
     } finally {
       roster.close();
     }
@@ -509,7 +520,8 @@ export function registerAssignmentRoutes(
         if (!vendor) continue;
         const feed = vendorFeed(roster, vendor.id);
         for (const key of Object.keys(groups) as Array<keyof typeof groups>) {
-          for (const a of feed[key]) groups[key].push({ ...vendorView(a), tenantId });
+          for (const a of feed[key])
+            groups[key].push({ ...vendorView(a, roster), tenantId });
         }
       } finally {
         roster.close();
@@ -674,10 +686,10 @@ export function registerAssignmentRoutes(
       if (!vendor) return noSuch(reply);
       const feed = vendorFeed(roster, vendor.id);
       return {
-        needsResponse: feed.needsResponse.map(vendorView),
-        claimable: feed.claimable.map(vendorView),
-        active: feed.active.map(vendorView),
-        delivered: feed.delivered.map(vendorView),
+        needsResponse: feed.needsResponse.map((a) => vendorView(a, roster)),
+        claimable: feed.claimable.map((a) => vendorView(a, roster)),
+        active: feed.active.map((a) => vendorView(a, roster)),
+        delivered: feed.delivered.map((a) => vendorView(a, roster)),
       };
     } finally {
       roster.close();
@@ -724,7 +736,7 @@ export function registerAssignmentRoutes(
             currency: r.currency,
           }));
         return {
-          assignment: vendorView(assignment),
+          assignment: vendorView(assignment, roster),
           offer: {
             analysis: analysis
               ? {
@@ -1420,7 +1432,7 @@ export function registerAssignmentRoutes(
             actor: deps.sessionActor(req),
           });
         }
-        return { assignment: vendorView(assignment) };
+        return { assignment: vendorView(assignment, roster) };
       } catch (err) {
         return mapError(err, reply);
       } finally {

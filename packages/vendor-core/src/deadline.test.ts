@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   canBeLate,
+  deadlineState,
   isReminderLead,
   nextNoticeTime,
   noticesDue,
@@ -112,5 +113,37 @@ describe('nextNoticeTime', () => {
       t('2026-10-10T12:00:00.000Z'),
     );
     expect(nextNoticeTime(row(), 24, new Set(['deadline_soon', 'overdue']))).toBeNull();
+  });
+});
+
+describe('deadlineState', () => {
+  const due = t('2026-10-10T12:00:00.000Z');
+
+  it('is null before the lead, due soon inside it, overdue from the deadline on', () => {
+    expect(deadlineState(row(), 24, due - 25 * H)).toBeNull();
+    expect(deadlineState(row(), 24, due - 24 * H)).toBe('due_soon');
+    expect(deadlineState(row(), 24, due - 1)).toBe('due_soon');
+    expect(deadlineState(row(), 24, due)).toBe('overdue');
+    expect(deadlineState(row(), 24, due + 48 * H)).toBe('overdue');
+  });
+
+  it('never says due soon with the lead off, and still says overdue', () => {
+    expect(deadlineState(row(), 0, due - 1)).toBeNull();
+    expect(deadlineState(row(), 0, due)).toBe('overdue');
+  });
+
+  it('says due soon for a job offered inside its own lead, unlike the notice', () => {
+    const late = row({ createdAt: '2026-10-10T06:00:00.000Z' });
+    expect(noticeTimes(late, 24).deadline_soon).toBeNull();
+    expect(deadlineState(late, 24, due - 2 * H)).toBe('due_soon');
+  });
+
+  it('is null with no deadline, an unreadable one, or a job that can no longer be late', () => {
+    expect(deadlineState(row({ deadline: null }), 24, due)).toBeNull();
+    expect(deadlineState(row({ deadline: 'soon' }), 24, due)).toBeNull();
+    for (const status of ['delivered', 'reviewed', 'declined'] as const) {
+      expect(deadlineState(row({ status }), 24, due + H)).toBeNull();
+    }
+    expect(deadlineState(row({ status: 'offered' }), 24, due + H)).toBe('overdue');
   });
 });

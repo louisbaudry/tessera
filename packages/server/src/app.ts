@@ -2519,6 +2519,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     tenant: sessionTenant,
     ownTenant,
     sessionActor,
+    ...(options.webhooks?.now ? { now: options.webhooks.now } : {}),
   });
 
   // --- signed webhooks for the vendor events (backlog #125) ---------------
