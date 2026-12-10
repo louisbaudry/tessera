@@ -13,6 +13,7 @@ import {
   transitionAssignment,
   type AssignmentStatus,
   type CapacityStatus,
+  type DeadlineState,
   type DeclineReason,
   type RateTier,
 } from '@cat-tool/vendor-core';
@@ -186,6 +187,29 @@ export function formatDeadline(
     timeStyle: 'short',
     ...(timeZone ? { timeZone } : {}),
   });
+}
+
+/** A job's deadline state in words, for its chip (issue #209). */
+export const DEADLINE_STATE_LABEL: Record<DeadlineState, string> = {
+  due_soon: 'Due soon',
+  overdue: 'Overdue',
+};
+
+const URGENCY: Record<DeadlineState, number> = { overdue: 0, due_soon: 1 };
+
+/**
+ * A feed group with its urgent jobs first (issue #209): overdue, then due soon,
+ * then the rest, each in the order it came (the server's, newest offer first).
+ *
+ * @param jobs - One group of the feed.
+ * @returns A new array; the input is not changed.
+ */
+export function byUrgency<T extends { readonly deadlineState: DeadlineState | null }>(
+  jobs: readonly T[],
+): T[] {
+  const rank = (job: T) => (job.deadlineState === null ? 2 : URGENCY[job.deadlineState]);
+  // Array.prototype.sort is stable, so equal ranks keep the server's order.
+  return [...jobs].sort((a, b) => rank(a) - rank(b));
 }
 
 /** What a job pays if it is delivered as scoped: the offer's words at the offer's rates. */

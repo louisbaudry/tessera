@@ -4503,6 +4503,7 @@ rest of that range:
     rest is #425).
 
 - **#126 · ~~The deadline clock: reminders and overdue notices~~ · DONE — `vendor-core/src/deadline.ts`, `.ctv` schema v7 and `db/src/vendor/deadlines.ts`, the clock in `WebhookDispatcher` and `GET/PUT /api/webhooks/reminders` (`server/src/webhooks.ts`), a reminder field in `web/src/Webhooks.tsx`.**
+  (The vendor's own reminder was built later, in the app, as issue #209.)
   The part of issue #155 that needed no further decision; cascading offers stayed out (a time-driven
   widening of who sees a job is its own confidentiality call). Design note, written before the code:
   `vendor-spec.md`, the #155 note. Two webhook events, `assignment.deadline_soon` and
@@ -4670,6 +4671,28 @@ rest of that range:
     functional test. Not verified: a real vendor choosing a reason, or a roster with hundreds of jobs.
   - Not built, filed as #427: rework rounds (a new state after `delivered`) and a sort or filter
     on an offer screen (none exists yet).
+- **Issue #209 · ~~The vendor's reminder: a job's deadline state in the app~~ · DONE — `vendor-core/src/deadline.ts` (`deadlineState`), `server/src/assignments.ts` (`deadlineState` on every job a vendor sees), `web/src/{jobs.ts,DeadlineChip.tsx,VendorFeed.tsx,Job.tsx}`**
+  (2026-12-10; design note: `vendor-spec.md`, the issue #209 note, written before the code.) Louis chose
+  this card, TypeScript (asked first), and the in-app half of it: the issue's reminder to vendors had
+  assumed mail, which waits for #188, and its cascading offers wait for an owner who asks (filed on
+  their own as #429). What it taught:
+  - **A reminder need not be a message.** The vendor already opens their list; a job's state there,
+    `overdue` or `due_soon`, read when the list is read, says what a mail would have, and nothing is
+    stored or sent. It reuses the owner's lead and `canBeLate`, so the vendor and the owner's notices
+    never disagree about what is late.
+  - **One rule differs on purpose.** The owner's `deadline_soon` notice skips a job offered inside its
+    own lead (noise at the moment of offer); a marker on a list is not a notice, so a job due in six
+    hours is due soon from the start.
+  - **The order is the SPA's.** Each feed group lists overdue, then due soon, then the rest in the
+    server's order (`byUrgency`, a stable sort), so the feed's JSON order did not change and no other
+    reader of it moved.
+  - **The clock is the dispatcher's**, passed to the routes, so a test moves the notices and the marker
+    with one fake clock.
+  - Verified: the rule in node (each boundary, lead off, a job offered inside its lead, a closed job); the
+    routes through Fastify's `inject` under a fake clock (feed, job screen, the owner's view, the lead
+    changed to 72 and to 0, a declined job), seen to fail with `due_soon` removed; the chips and the order
+    in Chromium against a real server, in a new functional test. Not verified: a vendor across time zones
+    reading "due soon" (the lead is hours, so the zone does not enter), or a screen reader.
 
 ### Epic 14 — Tenancy (spec'd 2026-10-23, not started)
 

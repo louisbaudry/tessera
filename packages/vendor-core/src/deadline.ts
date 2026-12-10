@@ -84,6 +84,34 @@ export function noticesDue(
   });
 }
 
+/** What a job's deadline says to the person doing it (issue #209). */
+export const DEADLINE_STATES = ['due_soon', 'overdue'] as const;
+export type DeadlineState = (typeof DEADLINE_STATES)[number];
+
+/**
+ * The job's deadline state at `now`, for the vendor's list and the job's screen
+ * (issue #209): `overdue` once the deadline has passed, `due_soon` inside the
+ * reminder lead, else null. Null for a job with no deadline or one that can no
+ * longer be late. Unlike the `deadline_soon` notice, a job offered inside its own
+ * lead is still due soon: a marker on a list is not a message.
+ *
+ * @param row - The job's status, deadline and creation.
+ * @param leadHours - The owner's reminder lead; 0 turns `due_soon` off.
+ * @param now - The instant, in milliseconds.
+ * @returns The state, or null.
+ */
+export function deadlineState(
+  row: DeadlineRow,
+  leadHours: number,
+  now: number,
+): DeadlineState | null {
+  const due = instant(row.deadline);
+  if (due === null || !canBeLate(row.status)) return null;
+  if (now >= due) return 'overdue';
+  if (leadHours > 0 && now >= due - leadHours * 3_600_000) return 'due_soon';
+  return null;
+}
+
 /** The earliest moment any notice of this assignment becomes due and has not fired, or null. */
 export function nextNoticeTime(
   row: DeadlineRow,

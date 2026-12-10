@@ -5,6 +5,8 @@
  * go through the API, as an owner's offer does today (there is no offer screen yet).
  * The second test (issue #423) declines a job on the vendor's own job screen, with a
  * reason and a note, and reads the decline and the specialty named at offer on the roster.
+ * The third (issue #209) reads the vendor's reminder: an overdue job and one due soon, marked
+ * and put first in their group of the vendor's feed.
  */
 import { expect, test, type Browser, type Page } from '@playwright/test';
 
@@ -149,4 +151,41 @@ test('a vendor declines with a reason and a note, and the owner reads it by spec
   await expect(row).toContainText('Declined 1: 1 rate');
   await row.getByText('By specialty').click();
   await expect(row.getByText('legal', { exact: true })).toBeVisible();
+});
+
+test('a vendor’s feed marks an overdue job and one due soon, and lists them first', async ({
+  page,
+  browser,
+}) => {
+  await signIn(page);
+  await makeProject(page, 'e2e-deadline');
+  const { context, vendor } = await inviteVendor(page, browser, 'deadline-vendor');
+  const me = await call<{ id: number }>(vendor, 'GET', '/api/me');
+  const hour = 3_600_000;
+  // Offered in this order, so the server's list (newest first) is due soon, overdue, none.
+  for (const deadline of [
+    null,
+    new Date(Date.now() - hour).toISOString(),
+    new Date(Date.now() + 2 * hour).toISOString(),
+  ]) {
+    await call(page, 'POST', '/api/assignments', {
+      project: 'e2e-deadline',
+      channel: 'direct',
+      vendors: [me.id],
+      deadline,
+    });
+  }
+
+  // The vendor's page is already on the feed it loaded at sign-up: read it again.
+  await vendor.goto('/#/');
+  await vendor.reload();
+  const rows = vendor
+    .getByRole('region', { name: 'Needs your answer' })
+    .getByRole('listitem');
+  await expect(rows).toHaveCount(3);
+  await expect(rows.nth(0)).toContainText('Overdue');
+  await expect(rows.nth(1)).toContainText('Due soon');
+  await expect(rows.nth(2)).toContainText('No deadline');
+  await expect(rows.nth(2)).not.toContainText(/Overdue|Due soon/);
+  await context.close();
 });

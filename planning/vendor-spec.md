@@ -1194,6 +1194,31 @@ confidentiality call, as the 2026-10-09 decision above says), and so does any au
   `WebhookDispatcher` (`server/src/webhooks.ts`), with `GET/PUT /api/webhooks/reminders` (owner only,
   `leadHours` a whole number from 0 to 720).
 
+**Implementation note (issue #209: the vendor's reminder, in the app), written before the code
+(2026-12-10).** Louis chose this card, TypeScript, and the in-app half only (2026-12-10). The issue's
+other half, cascading offers, is not built: it waits, as the issue says, for an owner with a real pool
+to ask, and is filed on its own as issue #429. A reminder by mail waits for a mail sender (#188).
+
+- **The vendor's reminder is a state on the job, read when the list is read, never a message.** Every
+  job a vendor sees carries `deadlineState`: `overdue` once its deadline has passed, `due_soon` inside
+  the owner's reminder lead, else null. It is `deadlineState` in `vendor-core/src/deadline.ts`, the
+  same file and the same rules as the owner's notices: only a job that can still be late
+  (`canBeLate`), the lead from `notice_setting` (0 is off, and then nothing is `due_soon`; `overdue`
+  is not configurable), the deadline the job carries. Nothing is stored, so it cannot disagree with
+  the clock, and nothing is sent.
+- **One difference from the notice, on purpose.** The owner's `deadline_soon` is skipped for a job
+  offered inside its own lead, because a notice at the moment of offer is noise. A marker on a list
+  is not a notice, and a job due in six hours is due soon to the person doing it, so `due_soon` has
+  no such exception.
+- **The list puts the urgent jobs first in each of its groups**: overdue, then due soon, then the
+  rest in the order they were (newest offer first). The groups keep their order (what needs an
+  answer first), and the sort is the SPA's (`byUrgency`, `web/src/jobs.ts`), so the feed's JSON
+  order does not change. The job's own screen shows the same state beside its deadline.
+- **The owner sees it too**, because the owner's view of a job is the vendor's plus more; a badge on
+  the owner's list is not built here.
+- **The clock is the server's**, the dispatcher's injected one (`webhooks.now`), so a test moves both
+  the notices and the marker with one clock.
+
 **Implementation note (issue #206: an event filter per endpoint and a manual redelivery), written
 before the code (2026-12-05).** Louis chose this card and TypeScript (2026-12-05). Of the issue's five
 items, `assignment.overdue` was already built by the #155 note above; the portal's order events and

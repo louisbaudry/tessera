@@ -1,7 +1,13 @@
-import { ASSIGNMENT_STATUSES, CAPACITY_STATUSES } from '@cat-tool/vendor-core';
+import {
+  ASSIGNMENT_STATUSES,
+  CAPACITY_STATUSES,
+  DEADLINE_STATES,
+} from '@cat-tool/vendor-core';
 import { describe, expect, it } from 'vitest';
 
 import {
+  byUrgency,
+  DEADLINE_STATE_LABEL,
   availableVerbs,
   CAPACITY_LABEL,
   CAPACITY_OPTIONS,
@@ -166,5 +172,24 @@ describe('declining with a reason (issue #423)', () => {
       expect(DECLINE_REASON_LABEL[r].length).toBeGreaterThan(0);
     }
     expect(DECLINE_REASON_CHOICES).toHaveLength(5);
+  });
+});
+
+describe('a job’s deadline state (issue #209)', () => {
+  it('names every state the server can send', () => {
+    for (const state of DEADLINE_STATES) expect(DEADLINE_STATE_LABEL[state]).toBeTruthy();
+  });
+
+  it('puts overdue, then due soon, first, and keeps the server’s order otherwise', () => {
+    const jobs = [
+      { id: 1, deadlineState: null },
+      { id: 2, deadlineState: 'due_soon' },
+      { id: 3, deadlineState: null },
+      { id: 4, deadlineState: 'overdue' },
+      { id: 5, deadlineState: 'due_soon' },
+      { id: 6, deadlineState: 'overdue' },
+    ] as const;
+    expect(byUrgency(jobs).map((j) => j.id)).toEqual([4, 6, 2, 5, 1, 3]);
+    expect(jobs.map((j) => j.id)).toEqual([1, 2, 3, 4, 5, 6]);
   });
 });

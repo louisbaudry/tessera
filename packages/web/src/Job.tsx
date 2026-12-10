@@ -9,6 +9,7 @@ import type { DeclineReason } from '@cat-tool/vendor-core';
 import { useCallback, useState } from 'react';
 
 import { api, type LockedPayable, type OfferDetail } from './api.js';
+import { DeadlineChip } from './DeadlineChip.js';
 import {
   availableVerbs,
   DECLINE_NOTE_LIMIT,
@@ -84,7 +85,8 @@ function Job({
           <span className={`chip status-${job.status}`}>{STATUS_LABEL[job.status]}</span>
         </h1>
         <p className="muted">
-          Deadline: {formatDeadline(job.deadline)} {'·'} offered{' '}
+          Deadline: {formatDeadline(job.deadline)}{' '}
+          <DeadlineChip state={job.deadlineState} /> {'·'} offered{' '}
           {formatDeadline(job.offeredAt)}
           {job.specialty !== null && (
             <>
