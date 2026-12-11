@@ -3453,6 +3453,16 @@ Closes the gap issue #273 recorded. A bug fix in existing code, no new feature, 
 - **Known cost:** a camel-case identifier after a full stop (`Call it. myVariable is set.`) now opens a sentence. That is the likelier reading, and a wrong break here costs a fragment only if the text before it really was not a sentence end.
 - **Seen to fail:** against the old `segmenter.ts` the promoted case and the two new ones (`eBay`/`macOS`, `pH`) fail, nothing else.
 
+**#274 · ~~The Korean abbreviation list held ordinary syllables~~ · DONE — `core/src/segment/rules.ts` (`KO`)**
+
+Closes the last gap the corpus found for Korean (issue #274). It is a data change with no new feature, so the Rust/WebAssembly question did not apply. Louis chose the card (2026-12-11).
+
+- **The list had been padded to pass a test.** Its own comment said it was "expanded from minimal set to meet testing requirements": a test wanted more than ten entries for every language. Ten of its twelve single syllables are ordinary words that end a clause (`것`, `때`, `뿐`...). `예` is also "yes", so `예. 알겠습니다.` stayed one segment.
+- **Korean has no list of this kind.** Unicode CLDR's sentence-break suppressions cover de, el, en, es, fi, fr, it, ja, pt, ru, sv and zh, and none for Korean, because Korean does not abbreviate a word with a full stop. The list is now `등` and the shared Latin list (`COMMON`: "p.", "fig.", "vs."), which Korean technical text writes as English does.
+- **`등` stays.** It is a deliberate `policy` case: a missed break makes a longer segment, never a cut one.
+- **Seen to fail:** against the old list, the promoted case and the three new ones fail (`예.`, `때.`, and "p. 12" inside Korean). Nothing else fails.
+- **Not done:** a native reader's review of the Korean corpus. This change rests on the CLDR data and on the list's own history, not on a reader.
+
 
 
 

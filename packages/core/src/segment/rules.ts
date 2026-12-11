@@ -513,27 +513,19 @@ const NL_ORDINAL_PREFIXES = [
 ];
 
 /**
- * Korean abbreviations. Initial set for v1.
- * Korean does not have the same abbreviation-as-false-break problem as
- * Latin-script languages, so abbreviations focus on common honorifics and
- * domain terms. Expanded from minimal set to meet testing requirements.
- * Further curation will come as real jobs reveal actual patterns.
- * Backlog #13a.
+ * Korean abbreviations: one entry, by design (issue #274). Korean does not abbreviate a
+ * word with a full stop, so it has no list of the kind Latin-script languages need:
+ * Unicode CLDR, whose sentence-break suppressions cover de, el, en, es, fi, fr, it, ja,
+ * pt, ru, sv and zh, ships none for Korean. The list once held twelve single syllables,
+ * padded to pass a test that wanted more than ten entries for every language; most are
+ * ordinary words that end a clause ("것", "때"), and "예" is also "yes", so "예. 알겠습니다."
+ * was one segment. Only "등" (and so on) stays, a deliberate `policy` case in the corpus:
+ * a missed break makes a longer segment, never a cut one. The Latin abbreviations every
+ * other list shares (`COMMON`: "p.", "fig.", "vs.") are added because Korean technical
+ * text writes them as English does. Not reviewed by a native reader yet; the corpus cases
+ * for the removed syllables are what a reader's correction would change.
  */
-const KO: readonly string[] = [
-  '등', // et al / and so on
-  '따', // typically
-  '쌍', // pair
-  '예', // example
-  '식', // style/type
-  '법', // method
-  '면', // if
-  '터', // from
-  '때', // when
-  '뿐', // only
-  '들', // things
-  '것', // thing
-];
+const KO: readonly string[] = ['등', ...COMMON];
 
 /**
  * Vietnamese abbreviations. Initial set for v1.
