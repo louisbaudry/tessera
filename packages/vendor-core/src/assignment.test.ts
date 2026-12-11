@@ -31,6 +31,7 @@ const EDGES: ReadonlyArray<
   ['claimed', 'declined', 'vendor'],
   ['accepted', 'in_progress', 'vendor'],
   ['in_progress', 'delivered', 'vendor'],
+  ['delivered', 'in_progress', 'pm'], // a rework round, issue #427
   ['delivered', 'reviewed', 'pm'],
 ];
 
@@ -105,7 +106,9 @@ describe('an illegal transition', () => {
       ['pool_open', 'accepted'],
       ['declined', 'accepted'],
       ['reviewed', 'delivered'],
-      ['delivered', 'in_progress'],
+      // delivered → in_progress is a move back that exists since issue #427 (a rework
+      // round, the PM's): the rework test below holds it, and that the vendor cannot.
+      ['delivered', 'accepted'],
     ] as const) {
       expect(() => transitionAssignment(from, to, 'vendor'), `${from} → ${to}`).toThrow(
         InvalidAssignmentTransitionError,
@@ -171,7 +174,7 @@ describe('the whole table', () => {
   it('lists what can come next in lifecycle order, per party', () => {
     expect(nextStatuses('offered')).toEqual(['accepted', 'declined']);
     expect(nextStatuses('offered', 'pm')).toEqual([]);
-    expect(nextStatuses('delivered', 'pm')).toEqual(['reviewed']);
+    expect(nextStatuses('delivered', 'pm')).toEqual(['in_progress', 'reviewed']);
     expect(nextStatuses('delivered', 'vendor')).toEqual([]);
   });
 
@@ -207,5 +210,26 @@ describe('decline reasons (issue #423)', () => {
     expect(isDeclineReason('rate')).toBe(true);
     expect(isDeclineReason('busy')).toBe(false);
     expect(isDeclineReason(null)).toBe(false);
+  });
+});
+
+describe('a rework round (issue #427)', () => {
+  it('sends a delivered job back to in progress, by the PM only, and as often as needed', () => {
+    expect(
+      walk(
+        'delivered',
+        'in_progress',
+        'delivered',
+        'in_progress',
+        'delivered',
+        'reviewed',
+      ),
+    ).toBe('reviewed');
+    expect(() => transitionAssignment('delivered', 'in_progress', 'vendor')).toThrow(
+      AssignmentPartyError,
+    );
+    expect(() => transitionAssignment('reviewed', 'in_progress', 'pm')).toThrow(
+      InvalidAssignmentTransitionError,
+    );
   });
 });

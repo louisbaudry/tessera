@@ -45,6 +45,8 @@ export interface RecordRow {
   readonly specialty: string | null;
   /** The reason the vendor gave for declining, or null for none given (or not declined). */
   readonly declineReason: DeclineReason | null;
+  /** How many times the PM sent the delivered job back (issue #427): its rework rounds. */
+  readonly reworkRounds: number;
 }
 
 /** A language pair as the record groups by it: primary subtags, as frozen at offer. */
@@ -70,7 +72,7 @@ export interface VendorRecord {
   readonly timed: number;
   /** Of `timed`, those whose first delivery was at or before the deadline. */
   readonly onTime: number;
-  /** Every job delivered, with or without a deadline (`reviewed` ones included). */
+  /** Every job delivered, with or without a deadline (`reviewed` ones and those in a rework round included). */
   readonly delivered: number;
   /**
    * Delivered jobs with both a QA count from delivery and an analysis of more than
@@ -86,6 +88,10 @@ export interface VendorRecord {
    * decline with no reason is in none of them, so the screen names the rest as such.
    */
   readonly declineReasons: Readonly<Record<DeclineReason, number>>;
+  /** Of `delivered`, the jobs the PM sent back at least once (issue #427). */
+  readonly reworked: number;
+  /** The rework rounds of those jobs, summed: one job sent back twice is two. */
+  readonly reworkRounds: number;
 }
 
 /** A vendor's record in one language pair. */
@@ -144,6 +150,8 @@ export function vendorRecord(rows: readonly RecordRow[]): VendorRecord {
   let qaJobs = 0;
   let qaBlocking = 0;
   let qaWords = 0;
+  let reworked = 0;
+  let reworkRounds = 0;
   const declineReasons = Object.fromEntries(DECLINE_REASONS.map((r) => [r, 0])) as Record<
     DeclineReason,
     number
@@ -154,8 +162,20 @@ export function vendorRecord(rows: readonly RecordRow[]): VendorRecord {
       declined += 1;
       if (row.declineReason !== null) declineReasons[row.declineReason] += 1;
     }
-    if (row.status !== 'delivered' && row.status !== 'reviewed') continue;
+    // Delivered once is delivered: a job in a rework round is back in progress but its
+    // first delivery stands, and that is what every count below reads (issue #427).
+    if (
+      row.status !== 'delivered' &&
+      row.status !== 'reviewed' &&
+      row.deliveredAt === null
+    ) {
+      continue;
+    }
     delivered += 1;
+    if (row.reworkRounds > 0) {
+      reworked += 1;
+      reworkRounds += row.reworkRounds;
+    }
     if (row.blockingQa !== null && row.words !== null && row.words > 0) {
       qaJobs += 1;
       qaBlocking += row.blockingQa;
@@ -177,6 +197,8 @@ export function vendorRecord(rows: readonly RecordRow[]): VendorRecord {
     qaBlocking,
     qaWords,
     declineReasons,
+    reworked,
+    reworkRounds,
   };
 }
 

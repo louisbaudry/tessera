@@ -3,7 +3,10 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { InvalidAssignmentTransitionError } from '@cat-tool/vendor-core';
+import {
+  AssignmentPartyError,
+  InvalidAssignmentTransitionError,
+} from '@cat-tool/vendor-core';
 import type { Database } from 'better-sqlite3';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
@@ -83,7 +86,8 @@ describe('start and deliver', () => {
     expect(() => deliver(id)).toThrow(InvalidAssignmentTransitionError); // not started
     expect(start(id).status).toBe('in_progress');
     expect(deliver(id).status).toBe('delivered');
-    expect(() => start(id)).toThrow(InvalidAssignmentTransitionError);
+    // Back to in progress from delivered is the PM's rework round (issue #427), never the vendor's.
+    expect(() => start(id)).toThrow(AssignmentPartyError);
   });
 
   it('are the assigned vendor’s alone', () => {

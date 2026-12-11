@@ -522,6 +522,9 @@ describe('what each side sees', () => {
         offeredAt: expect.any(String),
         // The fixture's deadline is long past on the real clock (issue #209).
         deadlineState: 'overdue',
+        // Never sent back (issue #427).
+        reworkRounds: 0,
+        reworkNote: null,
       },
     });
     expect(res.body).not.toContain('alice@example.com');
@@ -1048,6 +1051,104 @@ describe('the owner reviews a delivered job', () => {
   });
 });
 
+describe('a rework round (issue #427)', () => {
+  const rework = (token: string, id: number, payload: Record<string, unknown>) =>
+    app.inject({
+      method: 'POST',
+      url: `/api/assignments/${id}/rework`,
+      headers: as(token),
+      payload,
+    });
+
+  it('sends the job back with its note, keeps the vendor’s access and the pay, and shows the vendor the round', async () => {
+    giveBobRates();
+    const a = await aliceWithProject();
+    await post(a, offerBody());
+    await deliveredByBob();
+    const payable = (await get(a, 1)).json<{ assignment: { payable: unknown } }>()
+      .assignment.payable;
+    expect(payable).not.toBeNull();
+
+    const res = await rework(a, 1, { note: 'Fix the terminology in section 2.' });
+    expect(res.statusCode, res.body).toBe(200);
+    expect(res.json()).toMatchObject({
+      assignment: { status: 'in_progress', reworkRounds: 1 },
+    });
+
+    const b = await login('bob');
+    expect((await openedBy(b)).statusCode).toBe(200); // still working on it
+    expect((await get(b, 1, tenantOf(config, alice).id)).json()).toMatchObject({
+      assignment: {
+        status: 'in_progress',
+        reworkRounds: 1,
+        reworkNote: 'Fix the terminology in section 2.',
+      },
+    });
+    const feed = (
+      await app.inject({
+        method: 'GET',
+        url: `/api/assignments?tenant=${tenantOf(config, alice).id}`,
+        headers: as(b),
+      })
+    ).json<{ active: Array<{ id: number; reworkRounds: number }> }>();
+    expect(feed.active).toMatchObject([{ id: 1, reworkRounds: 1 }]);
+
+    // Delivered again, without starting: the pay is the one locked the first time.
+    expect((await act(b, 1, 'deliver')).statusCode).toBe(200);
+    expect(
+      (await get(a, 1)).json<{ assignment: { payable: unknown } }>().assignment.payable,
+    ).toEqual(payable);
+  });
+
+  it('needs a note, and is the machine’s 409 for a job not delivered', async () => {
+    const a = await aliceWithProject();
+    await post(a, offerBody());
+    expect((await rework(a, 1, { note: 'x' })).statusCode).toBe(409); // only offered
+    await deliveredByBob();
+    expect((await rework(a, 1, {})).statusCode).toBe(400);
+    expect((await rework(a, 1, { note: '  ' })).statusCode).toBe(400);
+    expect((await rework(a, 1, { note: 3 })).statusCode).toBe(400);
+    expect((await get(a, 1)).json()).toMatchObject({
+      assignment: { status: 'delivered', reworkRounds: 0, reworkNote: null },
+    });
+  });
+
+  it('is the job’s own vendor’s to read: a pool member who did not claim it sees no round', async () => {
+    const a = await aliceWithProject();
+    await post(a, offerBody({ channel: 'pool', vendors: [bob.id, carol.id] }));
+    const b = await login('bob');
+    for (const verb of ['claim', 'accept', 'start', 'deliver']) {
+      expect((await act(b, 1, verb)).statusCode, verb).toBe(200);
+    }
+    expect((await rework(a, 1, { note: 'Feedback on bob’s work.' })).statusCode).toBe(
+      200,
+    );
+
+    const c = await login('carol');
+    const tenant = tenantOf(config, alice).id;
+    for (const res of [await get(c, 1, tenant), await offerOf(c, 1)]) {
+      expect(res.statusCode).toBe(200);
+      expect(res.json()).toMatchObject({
+        assignment: { reworkRounds: 0, reworkNote: null },
+      });
+      expect(res.body).not.toContain('Feedback on bob');
+    }
+    expect((await get(b, 1, tenant)).json()).toMatchObject({
+      assignment: { reworkRounds: 1, reworkNote: 'Feedback on bob’s work.' },
+    });
+  });
+
+  it('is the owner’s alone: a vendor, a stranger and a missing job get the same 404', async () => {
+    const a = await aliceWithProject();
+    await post(a, offerBody());
+    await deliveredByBob();
+    const note = { note: 'again' };
+    expect((await rework(await login('bob'), 1, note)).statusCode).toBe(404);
+    expect((await rework(await login('dave'), 1, note)).statusCode).toBe(404);
+    expect((await rework(a, 99, note)).statusCode).toBe(404);
+  });
+});
+
 describe('the owner’s list of assignments', () => {
   it('is theirs, newest first, in the owner’s view; and a vendor’s own roster is empty', async () => {
     const a = await aliceWithProject();
@@ -1138,6 +1239,9 @@ describe('the owner’s roster', () => {
       qaWords: jobWords * 2,
       // Its one decline gave no reason (issue #423).
       declineReasons: { no_capacity: 0, rate: 0, subject: 0, language_pair: 0, other: 0 },
+      // Neither delivery was sent back (issue #427).
+      reworked: 0,
+      reworkRounds: 0,
     });
     // A vendor nobody has offered anything has the empty record, not a missing one.
     expect(vendors.find((v) => v.accountId === carol.id)!.record).toEqual({
@@ -1150,6 +1254,8 @@ describe('the owner’s roster', () => {
       qaBlocking: 0,
       qaWords: 0,
       declineReasons: { no_capacity: 0, rate: 0, subject: 0, language_pair: 0, other: 0 },
+      reworked: 0,
+      reworkRounds: 0,
     });
     for (const v of vendors) expect(Object.keys(v.record)).not.toContain('score');
   });

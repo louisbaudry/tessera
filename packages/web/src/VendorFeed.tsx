@@ -77,6 +77,9 @@ function JobRow({ job }: { job: FeedJob }) {
         </a>
         <span className="muted">{formatDeadline(job.deadline)}</span>
         <DeadlineChip state={job.deadlineState} />
+        {job.status === 'in_progress' && job.reworkRounds > 0 && (
+          <span className="chip rework">sent back</span>
+        )}
       </span>
       <span className={`chip status-${job.status}`}>{STATUS_LABEL[job.status]}</span>
     </li>

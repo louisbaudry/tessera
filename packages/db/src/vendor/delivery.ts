@@ -68,6 +68,18 @@ export function deliverAssignment(
     to: 'delivered',
     by: 'vendor',
     afterMove: (tx, moved, at) => {
+      // Only the first delivery locks the pay and counts the QA (issue #427): a delivery
+      // after a rework round finishes the same job, which pays what it already locked.
+      // The move's own event is written by now, so a first delivery counts one.
+      const deliveries = (
+        tx
+          .prepare(
+            `SELECT COUNT(*) AS n FROM assignment_event
+              WHERE assignment_id = ? AND to_status = 'delivered'`,
+          )
+          .get(moved.id) as { n: number }
+      ).n;
+      if (deliveries > 1) return;
       lockPayable(tx, moved, pair, at);
       if (blockingQa !== undefined && blockingQa !== null) {
         tx.prepare(

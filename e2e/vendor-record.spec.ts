@@ -7,6 +7,9 @@
  * reason and a note, and reads the decline and the specialty named at offer on the roster.
  * The third (issue #209) reads the vendor's reminder: an overdue job and one due soon, marked
  * and put first in their group of the vendor's feed.
+ * The fourth (issue #427) sends a delivered job back for rework through the API (there is no
+ * owner screen for a job yet): the vendor reads the note on their job screen and the marker in
+ * their feed, delivers again, and the owner reads the round on the roster.
  */
 import { expect, test, type Browser, type Page } from '@playwright/test';
 
@@ -188,4 +191,66 @@ test('a vendor’s feed marks an overdue job and one due soon, and lists them fi
   await expect(rows.nth(2)).toContainText('No deadline');
   await expect(rows.nth(2)).not.toContainText(/Overdue|Due soon/);
   await context.close();
+});
+
+test('a job sent back for rework shows the vendor the note, and the owner the round', async ({
+  page,
+  browser,
+}) => {
+  await signIn(page);
+  await makeProject(page, 'e2e-rework');
+  const { context, vendor } = await inviteVendor(page, browser, 'rework-vendor');
+  const me = await call<{ id: number }>(vendor, 'GET', '/api/me');
+  const { assignment } = await call<{ assignment: { id: number } }>(
+    page,
+    'POST',
+    '/api/assignments',
+    { project: 'e2e-rework', channel: 'direct', vendors: [me.id] },
+  );
+  const feed = await call<{ needsResponse: Array<{ id: number; tenantId: number }> }>(
+    vendor,
+    'GET',
+    '/api/vendor/feed',
+  );
+  const tenantId = feed.needsResponse[0]!.tenantId;
+  const move = (verb: string) =>
+    call(
+      vendor,
+      'POST',
+      `/api/assignments/${assignment.id}/${verb}?tenant=${tenantId}`,
+      {},
+    );
+  for (const verb of ['accept', 'start', 'deliver']) await move(verb);
+
+  await call(page, 'POST', `/api/assignments/${assignment.id}/rework`, {
+    note: 'Use the client glossary for the product names.',
+  });
+
+  await vendor.goto('/#/');
+  await vendor.reload();
+  const row = vendor.getByRole('region', { name: 'Under way' }).getByRole('listitem');
+  await expect(row).toHaveCount(1);
+  await expect(row).toContainText('sent back');
+  await row.getByRole('link', { name: 'e2e-rework' }).click();
+  const rework = vendor.getByRole('region', { name: 'Rework' });
+  await expect(
+    rework.getByRole('heading', { name: 'Sent back for rework' }),
+  ).toBeVisible();
+  await expect(rework).toContainText('Use the client glossary for the product names.');
+
+  await move('deliver');
+  await context.close();
+
+  const { vendors } = await call<{
+    vendors: Array<{ accountId: number; displayName: string | null }>;
+  }>(page, 'GET', '/api/vendors');
+  const entry = vendors.find((v) => v.accountId === me.id)!;
+  const name = entry.displayName ?? `Vendor #${me.id}`;
+  await page.goto('/#/vendors');
+  await page.reload();
+  const vendorRow = page
+    .getByRole('region', { name: 'Your vendors' })
+    .getByRole('listitem')
+    .filter({ hasText: name });
+  await expect(vendorRow.first()).toContainText('Sent back 1 of 1 delivery (1 round)');
 });

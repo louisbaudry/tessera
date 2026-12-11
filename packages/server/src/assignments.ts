@@ -78,6 +78,9 @@ import {
   reconcileAssignmentGrants,
   reconcileMemberships,
   reviewAssignment,
+  reworkAssignment,
+  reworkSummaries,
+  type ReworkSummary,
   startAssignment,
   startJob,
   revokeProjectAuthorization,
@@ -265,11 +268,11 @@ export function registerAssignmentRoutes(
   };
 
   /** What the owner sees: the whole assignment, its pool by account id and its history. */
-  function ownerView(roster: Roster, a: Assignment) {
+  function ownerView(roster: Roster, a: Assignment, rework?: Map<number, ReworkSummary>) {
     const accountOf = (vendorId: number) =>
       getVendor(roster, vendorId)?.accountId ?? null;
     return {
-      ...vendorView(a, roster),
+      ...vendorView(a, roster, 'owner', rework),
       // Why the vendor declined, when they said (issue #423): owner-only, as the history is.
       declineReason: a.declineReason,
       analysis: getAssignmentAnalysis(roster, a.id),
@@ -287,8 +290,21 @@ export function registerAssignmentRoutes(
     };
   }
 
-  /** What a vendor sees: the job, never another person's address or the history. */
-  function vendorView(a: Assignment, roster: Roster) {
+  /**
+   * What a vendor sees: the job, never another person's address or the history. `viewer`
+   * is who reads it: the owner, or a vendor by roster id. The rework rounds and their note
+   * (issue #427) are the owner's and the job's own vendor's alone: a pool member who did not
+   * claim the job can still open it, and must not read the PM's feedback on whoever did. A
+   * list passes the rounds it read for all its jobs at once (`reworkOf`); one job reads its own.
+   */
+  function vendorView(
+    a: Assignment,
+    roster: Roster,
+    viewer: number | 'owner',
+    rework?: Map<number, ReworkSummary>,
+  ) {
+    const own = viewer === 'owner' || (a.vendorId !== null && a.vendorId === viewer);
+    const round = own ? (rework ?? reworkSummaries(roster, [a.id])).get(a.id) : undefined;
     return {
       id: a.id,
       project: a.projectName,
@@ -307,8 +323,19 @@ export function registerAssignmentRoutes(
         getReminderLead(roster),
         (deps.now ?? (() => new Date()))().getTime(),
       ),
+      // How many times the PM sent the job back, and what the latest round asks for
+      // (issue #427): read from the log, never stored.
+      reworkRounds: round?.rounds ?? 0,
+      reworkNote: round?.note ?? null,
     };
   }
+
+  /** The rework rounds of a list of jobs, read once for the list. */
+  const reworkOf = (roster: Roster, list: readonly Assignment[]) =>
+    reworkSummaries(
+      roster,
+      list.map((a) => a.id),
+    );
 
   /** The tenant named by `?tenant=`, or null if it is not a valid tenant id. */
   function tenantParam(req: FastifyRequest): Tenant | null {
@@ -489,7 +516,9 @@ export function registerAssignmentRoutes(
         vendor !== null &&
         (assignment.vendorId === vendor.id ||
           listPoolMembers(roster, assignment.id).includes(vendor.id));
-      return mine ? { assignment: vendorView(assignment, roster) } : noSuch(reply);
+      return mine
+        ? { assignment: vendorView(assignment, roster, vendor.id) }
+        : noSuch(reply);
     } finally {
       roster.close();
     }
@@ -519,9 +548,10 @@ export function registerAssignmentRoutes(
         const vendor = getVendorByAccount(roster, me.id);
         if (!vendor) continue;
         const feed = vendorFeed(roster, vendor.id);
+        const rework = reworkOf(roster, Object.values(feed).flat());
         for (const key of Object.keys(groups) as Array<keyof typeof groups>) {
           for (const a of feed[key])
-            groups[key].push({ ...vendorView(a, roster), tenantId });
+            groups[key].push({ ...vendorView(a, roster, vendor.id, rework), tenantId });
         }
       } finally {
         roster.close();
@@ -672,7 +702,9 @@ export function registerAssignmentRoutes(
       const own = mine === null ? null : openRoster(mine);
       if (!own) return { assignments: [] };
       try {
-        return { assignments: listAssignments(own).map((a) => ownerView(own, a)) };
+        const all = listAssignments(own);
+        const rework = reworkOf(own, all);
+        return { assignments: all.map((a) => ownerView(own, a, rework)) };
       } finally {
         own.close();
       }
@@ -685,11 +717,13 @@ export function registerAssignmentRoutes(
       const vendor = getVendorByAccount(roster, me.id);
       if (!vendor) return noSuch(reply);
       const feed = vendorFeed(roster, vendor.id);
+      const rework = reworkOf(roster, Object.values(feed).flat());
+      const view = (a: Assignment) => vendorView(a, roster, vendor.id, rework);
       return {
-        needsResponse: feed.needsResponse.map((a) => vendorView(a, roster)),
-        claimable: feed.claimable.map((a) => vendorView(a, roster)),
-        active: feed.active.map((a) => vendorView(a, roster)),
-        delivered: feed.delivered.map((a) => vendorView(a, roster)),
+        needsResponse: feed.needsResponse.map(view),
+        claimable: feed.claimable.map(view),
+        active: feed.active.map(view),
+        delivered: feed.delivered.map(view),
       };
     } finally {
       roster.close();
@@ -736,7 +770,7 @@ export function registerAssignmentRoutes(
             currency: r.currency,
           }));
         return {
-          assignment: vendorView(assignment, roster),
+          assignment: vendorView(assignment, roster, vendor.id),
           offer: {
             analysis: analysis
               ? {
@@ -835,6 +869,38 @@ export function registerAssignmentRoutes(
           });
         }
         return { assignment: ownerView(roster, reviewed) };
+      } catch (err) {
+        return mapError(err, reply);
+      } finally {
+        roster.close();
+      }
+    },
+  );
+
+  // A rework round (issue #427, vendor-spec.md's #427 note): `delivered → in_progress`,
+  // the same job back to the same vendor with a note saying what to fix. The pay locked
+  // at the first delivery stays, and so does the vendor's access to the project, which
+  // only the review ends. Owner-only, as the review is.
+  app.post<{ Params: { id: string }; Body: { note?: unknown } | undefined }>(
+    '/api/assignments/:id/rework',
+    async (req, reply) => {
+      const tenant = deps.ownTenant(req);
+      const id = /^[1-9]\d{0,14}$/.test(req.params.id) ? Number(req.params.id) : 0;
+      if (id === 0 || !tenant) return noSuch(reply);
+      const note = req.body?.note;
+      if (typeof note !== 'string') {
+        return reply.code(400).send({ error: 'note is text: what the vendor is to fix' });
+      }
+      const roster = openRoster(tenant);
+      if (!roster) return noSuch(reply);
+      try {
+        if (!getAssignment(roster, id)) return noSuch(reply);
+        const reworked = reworkAssignment(roster, {
+          assignmentId: id,
+          note,
+          actor: deps.sessionActor(req),
+        });
+        return { assignment: ownerView(roster, reworked) };
       } catch (err) {
         return mapError(err, reply);
       } finally {
@@ -1432,7 +1498,7 @@ export function registerAssignmentRoutes(
             actor: deps.sessionActor(req),
           });
         }
-        return { assignment: vendorView(assignment, roster) };
+        return { assignment: vendorView(assignment, roster, vendor.id) };
       } catch (err) {
         return mapError(err, reply);
       } finally {
