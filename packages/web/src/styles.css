@@ -1206,6 +1206,11 @@ button.chip-button:hover {
   background: var(--qa-warning);
   color: var(--on-accent);
 }
+/* A job the PM sent back (issue #427): the same warning pair, already checked. */
+.chip.rework {
+  background: var(--qa-warning);
+  color: var(--on-accent);
+}
 .job h1 {
   display: flex;
   flex-wrap: wrap;

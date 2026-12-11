@@ -65,7 +65,8 @@ const TRANSITIONS: Readonly<
   accepted: { in_progress: 'vendor' },
   declined: {},
   in_progress: { delivered: 'vendor' },
-  delivered: { reviewed: 'pm' },
+  // A rework round (issue #427): the PM sends the delivered job back to the same vendor.
+  delivered: { in_progress: 'pm', reviewed: 'pm' },
   reviewed: {},
 };
 

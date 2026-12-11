@@ -7,6 +7,7 @@ import {
   onTimeLabel,
   pairLabel,
   qaLabel,
+  reworkLabel,
   unpairedLabel,
   unspecifiedLabel,
 } from './vendor-record.js';
@@ -21,6 +22,8 @@ const record = (over: Partial<VendorRecord> = {}): VendorRecord => ({
   qaBlocking: 0,
   qaWords: 0,
   declineReasons: { no_capacity: 0, rate: 0, subject: 0, language_pair: 0, other: 0 },
+  reworked: 0,
+  reworkRounds: 0,
   ...over,
 });
 
@@ -143,6 +146,22 @@ describe('unspecifiedLabel (issue #423)', () => {
   it('counts the offers that named none', () => {
     expect(unspecifiedLabel(1)).toBe(
       '1 offer answered with no specialty named, in the totals only',
+    );
+  });
+});
+
+describe('reworkLabel (issue #427)', () => {
+  it('says nothing with no delivery, or none sent back', () => {
+    expect(reworkLabel(record())).toBeNull();
+    expect(reworkLabel(record({ delivered: 3 }))).toBeNull();
+  });
+
+  it('counts the jobs sent back out of the deliveries, and the rounds', () => {
+    expect(reworkLabel(record({ delivered: 4, reworked: 1, reworkRounds: 1 }))).toBe(
+      'Sent back 1 of 4 deliveries (1 round)',
+    );
+    expect(reworkLabel(record({ delivered: 1, reworked: 1, reworkRounds: 3 }))).toBe(
+      'Sent back 1 of 1 delivery (3 rounds)',
     );
   });
 });

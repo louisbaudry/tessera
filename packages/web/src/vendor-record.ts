@@ -97,6 +97,21 @@ export function declinesLabel(record: VendorRecord): string | null {
 }
 
 /**
+ * "Sent back 1 of 4 deliveries (2 rounds)": how many delivered jobs the PM sent back for
+ * rework, out of the deliveries, and how many rounds that took (issue #427). Null when
+ * nothing was delivered or nothing was sent back, so the line says nothing of a vendor
+ * whose work was never questioned.
+ */
+export function reworkLabel(record: VendorRecord): string | null {
+  if (record.delivered === 0 || record.reworked === 0) return null;
+  return (
+    `Sent back ${record.reworked.toLocaleString()} of ` +
+    `${plural(record.delivered, 'delivery', 'deliveries')} ` +
+    `(${plural(record.reworkRounds, 'round', 'rounds')})`
+  );
+}
+
+/**
  * What the specialty lines leave out, or null when nothing: offers answered that named
  * no specialty at offer (issue #423), which are in the totals above.
  */

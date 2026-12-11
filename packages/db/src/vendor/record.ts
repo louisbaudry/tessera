@@ -31,6 +31,7 @@ interface Row {
   words: number | null;
   specialty: string | null;
   declineReason: DeclineReason | null;
+  reworkRounds: number;
 }
 
 /**
@@ -48,6 +49,9 @@ export function vendorRecordRows(db: Database): Map<number, RecordRow[]> {
                 WHERE e.assignment_id = a.id AND e.to_status = 'delivered') AS deliveredAt,
               a.src_lang AS srcLang, a.tgt_lang AS tgtLang,
               a.specialty AS specialty, d.reason AS declineReason,
+              (SELECT COUNT(*) FROM assignment_event e
+                WHERE e.assignment_id = a.id AND e.from_status = 'delivered'
+                  AND e.to_status = 'in_progress') AS reworkRounds,
               q.blocking AS blockingQa,
               CASE WHEN a.analysed_at IS NULL THEN NULL
                    ELSE (SELECT COALESCE(SUM(t.words), 0) FROM assignment_analysis t

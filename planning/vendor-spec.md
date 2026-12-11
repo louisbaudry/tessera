@@ -1194,6 +1194,39 @@ confidentiality call, as the 2026-10-09 decision above says), and so does any au
   `WebhookDispatcher` (`server/src/webhooks.ts`), with `GET/PUT /api/webhooks/reminders` (owner only,
   `leadHours` a whole number from 0 to 720).
 
+**Implementation note (issue #427: a rework round), written before the code (2026-12-11).** Louis
+chose this card, TypeScript, and the shape of a round (2026-12-11): the job is reopened for the same
+vendor, and what it pays does not change. The issue's other item, a sort when offering, waits for an
+offer screen and stays out.
+
+- **A round is one new edge, `delivered → in_progress`, made by the PM** (`TRANSITIONS` in
+  `vendor-core/src/assignment.ts`). No new status, so no migration of any status list: the
+  `assignment_event` row says `from_status = 'delivered'`, and that row is the round. The webhook
+  is the `assignment.in_progress` event the move already sends, with `from: "delivered"`, which is
+  how a receiver tells a round from a start.
+- **The PM says why, and only the vendor and the PM read it.** The note is required (the vendor
+  cannot redo what nobody named), at most 2,000 characters, kept in `assignment_event.note` like a
+  decline's note: never in `audit_event` or a webhook body. The vendor's view of a job carries the
+  number of rounds and the latest note.
+- **What the job pays locked at the first delivery and stays locked.** A rework is part of the job,
+  not a second one: a later delivery locks no payable and counts no QA (`deliverAssignment` reads
+  whether a `delivered` event came before this one). The QA count in the record stays the one from
+  the first delivery, as the on-time count does, so a round never improves a vendor's figures after
+  the fact; the round itself is what shows.
+- **The vendor keeps access**: the grant follows `accepted`, `in_progress` and `delivered` alike
+  (`reconcileAssignmentGrants`), and only the review revokes it. A round after the deadline shows
+  the job as overdue to the vendor (issue #209's state): the deadline has passed and a round sets no
+  new one. The owner's deadline notices fired once and do not fire again.
+- **The record counts rounds over deliveries**: of the jobs delivered, how many came back at least
+  once, and the rounds in all, always with that sample (`reworked`, `reworkRounds` on
+  `VendorRecord`). A job in a round still counts as delivered, since it was: its first delivery is
+  what the on-time and QA counts read. Advisory like every other count: a hard file or a client
+  who changed their mind is not a bad vendor, and nothing sorts or excludes by it.
+- **Where it is**: `POST /api/assignments/:id/rework` (owner only, as the review is, `{ note }`), the
+  rework count in `db/src/vendor/record.ts`, the label on the Vendors screen and the note on the
+  vendor's job screen. The owner has no screen for an assignment yet, so the round is sent through
+  the API, as a review is today.
+
 **Implementation note (issue #209: the vendor's reminder, in the app), written before the code
 (2026-12-10).** Louis chose this card, TypeScript, and the in-app half only (2026-12-10). The issue's
 other half, cascading offers, is not built: it waits, as the issue says, for an owner with a real pool

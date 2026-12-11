@@ -24,6 +24,7 @@ import {
   onTimeLabel,
   pairLabel,
   qaLabel,
+  reworkLabel,
   RECORD_CAVEAT,
   unpairedLabel,
   unspecifiedLabel,
@@ -222,15 +223,18 @@ function InvitationLine({
 
 /**
  * One record as a line of counts: acceptance, the declines by reason when there are any
- * (issue #423), on time, and the QA count when there is one.
+ * (issue #423), on time, the jobs sent back for rework when any were (issue #427), and
+ * the QA count when there is one.
  */
 function recordLine(record: RosterEntry['record']): string {
   const qa = qaLabel(record);
   const declines = declinesLabel(record);
+  const rework = reworkLabel(record);
   return [
     acceptanceLabel(record),
     ...(declines ? [declines] : []),
     onTimeLabel(record),
+    ...(rework ? [rework] : []),
     ...(qa ? [qa] : []),
   ].join(' \u00b7 ');
 }

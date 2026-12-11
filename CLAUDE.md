@@ -670,6 +670,10 @@ Epic 9 (`planning/vendor-spec.md`): `vendor-core` is the headless domain
   lead whenever a job is read, never stored. The feed puts those jobs first in each group in the SPA
   (`byUrgency`), not in its JSON. A reminder by mail waits for a mail sender (#188), and cascading
   offers are their own card (#429).
+- **A rework round is an edge, never a state or a second job** (issue #427, `db/src/vendor/rework.ts`):
+  `delivered → in_progress`, the PM's, with a required note kept in `assignment_event` only. The pay and
+  the QA count lock at the first delivery alone (`deliverAssignment` checks for an earlier `delivered`
+  event), the grant stays until the review, and the record counts rounds from the log when read.
 - **A grant is mended against the roster, never by repeating a step**
   (backlog #51c, `reconcileAssignmentGrants`): accept and review each
   change two files, and a failed revoke after a review cannot be retried

@@ -4669,8 +4669,8 @@ rest of that range:
     specialty to the vendor, the reason to the owner only, a refused reason, the eligibility read's
     `specialtyRecord`); the decline form and the roster's lines in Chromium against a real server, in a new
     functional test. Not verified: a real vendor choosing a reason, or a roster with hundreds of jobs.
-  - Not built, filed as #427: rework rounds (a new state after `delivered`) and a sort or filter
-    on an offer screen (none exists yet).
+  - Not built here: rework rounds, built later as issue #427 (an edge back from `delivered`, not a
+    new state), and a sort or filter on an offer screen (none exists yet).
 - **Issue #209 · ~~The vendor's reminder: a job's deadline state in the app~~ · DONE — `vendor-core/src/deadline.ts` (`deadlineState`), `server/src/assignments.ts` (`deadlineState` on every job a vendor sees), `web/src/{jobs.ts,DeadlineChip.tsx,VendorFeed.tsx,Job.tsx}`**
   (2026-12-10; design note: `vendor-spec.md`, the issue #209 note, written before the code.) Louis chose
   this card, TypeScript (asked first), and the in-app half of it: the issue's reminder to vendors had
@@ -4693,6 +4693,28 @@ rest of that range:
     changed to 72 and to 0, a declined job), seen to fail with `due_soon` removed; the chips and the order
     in Chromium against a real server, in a new functional test. Not verified: a vendor across time zones
     reading "due soon" (the lead is hours, so the zone does not enter), or a screen reader.
+- **Issue #427 · ~~Rework rounds: a delivered job sent back to its vendor~~ · DONE — `vendor-core/src/{assignment,record}.ts`, `db/src/vendor/{rework,delivery,record}.ts`, `server/src/assignments.ts` (`POST /api/assignments/:id/rework`), `web/src/{vendor-record.ts,Vendors.tsx,Job.tsx,VendorFeed.tsx}`**
+  (2026-12-11; design note: `vendor-spec.md`, the issue #427 note, written before the code.) Louis chose
+  this card, TypeScript (asked first), and the shape: the same job reopened for the same vendor, pay
+  unchanged. The issue's other item, a sort when offering, waits for an offer screen. What it taught:
+  - **A round is an edge, not a state.** `delivered → in_progress`, the PM's, so no status list and
+    no migration moved; the `assignment_event` row from `delivered` is the round, and the record and
+    the vendor's view count it from the log when read. The webhook is the `assignment.in_progress`
+    event already sent, with `from: "delivered"`.
+  - **Only the first delivery locks.** `deliverAssignment` counts the job's `delivered` events in its
+    own transaction and locks no payable and stores no QA count after the first: without that, the
+    second delivery hit the payable's primary key and failed. The on-time and QA counts stay the first
+    delivery's, so a round never improves a vendor's figures after the fact; the round is what shows.
+  - **Two existing tests changed on purpose**: `delivered → in_progress` had been asserted illegal in
+    `vendor-core` and in `db`; it is now the PM's move, and a vendor's attempt is the party error.
+  - **The isolation probe's body gained a note**, so the missing-object control of a route that needs
+    one gets past validation to its 404.
+  - Verified: the machine and the record counts in node; the round, its note, the second delivery
+    (pay and QA count unchanged, seen to fail without the first-delivery check) and the summaries
+    against a real `.ctv`; the route through Fastify's `inject` (the vendor's view and list, the
+    grant kept, a missing note, a job not delivered, and the 404s); the vendor's note and marker and the
+    owner's roster line in Chromium against a real server, in a new functional test. Not verified: a
+    real PM and vendor going through a round, or a screen reader.
 
 ### Epic 14 — Tenancy (spec'd 2026-10-23, not started)
 

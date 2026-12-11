@@ -119,6 +119,9 @@ export interface VendorJob {
   readonly offeredAt: string;
   /** Overdue, due soon or neither, read at the server's clock (issue #209). */
   readonly deadlineState: DeadlineState | null;
+  /** How many times the PM sent the job back for rework, and the latest round's note (issue #427). */
+  readonly reworkRounds: number;
+  readonly reworkNote: string | null;
 }
 
 /** One entry of the cross-tenant feed: the job and whose it is (a tenant id). */

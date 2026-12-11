@@ -19,6 +19,7 @@ const row = (over: Partial<RecordRow> = {}): RecordRow => ({
   words: null,
   specialty: null,
   declineReason: null,
+  reworkRounds: 0,
   ...over,
 });
 
@@ -34,6 +35,8 @@ describe('vendorRecord', () => {
       qaBlocking: 0,
       qaWords: 0,
       declineReasons: { no_capacity: 0, rate: 0, subject: 0, language_pair: 0, other: 0 },
+      reworked: 0,
+      reworkRounds: 0,
     });
   });
 
@@ -279,5 +282,40 @@ describe('vendorRecordInSpecialty (issue #423)', () => {
     expect(r.answered).toBe(1);
     expect(r.accepted).toBe(1);
     expect(vendorRecordInSpecialty(rows, 'finance').answered).toBe(0);
+  });
+});
+
+describe('rework rounds (issue #427)', () => {
+  it('counts the delivered jobs sent back and their rounds, out of the deliveries', () => {
+    const r = vendorRecord([
+      row({ status: 'reviewed', deliveredAt: '2026-03-01T00:00:00Z', reworkRounds: 2 }),
+      row({ status: 'delivered', deliveredAt: '2026-03-01T00:00:00Z', reworkRounds: 1 }),
+      row({ status: 'reviewed', deliveredAt: '2026-03-01T00:00:00Z' }),
+      row({ status: 'in_progress' }),
+    ]);
+    expect(r).toMatchObject({ delivered: 3, reworked: 2, reworkRounds: 3 });
+  });
+
+  it('still counts a job in a round as delivered, read from its first delivery', () => {
+    const r = vendorRecord([
+      row({
+        status: 'in_progress',
+        deadline: '2026-03-10T00:00:00Z',
+        deliveredAt: '2026-03-09T00:00:00Z',
+        blockingQa: 1,
+        words: 1000,
+        reworkRounds: 1,
+      }),
+    ]);
+    expect(r).toMatchObject({
+      accepted: 1,
+      delivered: 1,
+      timed: 1,
+      onTime: 1,
+      qaJobs: 1,
+      qaBlocking: 1,
+      reworked: 1,
+      reworkRounds: 1,
+    });
   });
 });

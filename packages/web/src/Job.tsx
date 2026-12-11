@@ -97,6 +97,20 @@ function Job({
         </p>
       </header>
 
+      {job.reworkRounds > 0 && (
+        <section aria-label="Rework">
+          <h2>
+            Sent back for rework
+            {job.reworkRounds > 1 && ` (round ${job.reworkRounds.toLocaleString()})`}
+          </h2>
+          {job.reworkNote !== null && <p className="instructions">{job.reworkNote}</p>}
+          <p className="muted">
+            Deliver again once it is fixed. The pay is the one fixed at your first
+            delivery.
+          </p>
+        </section>
+      )}
+
       {job.instructions !== null && (
         <section aria-label="Instructions">
           <h2>Instructions</h2>

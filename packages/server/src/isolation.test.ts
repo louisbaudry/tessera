@@ -384,6 +384,7 @@ const assignmentVerbs = [
   'payment',
   'payment/reopen',
   'review',
+  'rework',
   'start',
 ] as const;
 
@@ -884,7 +885,8 @@ function assignmentEntry(method: 'GET' | 'POST', suffix: string): Entry {
   return {
     kind: 'object',
     pairs: (w) => {
-      const body = method === 'POST' ? { body: { paidOn: '2026-03-12' } } : {};
+      const body =
+        method === 'POST' ? { body: { paidOn: '2026-03-12', note: 'probe' } } : {};
       const pair = (query: (u: string) => string): Pair => ({
         actual: {
           method,
