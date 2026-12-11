@@ -1207,7 +1207,8 @@ offer screen and stays out.
 - **The PM says why, and only the vendor and the PM read it.** The note is required (the vendor
   cannot redo what nobody named), at most 2,000 characters, kept in `assignment_event.note` like a
   decline's note: never in `audit_event` or a webhook body. The vendor's view of a job carries the
-  number of rounds and the latest note.
+  number of rounds and the latest note, for the job's own vendor only: a pool member who did not
+  claim the job can still open it, and reads no round (found in review on the PR).
 - **What the job pays locked at the first delivery and stays locked.** A rework is part of the job,
   not a second one: a later delivery locks no payable and counts no QA (`deliverAssignment` reads
   whether a `delivered` event came before this one). The QA count in the record stays the one from

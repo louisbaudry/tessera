@@ -272,7 +272,7 @@ export function registerAssignmentRoutes(
     const accountOf = (vendorId: number) =>
       getVendor(roster, vendorId)?.accountId ?? null;
     return {
-      ...vendorView(a, roster, rework),
+      ...vendorView(a, roster, 'owner', rework),
       // Why the vendor declined, when they said (issue #423): owner-only, as the history is.
       declineReason: a.declineReason,
       analysis: getAssignmentAnalysis(roster, a.id),
@@ -291,16 +291,20 @@ export function registerAssignmentRoutes(
   }
 
   /**
-   * What a vendor sees: the job, never another person's address or the history. A list
-   * passes the rework rounds it read for all its jobs at once (`reworkOf`); one job reads
-   * its own.
+   * What a vendor sees: the job, never another person's address or the history. `viewer`
+   * is who reads it: the owner, or a vendor by roster id. The rework rounds and their note
+   * (issue #427) are the owner's and the job's own vendor's alone: a pool member who did not
+   * claim the job can still open it, and must not read the PM's feedback on whoever did. A
+   * list passes the rounds it read for all its jobs at once (`reworkOf`); one job reads its own.
    */
   function vendorView(
     a: Assignment,
     roster: Roster,
+    viewer: number | 'owner',
     rework?: Map<number, ReworkSummary>,
   ) {
-    const round = (rework ?? reworkSummaries(roster, [a.id])).get(a.id);
+    const own = viewer === 'owner' || (a.vendorId !== null && a.vendorId === viewer);
+    const round = own ? (rework ?? reworkSummaries(roster, [a.id])).get(a.id) : undefined;
     return {
       id: a.id,
       project: a.projectName,
@@ -512,7 +516,9 @@ export function registerAssignmentRoutes(
         vendor !== null &&
         (assignment.vendorId === vendor.id ||
           listPoolMembers(roster, assignment.id).includes(vendor.id));
-      return mine ? { assignment: vendorView(assignment, roster) } : noSuch(reply);
+      return mine
+        ? { assignment: vendorView(assignment, roster, vendor.id) }
+        : noSuch(reply);
     } finally {
       roster.close();
     }
@@ -545,7 +551,7 @@ export function registerAssignmentRoutes(
         const rework = reworkOf(roster, Object.values(feed).flat());
         for (const key of Object.keys(groups) as Array<keyof typeof groups>) {
           for (const a of feed[key])
-            groups[key].push({ ...vendorView(a, roster, rework), tenantId });
+            groups[key].push({ ...vendorView(a, roster, vendor.id, rework), tenantId });
         }
       } finally {
         roster.close();
@@ -712,7 +718,7 @@ export function registerAssignmentRoutes(
       if (!vendor) return noSuch(reply);
       const feed = vendorFeed(roster, vendor.id);
       const rework = reworkOf(roster, Object.values(feed).flat());
-      const view = (a: Assignment) => vendorView(a, roster, rework);
+      const view = (a: Assignment) => vendorView(a, roster, vendor.id, rework);
       return {
         needsResponse: feed.needsResponse.map(view),
         claimable: feed.claimable.map(view),
@@ -764,7 +770,7 @@ export function registerAssignmentRoutes(
             currency: r.currency,
           }));
         return {
-          assignment: vendorView(assignment, roster),
+          assignment: vendorView(assignment, roster, vendor.id),
           offer: {
             analysis: analysis
               ? {
@@ -1492,7 +1498,7 @@ export function registerAssignmentRoutes(
             actor: deps.sessionActor(req),
           });
         }
-        return { assignment: vendorView(assignment, roster) };
+        return { assignment: vendorView(assignment, roster, vendor.id) };
       } catch (err) {
         return mapError(err, reply);
       } finally {

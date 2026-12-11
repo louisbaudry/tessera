@@ -1113,6 +1113,31 @@ describe('a rework round (issue #427)', () => {
     });
   });
 
+  it('is the job’s own vendor’s to read: a pool member who did not claim it sees no round', async () => {
+    const a = await aliceWithProject();
+    await post(a, offerBody({ channel: 'pool', vendors: [bob.id, carol.id] }));
+    const b = await login('bob');
+    for (const verb of ['claim', 'accept', 'start', 'deliver']) {
+      expect((await act(b, 1, verb)).statusCode, verb).toBe(200);
+    }
+    expect((await rework(a, 1, { note: 'Feedback on bob’s work.' })).statusCode).toBe(
+      200,
+    );
+
+    const c = await login('carol');
+    const tenant = tenantOf(config, alice).id;
+    for (const res of [await get(c, 1, tenant), await offerOf(c, 1)]) {
+      expect(res.statusCode).toBe(200);
+      expect(res.json()).toMatchObject({
+        assignment: { reworkRounds: 0, reworkNote: null },
+      });
+      expect(res.body).not.toContain('Feedback on bob');
+    }
+    expect((await get(b, 1, tenant)).json()).toMatchObject({
+      assignment: { reworkRounds: 1, reworkNote: 'Feedback on bob’s work.' },
+    });
+  });
+
   it('is the owner’s alone: a vendor, a stranger and a missing job get the same 404', async () => {
     const a = await aliceWithProject();
     await post(a, offerBody());

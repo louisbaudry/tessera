@@ -4709,6 +4709,9 @@ rest of that range:
     `vendor-core` and in `db`; it is now the PM's move, and a vendor's attempt is the party error.
   - **The isolation probe's body gained a note**, so the missing-object control of a route that needs
     one gets past validation to its 404.
+  - **A pool member can open a job someone else claimed**, so the vendor's view now names its reader:
+    the rounds and the note are shown to the job's own vendor (and the owner) only. Caught in review
+    on the PR, with a test seen to fail without the check.
   - Verified: the machine and the record counts in node; the round, its note, the second delivery
     (pay and QA count unchanged, seen to fail without the first-delivery check) and the summaries
     against a real `.ctv`; the route through Fastify's `inject` (the vendor's view and list, the
