@@ -370,7 +370,7 @@ branch):
 | #271 | the word "no" is an abbreviation and never ends a sentence. Closed: `no` and `nos` are abbreviations only before a digit |
 | #272 | a step number is cut off from its text (`Step 1. Open ...`). Closed: a segment so far that is one capitalised word and a number is a label, not a sentence |
 | #273 | a sentence starting with a lowercase product name (`iPhone`) is not cut. Closed: a lowercase word with a capital inside opens a sentence |
-| #274 | the Korean list holds single syllables that end ordinary clauses |
+| #274 | the Korean list holds single syllables that end ordinary clauses. Closed: the list is `등` and the shared Latin list, since Korean does not abbreviate with a full stop (CLDR ships no Korean suppressions) |
 
 **Prior art.** The idea of a "golden rules" set organised by edge-case
 category is pySBD's and pragmatic_segmenter's (both MIT, read at 5905f13 and
@@ -382,5 +382,5 @@ and nothing is copied: every sentence is written for Tessera.
 the cases we thought of, not how often they occur. It holds no client text.
 The corpus covers the nine languages the segmenter supports and has not been
 reviewed by a native reader of each; the Korean and Vietnamese cases in
-particular are a start (#274 asks for that review).
+particular are a start: #274 asked for that review, and it closed on the CLDR data and the list's own history instead, so the review is still owed.
 

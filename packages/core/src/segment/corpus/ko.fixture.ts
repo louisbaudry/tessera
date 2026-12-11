@@ -36,8 +36,23 @@ export const KO: readonly CorpusCase[] = [
     category: 'abbreviation at a sentence end',
     text: '이것은 내가 좋아하는 것. 저것은 싫다.',
     sentences: ['이것은 내가 좋아하는 것.', '저것은 싫다.'],
-    status: 'gap',
-    issue: 274,
-    note: 'The list holds single syllables such as "것" (thing), which is also how Korean notes and manuals end a clause ("...하는 것."). A full stop after it never breaks.',
+  },
+  {
+    // "예" is "yes" as well as "example": a reply that is one word is a sentence (issue #274).
+    category: 'abbreviation at a sentence end',
+    text: '예. 알겠습니다.',
+    sentences: ['예.', '알겠습니다.'],
+  },
+  {
+    // "때" (when) ends a clause in a note or a heading-like line (issue #274).
+    category: 'abbreviation at a sentence end',
+    text: '버튼을 누를 때. 화면이 바뀝니다.',
+    sentences: ['버튼을 누를 때.', '화면이 바뀝니다.'],
+  },
+  {
+    // A Latin abbreviation inside Korean text is still one (the shared list, issue #274).
+    category: 'abbreviation at a sentence end',
+    text: '자세한 내용은 p. 12를 참조하십시오.',
+    sentences: ['자세한 내용은 p. 12를 참조하십시오.'],
   },
 ];
