@@ -438,6 +438,108 @@ describe('a vendor answers an offer', () => {
   });
 });
 
+describe('a cascading pool post (issue #429)', () => {
+  let clock: Date;
+  const POSTED = '2026-03-01T08:00:00.000Z';
+  const cascade = (over: Record<string, unknown> = {}) =>
+    offerBody({
+      channel: 'pool',
+      vendors: undefined,
+      cascade: { groups: [[bob.id], [carol.id]], waitHours: 4 },
+      ...over,
+    });
+
+  beforeEach(async () => {
+    await app.close();
+    clock = new Date(POSTED);
+    app = await buildApp({ config, logger: false, webhooks: { now: () => clock } });
+  });
+
+  it('shows the owner the groups, and hides the job from a later group until it opens', async () => {
+    const a = await aliceWithProject();
+    const res = await post(a, cascade());
+    expect(res.statusCode).toBe(201);
+    expect(res.json()).toMatchObject({
+      assignment: {
+        status: 'pool_open',
+        eligible: [bob.id, carol.id],
+        cascade: [
+          { group: 1, opensAt: POSTED, vendors: [bob.id] },
+          { group: 2, opensAt: '2026-03-01T12:00:00.000Z', vendors: [carol.id] },
+        ],
+      },
+    });
+    const tenant = tenantOf(config, alice).id;
+    const c = await login('carol');
+    const claimable = async () =>
+      ((await feedOf(c)).json() as { claimable: Array<{ id: number }> }).claimable.map(
+        (x) => x.id,
+      );
+    const offer = () =>
+      app.inject({
+        method: 'GET',
+        url: `/api/assignments/1/offer?tenant=${tenant}`,
+        headers: as(c),
+      });
+
+    // Before group 2 opens carol is a stranger to the job: the same 404 everywhere.
+    clock = new Date('2026-03-01T11:59:00Z');
+    expect(await claimable()).toEqual([]);
+    expect((await get(c, 1, tenant)).statusCode).toBe(404);
+    expect((await offer()).statusCode).toBe(404);
+    expect((await act(c, 1, 'claim')).statusCode).toBe(404);
+    const across = (
+      await app.inject({ method: 'GET', url: '/api/vendor/feed', headers: as(c) })
+    ).json() as { claimable: unknown[] };
+    expect(across.claimable).toEqual([]);
+
+    clock = new Date('2026-03-01T12:00:00Z');
+    expect(await claimable()).toEqual([1]);
+    expect((await get(c, 1, tenant)).statusCode).toBe(200);
+    expect((await offer()).statusCode).toBe(200);
+    expect((await act(c, 1, 'claim')).statusCode).toBe(200);
+  });
+
+  it('refuses a claim after the deadline with a 409', async () => {
+    const a = await aliceWithProject();
+    expect(
+      (await post(a, cascade({ deadline: '2026-03-02T08:00:00Z' }))).statusCode,
+    ).toBe(201);
+    clock = new Date('2026-03-02T08:00:00Z');
+    expect((await act(await login('bob'), 1, 'claim')).statusCode).toBe(409);
+  });
+
+  it('refuses a malformed or impossible cascade with a 400, and writes nothing', async () => {
+    const a = await aliceWithProject();
+    for (const payload of [
+      cascade({ channel: 'direct' }),
+      cascade({ vendors: [bob.id] }),
+      cascade({ cascade: { groups: [bob.id, carol.id], waitHours: 4 } }),
+      cascade({ cascade: { groups: [[bob.id]], waitHours: 4 } }),
+      cascade({ cascade: { groups: [[bob.id], [carol.id]], waitHours: '4' } }),
+      cascade({ cascade: { groups: [[bob.id], [dave.id]], waitHours: 4 } }),
+      cascade({ deadline: '2026-03-01T10:00:00Z' }),
+    ]) {
+      expect((await post(a, payload)).statusCode).toBe(400);
+    }
+    const list = await app.inject({
+      method: 'GET',
+      url: '/api/assignments',
+      headers: as(a),
+    });
+    expect(list.json()).toEqual({ assignments: [] });
+  });
+
+  it('is null on a plain post', async () => {
+    const a = await aliceWithProject();
+    const res = await post(
+      a,
+      offerBody({ channel: 'pool', vendors: [bob.id, carol.id] }),
+    );
+    expect(res.json()).toMatchObject({ assignment: { cascade: null } });
+  });
+});
+
 describe('the pool', () => {
   it('lets exactly one of two vendors claim it, even asked at once', async () => {
     const a = await aliceWithProject();

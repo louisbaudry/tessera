@@ -55,6 +55,8 @@ import {
   listAssignmentsFor,
   listLedger,
   listPaymentEvents,
+  getCascade,
+  isPoolMemberOpen,
   listPoolMembers,
   listRosterTenants,
   assessRoster,
@@ -267,6 +269,16 @@ export function registerAssignmentRoutes(
     return tenant === null ? null : openRoster(tenant);
   };
 
+  /** The server's clock: the one a cascade's groups open by and a deadline is read at. */
+  const clock = (): Date => (deps.now ?? (() => new Date()))();
+
+  /**
+   * Whether the vendor may see this job: it is theirs, or they are in its pool and, on
+   * a cascade, their group has opened (issue #429). Anyone else gets a stranger's 404.
+   */
+  const seesJob = (roster: Roster, a: Assignment, vendorId: number): boolean =>
+    a.vendorId === vendorId || isPoolMemberOpen(roster, a.id, vendorId, clock());
+
   /** What the owner sees: the whole assignment, its pool by account id and its history. */
   function ownerView(roster: Roster, a: Assignment, rework?: Map<number, ReworkSummary>) {
     const accountOf = (vendorId: number) =>
@@ -280,6 +292,13 @@ export function registerAssignmentRoutes(
       payment: getPaymentState(roster, a.id),
       vendorAccountId: a.vendorId === null ? null : accountOf(a.vendorId),
       eligible: listPoolMembers(roster, a.id).map(accountOf),
+      // A cascade's groups and when each opens (issue #429), or null for a plain post.
+      cascade:
+        getCascade(roster, a.id)?.map((g) => ({
+          group: g.group,
+          opensAt: g.opensAt,
+          vendors: g.vendorIds.map(accountOf),
+        })) ?? null,
       events: listAssignmentEvents(roster, a.id).map((e) => ({
         from: e.from,
         to: e.to,
@@ -321,7 +340,7 @@ export function registerAssignmentRoutes(
       deadlineState: deadlineState(
         { status: a.status, deadline: a.deadline, createdAt: a.createdAt },
         getReminderLead(roster),
-        (deps.now ?? (() => new Date()))().getTime(),
+        clock().getTime(),
       ),
       // How many times the PM sent the job back, and what the latest round asks for
       // (issue #427): read from the log, never stored.
@@ -390,7 +409,9 @@ export function registerAssignmentRoutes(
   // vendors are named by account id and must be on the owner's roster. A
   // vendor outside the project's client's pool is a 409 naming them, unless
   // `overrideClientPool: true` says the owner means it (issue #403), which the
-  // roster logs.
+  // roster logs. A cascade (issue #429) is a pool post that names
+  // `cascade: { groups: [[account ids], ...], waitHours }` in place of `vendors`:
+  // each group may claim one wait after the one before.
   app.post<{
     Body: {
       project?: unknown;
@@ -400,6 +421,7 @@ export function registerAssignmentRoutes(
       instructions?: unknown;
       specialty?: unknown;
       overrideClientPool?: unknown;
+      cascade?: unknown;
     };
   }>('/api/assignments', async (req, reply) => {
     const tenant = deps.ownTenant(req);
@@ -412,6 +434,7 @@ export function registerAssignmentRoutes(
       instructions,
       specialty,
       overrideClientPool,
+      cascade,
     } = body;
     if (typeof project !== 'string' || !isSlug(project)) {
       return reply.code(400).send({ error: 'project must be a project name' });
@@ -419,13 +442,34 @@ export function registerAssignmentRoutes(
     if (channel !== 'direct' && channel !== 'pool') {
       return reply.code(400).send({ error: 'channel must be "direct" or "pool"' });
     }
-    if (
-      !Array.isArray(vendors) ||
-      !vendors.every((v) => Number.isSafeInteger(v) && (v as number) > 0)
-    ) {
+    const isAccounts = (list: unknown): list is number[] =>
+      Array.isArray(list) &&
+      list.every((v) => Number.isSafeInteger(v) && (v as number) > 0);
+    // A cascade's groups, by account id, in place of `vendors`; its rules are the roster's.
+    let groups: number[][] | null = null;
+    let waitHours: unknown;
+    if (cascade !== undefined && cascade !== null) {
+      const c = cascade as { groups?: unknown; waitHours?: unknown };
+      if (channel !== 'pool' || vendors !== undefined) {
+        return reply.code(400).send({
+          error: 'a cascade is a pool post that names groups instead of vendors',
+        });
+      }
+      if (
+        typeof cascade !== 'object' ||
+        !Array.isArray(c.groups) ||
+        !c.groups.every(isAccounts)
+      ) {
+        return reply
+          .code(400)
+          .send({ error: 'cascade.groups must be a list of lists of account ids' });
+      }
+      groups = c.groups;
+      waitHours = c.waitHours;
+    } else if (!isAccounts(vendors)) {
       return reply.code(400).send({ error: 'vendors must be a list of account ids' });
     }
-    if (channel === 'direct' && vendors.length !== 1) {
+    if (channel === 'direct' && (vendors as number[]).length !== 1) {
       return reply.code(400).send({ error: 'a direct offer names exactly one vendor' });
     }
     for (const [field, value] of [
@@ -447,16 +491,20 @@ export function registerAssignmentRoutes(
 
     const roster = openOrCreateRoster(tenant);
     try {
-      const vendorIds: number[] = [];
-      for (const accountId of vendors as number[]) {
-        const entry = getVendorByAccount(roster, accountId);
-        if (!entry) {
-          return reply
-            .code(400)
-            .send({ error: `account #${accountId} is not on your roster` });
+      const vendorIdsOf = (accounts: number[]): number[] | string => {
+        const ids: number[] = [];
+        for (const accountId of accounts) {
+          const entry = getVendorByAccount(roster, accountId);
+          if (!entry) return `account #${accountId} is not on your roster`;
+          ids.push(entry.id);
         }
-        vendorIds.push(entry.id);
-      }
+        return ids;
+      };
+      const named = (groups ?? [vendors as number[]]).map(vendorIdsOf);
+      const unknown = named.find((g): g is string => typeof g === 'string');
+      if (unknown !== undefined) return reply.code(400).send({ error: unknown });
+      const idGroups = named as number[][];
+      const vendorIds = idGroups.flat();
       const fields = {
         projectName: project,
         deadline: (deadline as string | null | undefined) ?? null,
@@ -477,7 +525,13 @@ export function registerAssignmentRoutes(
       const assignment =
         channel === 'direct'
           ? createDirectOffer(roster, { ...fields, vendorId: vendorIds[0]! })
-          : postToPool(roster, { ...fields, vendorIds });
+          : groups
+            ? postToPool(roster, {
+                ...fields,
+                cascade: { groups: idGroups, waitHours: waitHours as number },
+                now: clock(),
+              })
+            : postToPool(roster, { ...fields, vendorIds });
       return reply.code(201).send({ assignment: ownerView(roster, assignment) });
     } catch (err) {
       // Named by account id, as the request named them (issue #403).
@@ -512,10 +566,7 @@ export function registerAssignmentRoutes(
         return { assignment: ownerView(roster, assignment) };
       }
       const vendor = getVendorByAccount(roster, me.id);
-      const mine =
-        vendor !== null &&
-        (assignment.vendorId === vendor.id ||
-          listPoolMembers(roster, assignment.id).includes(vendor.id));
+      const mine = vendor !== null && seesJob(roster, assignment, vendor.id);
       return mine
         ? { assignment: vendorView(assignment, roster, vendor.id) }
         : noSuch(reply);
@@ -547,7 +598,7 @@ export function registerAssignmentRoutes(
       try {
         const vendor = getVendorByAccount(roster, me.id);
         if (!vendor) continue;
-        const feed = vendorFeed(roster, vendor.id);
+        const feed = vendorFeed(roster, vendor.id, clock());
         const rework = reworkOf(roster, Object.values(feed).flat());
         for (const key of Object.keys(groups) as Array<keyof typeof groups>) {
           for (const a of feed[key])
@@ -716,7 +767,7 @@ export function registerAssignmentRoutes(
     try {
       const vendor = getVendorByAccount(roster, me.id);
       if (!vendor) return noSuch(reply);
-      const feed = vendorFeed(roster, vendor.id);
+      const feed = vendorFeed(roster, vendor.id, clock());
       const rework = reworkOf(roster, Object.values(feed).flat());
       const view = (a: Assignment) => vendorView(a, roster, vendor.id, rework);
       return {
@@ -748,8 +799,7 @@ export function registerAssignmentRoutes(
         const mine =
           vendor !== null &&
           assignment !== null &&
-          (assignment.vendorId === vendor.id ||
-            listPoolMembers(roster, assignment.id).includes(vendor.id));
+          seesJob(roster, assignment, vendor.id);
         if (!vendor || !assignment || !mine) return noSuch(reply);
 
         const preview = readPreview(
@@ -1484,6 +1534,7 @@ export function registerAssignmentRoutes(
             note: (note as string | null | undefined) ?? null,
             declineReason: reason,
             actor: deps.sessionActor(req),
+            now: clock(),
           },
           tenant,
         );

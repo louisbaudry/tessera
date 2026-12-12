@@ -1194,6 +1194,38 @@ confidentiality call, as the 2026-10-09 decision above says), and so does any au
   `WebhookDispatcher` (`server/src/webhooks.ts`), with `GET/PUT /api/webhooks/reminders` (owner only,
   `leadHours` a whole number from 0 to 720).
 
+**Implementation note (issue #429: cascading offers), written before the code (2026-12-12).** Louis
+chose this card, TypeScript, and the shape (2026-12-12): a cascade's widening is worked out when it is
+read, never stored or scheduled.
+
+- **A cascade is a pool post whose members come in groups.** The owner names two to four groups of
+  vendors (`MAX_CASCADE_GROUPS`) and one wait, a whole number of hours from 1 to 168
+  (`MAX_CASCADE_WAIT_HOURS`), on that post and never as a default: the 2026-10-09 decision holds,
+  since nothing widens that the owner did not list at the offer. Group 1 may claim at once; group *k*
+  from the post's time plus (*k* − 1) waits. Earlier groups can still claim. The groups are disjoint,
+  and a group that would open after the job's deadline is refused at the post (a 400), since it could
+  never claim.
+- **Each member row carries its group and the instant it opens** (`.ctv` v14:
+  `assignment_pool_member.cascade_group` and `opens_at`, both null on a plain post). An instant, not a
+  wait, so a decline's repost (#48) copies the rows as they are and the cascade carries on where it
+  was, rather than starting again from the repost.
+- **Before its group opens, a vendor is not in the pool.** The claim, the vendor's feed, the vendor's
+  read of the job and the offer detail all ask `isPoolMemberOpen` at the server's clock; until then a
+  group-2 vendor gets the same 404 as a stranger, so nothing tells them a job is waiting for others
+  first. The rule is `poolMemberOpen` (`vendor-core/src/cascade.ts`), one definition. Since nothing
+  is written when a group opens, a restart can neither lose a widening nor repeat one, and no timer
+  holds one.
+- **A cascade refuses a claim after the deadline** (a 409), as the card asked (Smartcat's own docs note
+  that a cascade does not check the deadline). A plain pool post is unchanged. Capacity is not checked:
+  only the client's pool is a gate (#403), and every vendor of every group is checked against it at
+  the post, with the same override.
+- **The owner sees the groups**: the owner's view of an assignment has `cascade`, each group's
+  vendors by account id and when it opens, or null for a plain post. No webhook fires when a group
+  opens (nothing is written then); the post's own `assignment.pool_open` event is unchanged.
+- **Not built:** an offer screen (none exists, so a cascade is posted through the API, as a rework is),
+  a different wait per group, and telling a vendor by mail that their group opened (no mail sender,
+  #188).
+
 **Implementation note (issue #427: a rework round), written before the code (2026-12-11).** Louis
 chose this card, TypeScript, and the shape of a round (2026-12-11): the job is reopened for the same
 vendor, and what it pays does not change. The issue's other item, a sort when offering, waits for an

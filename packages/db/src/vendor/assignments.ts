@@ -17,8 +17,13 @@
 
 import { formatActor, type AuditActor } from '@cat-tool/core';
 import {
+  cascadeOpensAt,
   initialStatus,
+  isCascadeWait,
   isDeclineReason,
+  MAX_CASCADE_GROUPS,
+  MAX_CASCADE_WAIT_HOURS,
+  poolMemberOpen,
   isRateTier,
   normalizeSpecialty,
   outsideClientPool,
@@ -360,17 +365,91 @@ export function createDirectOffer(
   })();
 }
 
-export interface PoolPostOptions extends JobFields {
-  /** The vendors eligible to claim it; at least one. */
-  readonly vendorIds: readonly number[];
+/**
+ * A cascade (issue #429): the post's vendors in groups, each group free to claim one
+ * wait after the one before. Two to {@link MAX_CASCADE_GROUPS} groups, disjoint, none
+ * empty, and none opening after the job's deadline.
+ */
+export interface CascadeOptions {
+  readonly groups: ReadonlyArray<readonly number[]>;
+  /** Whole hours between two groups, 1 to {@link MAX_CASCADE_WAIT_HOURS}. */
+  readonly waitHours: number;
 }
 
-/** Posts a job to a set of eligible vendors: born `pool_open`, with no vendor. */
+export interface PoolPostOptions extends JobFields {
+  /** The vendors eligible to claim it, at least one: a plain post. Not with `cascade`. */
+  readonly vendorIds?: readonly number[];
+  /** The vendors in groups instead (issue #429). Not with `vendorIds`. */
+  readonly cascade?: CascadeOptions;
+}
+
+/** One member to write: its vendor, and on a cascade its group and when that opens. */
+interface MemberRow {
+  readonly vendorId: number;
+  readonly group: number | null;
+  readonly opensAt: string | null;
+}
+
+/** The member rows of a post: every vendor open now, or each group at its time. */
+function memberRows(
+  options: PoolPostOptions,
+  at: string,
+  deadline: string | null,
+): MemberRow[] {
+  const { cascade, vendorIds } = options;
+  if (cascade && vendorIds) {
+    throw new VendorError('a pool post names its vendors or its groups, not both');
+  }
+  if (!cascade) {
+    const ids = [...new Set(vendorIds ?? [])];
+    if (ids.length === 0)
+      throw new VendorError('a pool post needs at least one eligible vendor');
+    return ids.map((vendorId) => ({ vendorId, group: null, opensAt: null }));
+  }
+  const { groups, waitHours } = cascade;
+  if (groups.length < 2 || groups.length > MAX_CASCADE_GROUPS) {
+    throw new VendorError(`a cascade has 2 to ${MAX_CASCADE_GROUPS} groups`);
+  }
+  if (!isCascadeWait(waitHours)) {
+    throw new VendorError(
+      `a cascade waits 1 to ${MAX_CASCADE_WAIT_HOURS} whole hours between groups`,
+    );
+  }
+  const seen = new Set<number>();
+  const rows: MemberRow[] = [];
+  groups.forEach((members, i) => {
+    const group = i + 1;
+    if (members.length === 0) throw new VendorError(`group ${group} names no vendor`);
+    const opensAt = cascadeOpensAt(at, group, waitHours);
+    // A group that opens after the deadline could never take the job in time.
+    if (deadline !== null && Date.parse(opensAt) >= Date.parse(deadline)) {
+      throw new VendorError(`group ${group} would open after the deadline`);
+    }
+    for (const vendorId of members) {
+      if (seen.has(vendorId)) {
+        throw new VendorError(`vendor #${vendorId} is in more than one group`);
+      }
+      seen.add(vendorId);
+      rows.push({ vendorId, group, opensAt });
+    }
+  });
+  return rows;
+}
+
+const INSERT_MEMBER =
+  'INSERT INTO assignment_pool_member (assignment_id, vendor_id, cascade_group, opens_at) VALUES (?, ?, ?, ?)';
+
+/**
+ * Posts a job to a set of eligible vendors: born `pool_open`, with no vendor. With
+ * `cascade` the vendors come in groups that open one wait apart (issue #429).
+ * Throws `VendorError` for a post that names no one, a bad cascade, or a vendor not on
+ * the roster, and `ClientPoolError` for a vendor of any group outside the client's pool.
+ */
 export function postToPool(db: Database.Database, options: PoolPostOptions): Assignment {
-  const ids = [...new Set(options.vendorIds)];
-  if (ids.length === 0)
-    throw new VendorError('a pool post needs at least one eligible vendor');
   const at = (options.now ?? new Date()).toISOString();
+  const deadline = cleanDeadline(options.deadline);
+  const members = memberRows(options, at, deadline);
+  const ids = members.map((m) => m.vendorId);
   return db.transaction((): Assignment => {
     for (const id of ids) {
       if (!getVendor(db, id)) throw new VendorError(`no vendor #${id} on this roster`);
@@ -388,7 +467,7 @@ export function postToPool(db: Database.Database, options: PoolPostOptions): Ass
       .run(
         cleanProject(options.projectName),
         status,
-        cleanDeadline(options.deadline),
+        deadline,
         cleanText(options.instructions, 'instructions'),
         pair?.src ?? null,
         pair?.tgt ?? null,
@@ -397,10 +476,8 @@ export function postToPool(db: Database.Database, options: PoolPostOptions): Ass
         at,
       );
     const id = info.lastInsertRowid as number;
-    const member = db.prepare(
-      'INSERT INTO assignment_pool_member (assignment_id, vendor_id) VALUES (?, ?)',
-    );
-    for (const vendorId of ids) member.run(id, vendorId);
+    const member = db.prepare(INSERT_MEMBER);
+    for (const m of members) member.run(id, m.vendorId, m.group, m.opensAt);
     if (options.analysis) freezeAnalysis(db, id, options.analysis, at);
     appendEvent(db, {
       assignmentId: id,
@@ -494,6 +571,63 @@ export function listPoolMembers(db: Database.Database, assignmentId: number): nu
   ).map((r) => r.vendor_id);
 }
 
+/** One group of a cascade (issue #429): its number, when it may claim, and its vendors. */
+export interface CascadeGroup {
+  readonly group: number;
+  readonly opensAt: string;
+  readonly vendorIds: number[];
+}
+
+/** The groups of a cascading post in order, or null for a plain post or a direct offer. */
+export function getCascade(
+  db: Database.Database,
+  assignmentId: number,
+): CascadeGroup[] | null {
+  const rows = db
+    .prepare(
+      `SELECT vendor_id, cascade_group, opens_at FROM assignment_pool_member
+       WHERE assignment_id = ? AND cascade_group IS NOT NULL
+       ORDER BY cascade_group, vendor_id`,
+    )
+    .all(assignmentId) as Array<{
+    vendor_id: number;
+    cascade_group: number;
+    opens_at: string;
+  }>;
+  if (rows.length === 0) return null;
+  const groups: CascadeGroup[] = [];
+  for (const r of rows) {
+    const last = groups.at(-1);
+    if (last?.group === r.cascade_group) last.vendorIds.push(r.vendor_id);
+    else
+      groups.push({
+        group: r.cascade_group,
+        opensAt: r.opens_at,
+        vendorIds: [r.vendor_id],
+      });
+  }
+  return groups;
+}
+
+/**
+ * Whether a vendor is in a pool job's pool and their group has opened at `now`: on a
+ * plain post, membership alone. Before their group opens a vendor is not in the pool
+ * for any read or claim (issue #429), so nothing tells them the job waits for others.
+ */
+export function isPoolMemberOpen(
+  db: Database.Database,
+  assignmentId: number,
+  vendorId: number,
+  now: Date,
+): boolean {
+  const row = db
+    .prepare(
+      'SELECT opens_at FROM assignment_pool_member WHERE assignment_id = ? AND vendor_id = ?',
+    )
+    .get(assignmentId, vendorId) as { opens_at: string | null } | undefined;
+  return row !== undefined && poolMemberOpen(row.opens_at, now.getTime());
+}
+
 /** The history of one assignment, oldest first. */
 export function listAssignmentEvents(
   db: Database.Database,
@@ -572,12 +706,25 @@ export function moveAssignment(db: Database.Database, options: MoveOptions): Ass
         // now is (the loser of a race is told it was taken, not that it
         // does not exist). Every other move is the assignment's own vendor's,
         // so a member who lost cannot accept what someone else claimed.
+        // On a cascade, a member whose group has not opened is not in the pool yet.
         const allowed =
           options.to === 'claimed'
-            ? listPoolMembers(db, before.id).includes(options.vendorId)
+            ? isPoolMemberOpen(db, before.id, options.vendorId, new Date(at))
             : before.vendorId === options.vendorId;
         if (!allowed)
           throw new AssignmentAccessError(`no assignment #${options.assignmentId}`);
+        // A cascade checks the deadline at the claim (issue #429): a job widened to
+        // later groups can still be open when nobody can do it in time.
+        if (
+          options.to === 'claimed' &&
+          before.deadline !== null &&
+          Date.parse(before.deadline) <= Date.parse(at) &&
+          getCascade(db, before.id) !== null
+        ) {
+          throw new AssignmentConflictError(
+            `assignment #${before.id}'s deadline has passed: it can no longer be claimed`,
+          );
+        }
       }
 
       transitionAssignment(before.status, options.to, options.by);
@@ -644,7 +791,18 @@ function repostToRest(
   actor: AuditActor,
   at: string,
 ): void {
-  const rest = listPoolMembers(db, declined.id).filter((v) => v !== decliner);
+  // The rows as they are, opening times included: a cascade carries on where it was.
+  const rest = (
+    db
+      .prepare(
+        'SELECT vendor_id, cascade_group, opens_at FROM assignment_pool_member WHERE assignment_id = ?',
+      )
+      .all(declined.id) as Array<{
+      vendor_id: number;
+      cascade_group: number | null;
+      opens_at: string | null;
+    }>
+  ).filter((m) => m.vendor_id !== decliner);
   if (rest.length === 0) return;
   const status = initialStatus('pool');
   const id = db
@@ -666,10 +824,8 @@ function repostToRest(
       at,
       at,
     ).lastInsertRowid as number;
-  const member = db.prepare(
-    'INSERT INTO assignment_pool_member (assignment_id, vendor_id) VALUES (?, ?)',
-  );
-  for (const v of rest) member.run(id, v);
+  const member = db.prepare(INSERT_MEMBER);
+  for (const m of rest) member.run(id, m.vendor_id, m.cascade_group, m.opens_at);
   copyAnalysis(db, declined.id, id);
   appendEvent(db, {
     assignmentId: id,
@@ -714,16 +870,24 @@ export function listAssignmentsFor(
   ).map(fromRow);
 }
 
-/** The pool jobs a vendor could claim right now, newest first. */
-export function listClaimable(db: Database.Database, vendorId: number): Assignment[] {
+/**
+ * The pool jobs a vendor could claim at `now`, newest first: on a cascade, only once
+ * the vendor's group has opened (issue #429). ISO instants compare as text.
+ */
+export function listClaimable(
+  db: Database.Database,
+  vendorId: number,
+  now: Date = new Date(),
+): Assignment[] {
   return (
     db
       .prepare(
         `${SELECT_ASSIGNMENT}
          JOIN assignment_pool_member m ON m.assignment_id = a.id
          WHERE a.status = 'pool_open' AND m.vendor_id = ?
+           AND (m.opens_at IS NULL OR m.opens_at <= ?)
          ORDER BY a.id DESC`,
       )
-      .all(vendorId) as Row[]
+      .all(vendorId, now.toISOString()) as Row[]
   ).map(fromRow);
 }
