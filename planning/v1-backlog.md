@@ -4728,6 +4728,28 @@ rest of that range:
     grant kept, a missing note, a job not delivered, and the 404s); the vendor's note and marker and the
     owner's roster line in Chromium against a real server, in a new functional test. Not verified: a
     real PM and vendor going through a round, or a screen reader.
+- **Issue #429 · ~~Cascading offers: widen an unclaimed offer group by group~~ · DONE — `vendor-core/src/cascade.ts`, `db/src/vendor/{assignments,feed,schema}.ts` (`.ctv` v14), `server/src/assignments.ts` (`cascade` on `POST /api/assignments`)**
+  (2026-12-12; design note: `vendor-spec.md`, the issue #429 note, written before the code.) Louis chose
+  this card, TypeScript (asked first), and the shape: when a group opens is worked out when read, never
+  stored or scheduled. Capacity stays advice; the client's pool is checked for every group. What it taught:
+  - **An instant per member row, not a wait on the post.** `opens_at` on `assignment_pool_member` is
+    what lets a decline's repost copy the rows and carry the cascade on where it was. A wait measured
+    from the repost's own time would have reopened the later groups' delay, and a test catches that.
+  - **Nothing is written when a group opens**, so there is no timer to lose and no notice to repeat,
+    and the deadline clock was not touched. The price is that no webhook says a group opened: the
+    owner's view lists each group's opening time instead.
+  - **Before their group opens, a later vendor is a stranger to the job.** The claim, both feeds, the
+    job read and the offer detail all ask `isPoolMemberOpen` at the server's clock, so the same 404 a
+    stranger gets is what they see. The vendor's moves now pass the server's clock, which a test
+    drives.
+  - **A cascade refuses a claim after the deadline**, as the card asked; a plain pool post keeps its
+    old behaviour, and a group that would open after the deadline is refused at the post.
+  - Verified: the rules in node; the post, the opening times, the claim at the boundary, the deadline
+    refusal, the repost and the trigger that freezes a member's group against a real `.ctv`, each seen
+    to fail with its rule removed; the route through Fastify's `inject` under a fake clock (the owner's
+    view, the vendor's 404s and then 200s, the 409, seven malformed posts), seen to fail when the job read
+    ignored the clock. Not verified: a real owner's pool going through a cascade. There is no offer
+    screen, so the cascade is posted through the API and no browser test was added.
 
 ### Epic 14 — Tenancy (spec'd 2026-10-23, not started)
 

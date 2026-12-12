@@ -668,8 +668,12 @@ Epic 9 (`planning/vendor-spec.md`): `vendor-core` is the headless domain
 - **The vendor's reminder is a state on the job, never a message** (issue #209, `deadlineState` in
   `vendor-core/src/deadline.ts`): `overdue` or `due_soon`, read at the server's clock with the owner's
   lead whenever a job is read, never stored. The feed puts those jobs first in each group in the SPA
-  (`byUrgency`), not in its JSON. A reminder by mail waits for a mail sender (#188), and cascading
-  offers are their own card (#429).
+  (`byUrgency`), not in its JSON. A reminder by mail waits for a mail sender (#188).
+- **A cascade opens by reading the clock, never by a write or a timer** (issue #429,
+  `vendor-core/src/cascade.ts`): a pool post with two to four groups, each member row holding its group
+  and the instant it opens (`.ctv` v14), copied as they are by a decline's repost. Until their group opens
+  a vendor is not in the pool for any read or claim (`isPoolMemberOpen`, the stranger's 404); a cascade
+  refuses a claim after the deadline. The owner names the groups on each post, never as a default.
 - **A rework round is an edge, never a state or a second job** (issue #427, `db/src/vendor/rework.ts`):
   `delivered → in_progress`, the PM's, with a required note kept in `assignment_event` only. The pay and
   the QA count lock at the first delivery alone (`deliverAssignment` checks for an earlier `delivered`

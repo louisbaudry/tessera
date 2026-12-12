@@ -728,6 +728,31 @@ const v13: Migration = {
   },
 };
 
+/**
+ * v14 (issue #429, vendor-spec.md's #429 note): a cascading pool post. Each member row
+ * may carry its group and the instant that group may claim, both null on a plain post
+ * (every older row). An instant rather than a wait, so a decline's repost copies the rows
+ * and the cascade carries on where it was. The groups' upper bound is the code's
+ * (`MAX_CASCADE_GROUPS`), not frozen here.
+ */
+const v14: Migration = {
+  version: 14,
+  description: 'a cascading pool post: a member’s group and when it opens (issue #429)',
+  up: (db) => {
+    db.exec(`
+      ALTER TABLE assignment_pool_member ADD COLUMN cascade_group INTEGER CHECK (cascade_group >= 1);
+      ALTER TABLE assignment_pool_member ADD COLUMN opens_at TEXT;
+
+      CREATE TRIGGER assignment_pool_member_cascade_whole BEFORE INSERT ON assignment_pool_member
+      WHEN (NEW.cascade_group IS NULL) <> (NEW.opens_at IS NULL)
+      BEGIN SELECT RAISE(ABORT, 'a cascade member has both a group and an opening time'); END;
+      CREATE TRIGGER assignment_pool_member_cascade_frozen BEFORE UPDATE ON assignment_pool_member
+      WHEN NEW.cascade_group IS NOT OLD.cascade_group OR NEW.opens_at IS NOT OLD.opens_at
+      BEGIN SELECT RAISE(ABORT, 'a cascade member''s group is fixed at the post'); END;
+    `);
+  },
+};
+
 export const VENDOR_MIGRATIONS: readonly Migration[] = [
   v1,
   v2,
@@ -742,4 +767,5 @@ export const VENDOR_MIGRATIONS: readonly Migration[] = [
   v11,
   v12,
   v13,
+  v14,
 ];

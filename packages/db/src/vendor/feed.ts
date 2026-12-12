@@ -26,14 +26,21 @@ const NEEDS_RESPONSE: readonly AssignmentStatus[] = ['offered', 'claimed'];
 const ACTIVE: readonly AssignmentStatus[] = ['accepted', 'in_progress'];
 const DELIVERED: readonly AssignmentStatus[] = ['delivered', 'reviewed'];
 
-/** Every group newest first. A `declined` job is the vendor's own answer and is in none. */
-export function vendorFeed(db: Database.Database, vendorId: number): VendorFeed {
+/**
+ * Every group newest first. A `declined` job is the vendor's own answer and is in none.
+ * `now` is the clock a cascade's groups open by (issue #429).
+ */
+export function vendorFeed(
+  db: Database.Database,
+  vendorId: number,
+  now: Date = new Date(),
+): VendorFeed {
   const own = listAssignmentsFor(db, vendorId);
   const in_ = (statuses: readonly AssignmentStatus[]) =>
     own.filter((a) => statuses.includes(a.status));
   return {
     needsResponse: in_(NEEDS_RESPONSE),
-    claimable: listClaimable(db, vendorId),
+    claimable: listClaimable(db, vendorId, now),
     active: in_(ACTIVE),
     delivered: in_(DELIVERED).slice(0, DELIVERED_LIMIT),
   };
