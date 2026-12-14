@@ -151,6 +151,7 @@ import {
 } from './glossary-session.js';
 import { registerAssignmentRoutes } from './assignments.js';
 import { registerAiSpendRoutes } from './ai-spend.js';
+import { registerMarginRoutes } from './margins.js';
 import { defaultAdapterFor, registerDraftRoutes, type AdapterFor } from './draft.js';
 import { registerEngineRoutes } from './engine.js';
 import { registerConcordanceRoutes } from './concordance.js';
@@ -2586,6 +2587,13 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
   registerAiSpendRoutes(app, {
     storageRoot: config.storageRoot,
     tenant: (req) => tenantFor(req, 'consent'),
+    sessionActor,
+  });
+
+  // --- the client's price and the margin report (issue #154) --------------
+  registerMarginRoutes(app, {
+    storageRoot: config.storageRoot,
+    tenant: (req) => tenantFor(req, 'margins'),
     sessionActor,
   });
 

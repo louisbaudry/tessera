@@ -34,6 +34,7 @@ import type {
 } from '@cat-tool/vendor-core';
 
 import type { CallPage, SpendLimits, SpendView } from './ai-spend-view.js';
+import type { MarginsView } from './margins-view.js';
 import type { AuditEventView } from './audit-view.js';
 import type {
   ExceptionProposalView,
@@ -728,6 +729,27 @@ export const api = {
       method: 'PUT',
       body,
     }),
+  /** Every project's client price, locked pay and margin, with totals per currency (admin only, issue #154). */
+  margins: (token: string, signal?: AbortSignal) =>
+    call<MarginsView>('/api/margins', token, { signal }),
+  /** Sets what the client pays for a project, or clears it with `null` (admin only, issue #154). */
+  setClientPrice: (
+    token: string,
+    name: string,
+    price: { amountMicros: number; currency: string } | null,
+  ) =>
+    call<{ price: { amountMicros: number; currency: string } | null }>(
+      `/api/projects/${encodeURIComponent(name)}/client-price`,
+      token,
+      { method: 'PUT', body: { price } },
+    ),
+  /** Sets the portal client a project is work for, or clears it with `null` (backlog #130). */
+  setPortalClient: (token: string, name: string, clientId: number | null) =>
+    call<{ clientId: number | null }>(
+      `/api/projects/${encodeURIComponent(name)}/portal-client`,
+      token,
+      { method: 'PUT', body: { clientId } },
+    ),
   /** The tenant's staff and its staff invitations (admin only, backlog #206). */
   staff: (token: string, signal?: AbortSignal) =>
     call<{ staff: StaffMember[]; invitations: StaffInvitationView[] }>(

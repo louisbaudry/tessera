@@ -835,6 +835,28 @@ const v25: Migration = {
 };
 
 /**
+ * v26 (issue #154, `vendor-spec.md`'s #154 note): `client_price_setting` — what the client pays for
+ * the project, typed by an admin, so a margin can be read against the pay that locked at delivery.
+ * **Absence-based** like `portal_client_setting`: no row is no price, so no existing project changes.
+ * An amount in integer micros and an ISO 4217 code: the code is checked in `client-price.ts`
+ * (`isCurrencyCode`), and the CHECK here only keeps the column three capital letters. A setting, not
+ * a log: each change is a `project.setting_changed` in the project's log.
+ */
+const v26: Migration = {
+  version: 26,
+  description: "client_price_setting — the client's price for the project (issue #154)",
+  up: (db) => {
+    db.exec(`
+      CREATE TABLE client_price_setting (
+        id            INTEGER PRIMARY KEY CHECK (id = 1),
+        amount_micros INTEGER NOT NULL CHECK (amount_micros >= 0),
+        currency      TEXT    NOT NULL CHECK (currency GLOB '[A-Z][A-Z][A-Z]')
+      );
+    `);
+  },
+};
+
+/**
  * `origin` has no CHECK constraint: it is a deliberately open string
  * (`v1-spec.md` §4.3) so a future match kind — `tm_fuzzy_85`, `tm_ice` —
  * is just a new value, never a migration.
@@ -865,4 +887,5 @@ export const PROJECT_MIGRATIONS: readonly Migration[] = [
   v23,
   v24,
   v25,
+  v26,
 ];

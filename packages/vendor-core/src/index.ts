@@ -6,5 +6,6 @@ export * from './invitation.js';
 export * from './record.js';
 export * from './deadline.js';
 export * from './cascade.js';
+export * from './margin.js';
 export * from './eligibility.js';
 export * from './webhook-events.js';

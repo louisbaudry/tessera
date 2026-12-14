@@ -39,6 +39,7 @@ describe('openProjectDb', () => {
       'ai_spend_limit',
       'ai_usage',
       'audit_event',
+      'client_price_setting',
       'draft_suggestion',
       'engine_override_setting',
       'file',

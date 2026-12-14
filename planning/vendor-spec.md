@@ -1418,3 +1418,33 @@ language tag is a hand-set value that goes stale, so those still only inform.
   a check on the pool changing after an offer (an offer made inside the pool stays valid). The
   eligibility read still lists `not_in_client_pool` like the other reasons.
 
+
+**#154 note (2026-12-14): the margin report, a price the admin types against the locked pay.**
+Louis chose this card, TypeScript (asked first), and the shape: the client's price is typed on the
+project, as the portal client number is, and a report sets it against the pay that locked at delivery.
+The estimated pay per vendor at offer, the card's other half, waits for an offer screen (issue #434).
+
+- **The price is typed, never read from the portal.** The CAT server must never read `portal.sqlite`, and
+  a project is linked to a portal client, not to an order (the #156 note). So an admin types what the
+  client pays for the project: `client_price_setting` (project schema v26), one row at most,
+  **absence-based** (no row is no price), an amount in integer micros (0 or more) and an ISO 4217 code
+  (`isCurrencyCode`). `GET/PUT /api/projects/:name/client-price` (`{ amountMicros, currency }`, or null
+  to clear); a change is one `project.setting_changed` with key `client_price`, from and to.
+- **The margin is the price less the pay that locked, in the price's currency, and nothing is
+  converted.** The pay is every `assignment_payable` of the project's assignments in the tenant's roster
+  (matched by the project's name), summed per currency. A payable in a currency other than the price's
+  leaves the margin unset (`currency_mismatch`), and the pay is still listed per currency. A payable with
+  no currency (no tier had a rate) owes nothing and blocks nothing. A payable missing a tier's rate is
+  counted as incomplete, and the margin is shown with that flag, since it is then too high. A job not
+  delivered yet has no payable: it is counted as open, and the margin is provisional until it is.
+  A rework round changes nothing, since pay locks at the first delivery (#427).
+- **Totals are per currency of the price**, over the projects whose margin is set; a project with no
+  price or a currency mismatch is counted apart, never folded in. The rule is pure
+  (`vendor-core/src/margin.ts`), so the screen never subtracts.
+- **Only an admin sees a price or a margin.** A new tenant action, `margins`, admin only: a pm gets the
+  403 the other admin routes give, a vendor an empty report, and neither route opens through a grant (a
+  `?tenant=` naming another tenant is a missing project's 404). `GET /api/margins` lists every project of
+  the tenant with its client number, pair, price, pay and margin. The Margins screen sets the client
+  number and the price on each project.
+- **Not built:** the pay estimate per vendor at offer (no offer screen, issue #434), a link to the portal order (a
+  second process's file), and any margin by vendor (a vendor's record is counts, never money, #197).
