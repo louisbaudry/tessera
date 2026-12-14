@@ -71,36 +71,42 @@ function positive(value: unknown): number | undefined {
 const isUnit = (value: unknown): value is AiUsageUnit =>
   typeof value === 'string' && (AI_USAGE_UNITS as readonly string[]).includes(value);
 
+/**
+ * The path of one of the session's own tenant's projects, for an admin-only route; otherwise the
+ * reply is sent (a 404 like a missing project's, or a 400 for a name that is no slug) and null comes
+ * back. Never opened by a grant: `?tenant=` may only name the session's own tenant. Shared by the
+ * spend routes and the margin routes (issue #154).
+ *
+ * @param tenant - The session's tenant as the route's role check gave it: null for a vendor.
+ */
+export function adminProjectPath(
+  req: FastifyRequest,
+  reply: FastifyReply,
+  name: string,
+  storageRoot: string,
+  tenant: Tenant | null,
+): string | null {
+  const query = (req.query ?? {}) as { tenant?: unknown };
+  const missing = () => {
+    void reply.code(404).send({ error: `no project named "${name}"` });
+    return null;
+  };
+  if (!tenant || (query.tenant !== undefined && positive(query.tenant) !== tenant.id))
+    return missing();
+  if (!isSlug(name)) {
+    void reply.code(400).send({ error: new InvalidNameError('project', name).message });
+    return null;
+  }
+  const path = projectPath(storageRoot, tenant, name);
+  return existsSync(path) ? path : missing();
+}
+
 export function registerAiSpendRoutes(
   app: FastifyInstance,
   deps: AiSpendRouteDeps,
 ): void {
-  /**
-   * The path of one of the session's own tenant's projects, for an admin; otherwise the
-   * reply is sent (a 404 like a missing project's, or a 400 for a name that is no slug)
-   * and null comes back. Spend is never opened by a grant: `?tenant=` may only name the
-   * session's own tenant.
-   */
-  const ownProjectPath = (
-    req: FastifyRequest,
-    reply: FastifyReply,
-    name: string,
-  ): string | null => {
-    const query = (req.query ?? {}) as { tenant?: unknown };
-    const missing = () => {
-      void reply.code(404).send({ error: `no project named "${name}"` });
-      return null;
-    };
-    const tenant = deps.tenant(req);
-    if (!tenant || (query.tenant !== undefined && positive(query.tenant) !== tenant.id))
-      return missing();
-    if (!isSlug(name)) {
-      void reply.code(400).send({ error: new InvalidNameError('project', name).message });
-      return null;
-    }
-    const path = projectPath(deps.storageRoot, tenant, name);
-    return existsSync(path) ? path : missing();
-  };
+  const ownProjectPath = (req: FastifyRequest, reply: FastifyReply, name: string) =>
+    adminProjectPath(req, reply, name, deps.storageRoot, deps.tenant(req));
 
   app.get('/api/ai-spend', async (req) => {
     const tenant = deps.tenant(req);

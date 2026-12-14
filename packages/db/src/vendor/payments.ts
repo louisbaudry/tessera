@@ -384,3 +384,60 @@ export function recordLedgerExport(
     detail: { rows: options.rows, sha256: options.sha256 },
   });
 }
+
+/** One project's locked payables and its jobs still to be delivered, for its margin (issue #154). */
+export interface ProjectPay {
+  readonly payables: {
+    currency: string | null;
+    totalMicros: number;
+    complete: boolean;
+  }[];
+  /** Jobs with no payable that are still live: offered, posted, claimed, accepted or in progress. */
+  readonly open: number;
+}
+
+/**
+ * Every project the roster has a job for, by name: its locked payables and how many of its jobs are
+ * still to be delivered. A declined offer is neither. A job in a rework round already has its payable
+ * (pay locks at the first delivery, #427), so it is not open. Read when asked, never stored.
+ */
+export function listProjectPay(db: Database.Database): Map<string, ProjectPay> {
+  const byProject = new Map<string, ProjectPay>();
+  const entry = (name: string): ProjectPay => {
+    let e = byProject.get(name);
+    if (!e) byProject.set(name, (e = { payables: [], open: 0 }));
+    return e;
+  };
+  const payables = db
+    .prepare(
+      `SELECT a.project_name, p.currency, p.total_micros, p.complete
+         FROM assignment_payable p JOIN assignment a ON a.id = p.assignment_id
+        ORDER BY p.assignment_id`,
+    )
+    .all() as {
+    project_name: string;
+    currency: string | null;
+    total_micros: number;
+    complete: number;
+  }[];
+  for (const r of payables) {
+    entry(r.project_name).payables.push({
+      currency: r.currency,
+      totalMicros: r.total_micros,
+      complete: r.complete === 1,
+    });
+  }
+  const open = db
+    .prepare(
+      `SELECT a.project_name, COUNT(*) AS n FROM assignment a
+        WHERE a.status IN ('offered', 'pool_open', 'claimed', 'accepted', 'in_progress')
+          AND NOT EXISTS (SELECT 1 FROM assignment_payable p WHERE p.assignment_id = a.id)
+        GROUP BY a.project_name`,
+    )
+    .all() as { project_name: string; n: number }[];
+  for (const r of open) {
+    const e = entry(r.project_name);
+    byProject.set(r.project_name, { payables: e.payables, open: r.n });
+  }
+  return byProject;
+}

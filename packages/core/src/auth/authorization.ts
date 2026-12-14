@@ -28,14 +28,23 @@ export type TenantRole = (typeof TENANT_ROLES)[number];
  * everything a PM does (projects, memories, glossaries, the roster, assignments, payables),
  * and the rest govern the tenant itself: who is staff and in which role, which engines a
  * client consents to, where webhooks go, and who may read the tenant's own audit log
- * (backlog #211): a log names every staff member's acts, so it is an admin's.
+ * (backlog #211): a log names every staff member's acts, so it is an admin's. `margins` is the
+ * client's price on a project and the margin report (issue #154): what the tenant earns on a job is
+ * the business's own figure, so an admin's too.
  */
-export const TENANT_ACTIONS = ['work', 'staff', 'consent', 'webhooks', 'audit'] as const;
+export const TENANT_ACTIONS = [
+  'work',
+  'staff',
+  'consent',
+  'webhooks',
+  'audit',
+  'margins',
+] as const;
 export type TenantAction = (typeof TENANT_ACTIONS)[number];
 
 /** A `Record` over the role union, so a new role fails typecheck until it says what it may do. */
 const TENANT_PERMITTED: Readonly<Record<TenantRole, readonly TenantAction[]>> = {
-  admin: ['work', 'staff', 'consent', 'webhooks', 'audit'],
+  admin: ['work', 'staff', 'consent', 'webhooks', 'audit', 'margins'],
   pm: ['work'],
 };
 

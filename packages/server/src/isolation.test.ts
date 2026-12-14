@@ -476,6 +476,7 @@ const ROUTES: Record<string, Entry> = {
   'GET /api/staff': { kind: 'list' },
   'GET /api/audit': { kind: 'list' },
   'GET /api/ai-spend': { kind: 'list' },
+  'GET /api/margins': { kind: 'list' },
   'GET /api/webhooks': { kind: 'list' },
   'GET /api/webhooks/reminders': { kind: 'list' },
   'GET /api/vendors': { kind: 'list' },

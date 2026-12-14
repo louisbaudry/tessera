@@ -16,6 +16,9 @@ import {
   createVendorFile,
   deliverAssignment,
   listLedger,
+  listProjectPay,
+  reworkAssignment,
+  declineAssignment,
   listPaymentEvents,
   getPaymentState,
   NoPayableError,
@@ -407,5 +410,70 @@ describe('the v5 migration', () => {
     } finally {
       upgraded.close();
     }
+  });
+});
+
+describe('listProjectPay (issue #154)', () => {
+  it('groups the locked payables by project and counts the jobs still to deliver', () => {
+    rate(100_000, 'EUR', ana);
+    rate(50_000, 'USD', ben);
+    delivered(1000, ana, 'alpha');
+    delivered(10, ben, 'alpha');
+    delivered(200, ana, 'beta');
+    // An offer still open on beta, one accepted on gamma, and one declined there.
+    createDirectOffer(db, {
+      projectName: 'beta',
+      vendorId: ben,
+      analysis: { no_match: 5 },
+      actor: owner,
+      now: LOCKED,
+    });
+    const g = createDirectOffer(db, {
+      projectName: 'gamma',
+      vendorId: ana,
+      analysis: { no_match: 5 },
+      actor: owner,
+      now: LOCKED,
+    });
+    acceptAssignment(db, { assignmentId: g.id, vendorId: ana, actor: who, now: LOCKED });
+    const d = createDirectOffer(db, {
+      projectName: 'gamma',
+      vendorId: ben,
+      analysis: { no_match: 5 },
+      actor: owner,
+      now: LOCKED,
+    });
+    declineAssignment(db, { assignmentId: d.id, vendorId: ben, actor: who, now: LOCKED });
+
+    const pay = listProjectPay(db);
+    expect(pay.get('alpha')).toEqual({
+      payables: [
+        { currency: 'EUR', totalMicros: 100_000_000, complete: true },
+        { currency: 'USD', totalMicros: 500_000, complete: true },
+      ],
+      open: 0,
+    });
+    expect(pay.get('beta')).toEqual({
+      payables: [{ currency: 'EUR', totalMicros: 20_000_000, complete: true }],
+      open: 1,
+    });
+    expect(pay.get('gamma')).toEqual({ payables: [], open: 1 });
+    expect(pay.has('delta')).toBe(false);
+  });
+
+  it('does not count a job in a rework round as open: its pay locked at the first delivery', () => {
+    rate(100_000, 'EUR', ana);
+    const id = delivered(10, ana, 'alpha');
+    reworkAssignment(db, { assignmentId: id, note: 'fix', actor: owner, now: TODAY });
+    expect(listProjectPay(db).get('alpha')).toMatchObject({ open: 0 });
+    expect(listProjectPay(db).get('alpha')!.payables).toHaveLength(1);
+  });
+
+  it('lists a payable with an unpriced tier as incomplete, with no currency', () => {
+    delivered(100, ben, 'alpha');
+    expect(listProjectPay(db).get('alpha')).toEqual({
+      payables: [{ currency: null, totalMicros: 0, complete: false }],
+      open: 0,
+    });
   });
 });

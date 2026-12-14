@@ -160,7 +160,7 @@ it is now `?tenant=<tenant id>`. Keep true:
   (`setTenantSlug`), never in an audit detail; a vendor who already has an account joins a second tenant
   with `POST /api/invitations/join-signin`, since they hold no session on its host yet.
 - **Two roles, one table** (backlog #206, spec D5). `tenantRoleAllows(role, action)` in
-  `core/auth` over `work`, `staff`, `consent`, `webhooks`: an admin may all, a pm only `work`. A
+  `core/auth` over `work`, `staff`, `consent`, `webhooks`, `audit`, `margins`: an admin may all, a pm only `work`. A
   server route gets its tenant from `tenantFor(req, action)`, never `ownTenant` plus a hand-written
   role test: null for a vendor, a 403 `{ error }` for a pm. **A tenant keeps an admin**: two
   triggers refuse removing or demoting the last one. Staff join by `staff_invitation`, a table
@@ -678,6 +678,12 @@ Epic 9 (`planning/vendor-spec.md`): `vendor-core` is the headless domain
   `delivered → in_progress`, the PM's, with a required note kept in `assignment_event` only. The pay and
   the QA count lock at the first delivery alone (`deliverAssignment` checks for an earlier `delivered`
   event), the grant stays until the review, and the record counts rounds from the log when read.
+- **A margin is a typed price less the locked pay, and nothing is converted** (issue #154,
+  `vendor-core/src/margin.ts`, `server/src/margins.ts`). The client price is an admin's setting on the
+  project (`client_price_setting`, project v26), never read from `portal.sqlite`; a pay in another currency
+  leaves the margin unset (`currency_mismatch`), and totals are per currency of the price. Only an admin
+  (`margins` in `tenantRoleAllows`), never through a grant. `projectMargin` is the one definition: the
+  screen never subtracts.
 - **A grant is mended against the roster, never by repeating a step**
   (backlog #51c, `reconcileAssignmentGrants`): accept and review each
   change two files, and a failed revoke after a review cannot be retried
@@ -1274,7 +1280,7 @@ or state library until a screen needs one. Three things to keep true:
 - **Logic worth testing is a `.ts` module, not a component.** The root
   vitest config runs `*.test.ts` in node; `route.ts`, `pieces.ts`,
   `gutter.ts`, `layout.ts` and the editor's `target-doc.ts`, `tags.ts`,
-  `tag-label.ts`, `save-queue.ts`, `drafts.ts`, `tm-order.ts`, `qa-panel.ts`, `filter.ts`, `glossary-panel.ts`, `payables.ts`, `resources.ts`, `stale-scan.ts`, `vendor-record.ts`, `webhooks.ts`, `staff.ts`, `commands.ts`, `add-term.ts`, `concordance.ts`, `find-replace.ts`, `shortcuts.ts`, `shortcut-settings.ts`, `qa-mode.ts`, `focus-trap.ts`, `grid-entry.ts`, `screen-access.ts`, `announce.ts`, `suggestions.ts` and `reading-view.ts` are pure and tested there. A
+  `tag-label.ts`, `save-queue.ts`, `drafts.ts`, `tm-order.ts`, `qa-panel.ts`, `filter.ts`, `glossary-panel.ts`, `payables.ts`, `resources.ts`, `stale-scan.ts`, `vendor-record.ts`, `webhooks.ts`, `staff.ts`, `commands.ts`, `add-term.ts`, `concordance.ts`, `find-replace.ts`, `shortcuts.ts`, `shortcut-settings.ts`, `qa-mode.ts`, `focus-trap.ts`, `grid-entry.ts`, `screen-access.ts`, `announce.ts`, `suggestions.ts`, `reading-view.ts` and `margins-view.ts` are pure and tested there. A
   component holds rendering and nothing that needs a DOM to prove.
 - **The editor's keys are bindings, not literals** (issue #193, `web/src/shortcuts.ts`, `loadShortcuts`
   in `prefs.ts`). `Grid.tsx` resolves a key press through one listener (`resolveKey`) and

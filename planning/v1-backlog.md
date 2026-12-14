@@ -4750,6 +4750,29 @@ rest of that range:
     view, the vendor's 404s and then 200s, the 409, seven malformed posts), seen to fail when the job read
     ignored the clock. Not verified: a real owner's pool going through a cascade. There is no offer
     screen, so the cascade is posted through the API and no browser test was added.
+- **Issue #154 · ~~Margin report: the client's price less the locked pay~~ · DONE — `vendor-core/src/margin.ts`, `db/src/project/client-price.ts` (project v26), `db/src/vendor/payments.ts` (`listProjectPay`), `server/src/margins.ts`, `web/src/{Margins.tsx,margins-view.ts}`**
+  (2026-12-14; design note: `vendor-spec.md`, the issue #154 note, written before the code.) Louis chose
+  this card, TypeScript (asked first), and the shape: an admin types the client's price on the project
+  and a report reads it against the pay that locked at delivery. The pay estimate per vendor at offer,
+  the card's other half, waits for an offer screen (issue #434). What it taught:
+  - **The price is typed, because the order is in another process's file.** A project knows its portal
+    client but not its order, and the CAT server must never read `portal.sqlite`, so the admin's word
+    for the price is the one source. Linking an order is left for a card that needs it.
+  - **A margin with a pay in another currency is unset, not partial.** Subtracting only the pay in the
+    price's currency would show a margin that leaves a cost out; the report lists the pay per currency
+    and says why, and such a project stays out of the totals.
+  - **Open jobs and unpriced tiers are flags beside a margin, never a reason to hide it**, since a
+    project in progress is exactly the one an admin checks. A job in a rework round already has its
+    payable, so it is not open, and a test catches that.
+  - **A new tenant action, `margins`, rather than reusing `consent`** as the spend screen did: the
+    action names what is guarded. The admin-only project path the spend routes used is now one shared
+    function (`adminProjectPath`).
+  - Verified: the rule and the amount parser in node; the setting, its log and its CHECKs, and the pay per
+    project (open, declined, rework, incomplete) against real files, each rule seen to fail when removed;
+    the routes through Fastify's `inject` (the report with three currencies, a pm's 403, a vendor's and a
+    grantee's 404, seven malformed prices, another tenant's project kept out), seen to fail with the role
+    check loosened; the screen's heading in the functional test. Not verified: a real admin's prices, or a
+    screen reader.
 
 ### Epic 14 — Tenancy (spec'd 2026-10-23, not started)
 
