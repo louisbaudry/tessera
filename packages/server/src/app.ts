@@ -106,6 +106,7 @@ import {
   staffPasswordRefused,
   recordProjectChange,
   revokeAllProjectAuthorizations,
+  rosterNamesProject,
   scopeOf,
   reinstateQaIssue,
   removeTmRef,
@@ -163,6 +164,7 @@ import {
 } from './connector-oauth.js';
 import { CONNECTOR_RATE_LIMIT, MCP_PATH, registerConnectorRoutes } from './connector.js';
 import { FixedWindowLimiter } from './rate-limit.js';
+import { openRoster } from './roster.js';
 import { registerQaModeRoutes } from './qa-mode.js';
 import { registerReplaceRoutes } from './replace.js';
 import { registerSuggestionRoutes } from './suggestions.js';
@@ -765,6 +767,22 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     }
     if (existsSync(path)) {
       return reply.code(409).send({ error: `a project named "${name}" already exists` });
+    }
+    // A roster job names its project by slug and outlives its deletion (issue #436): a new
+    // project under that slug would take the old jobs' locked pay into its margin, be the
+    // project their review checks, and be what accepting an old offer grants. So the
+    // slug stays taken while the roster names it; checked after the name is validated.
+    const roster = openRoster(config.storageRoot, sessionTenant(req));
+    if (roster) {
+      try {
+        if (rosterNamesProject(roster, name)) {
+          return reply.code(409).send({
+            error: `the name "${name}" belonged to a deleted project that still has jobs on the vendor roster: choose another name`,
+          });
+        }
+      } finally {
+        roster.close();
+      }
     }
     const actor = sessionActor(req);
     const project = recordProjectChange(

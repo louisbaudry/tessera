@@ -4773,6 +4773,19 @@ rest of that range:
     grantee's 404, seven malformed prices, another tenant's project kept out), seen to fail with the role
     check loosened; the screen's heading in the functional test. Not verified: a real admin's prices, or a
     screen reader.
+- **Issue #436 · ~~A recreated project inherits a deleted one's roster assignments~~ · DONE — `db/src/vendor/assignments.ts` (`rosterNamesProject`), `server/src/app.ts` (`POST /api/projects`)**
+  (2026-12-17; design note: `vendor-spec.md`, the #436 note.) Found by an automated review of #154's PR.
+  A bug fix, so no stack question. What it taught:
+  - **The bug was wider than its card.** The card named the margin and the review; reading every route
+    that meets a job and its project found five more, and two of them grant access (accepting an old
+    offer, and the reconcile that mends grants), so a vendor of a deleted project could have been let
+    into a new one of the same name. The fix sits where the slug is given out, not in each reader.
+  - **A roster row is history, so the slug, not the row, gives way.** Deleting or renaming the old jobs
+    would rewrite the roster's record; refusing the name costs an owner one other name.
+  - Verified: the lookup against a real roster (any status counts, a declined job included), seen to fail
+    when declined jobs were left out; the route through Fastify's `inject` (refused and nothing created,
+    a name no job was on reused, another tenant's roster ignored), seen to fail before the fix. Not
+    verified: an owner meeting the message in the SPA.
 
 ### Epic 14 — Tenancy (spec'd 2026-10-23, not started)
 
