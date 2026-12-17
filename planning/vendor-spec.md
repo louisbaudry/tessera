@@ -1448,3 +1448,17 @@ The estimated pay per vendor at offer, the card's other half, waits for an offer
   number and the price on each project.
 - **Not built:** the pay estimate per vendor at offer (no offer screen, issue #434), a link to the portal order (a
   second process's file), and any margin by vendor (a vendor's record is counts, never money, #197).
+
+**#436 note (2026-12-17): a slug the roster names stays taken.** An assignment names its project by slug
+(`assignment.project_name`), and deleting a project removes its file and its grants but never a roster
+row, which is the roster's history. So a new project under the old slug would have inherited the old
+jobs: their locked pay in its margin (#154), the review checking its QA, and, worse, a vendor accepting
+an old offer (or `reconcileAssignmentGrants` mending one) would have been granted the new project.
+Every one of those reads the slug, so the fix is at the one place a slug is given out: creating a
+project is a 409 while any assignment on the tenant's roster, in any status, names it
+(`rosterNamesProject`). The two other shapes the issue named were weighed: a stored project
+incarnation on each assignment needs a `.ctv` migration and leaves older rows matching nothing, and a
+read-side filter by creation date would have to be repeated in every route that meets a job and its
+project (seven today), so the next route would forget it. The cost is that a name once given to a job
+is not reused; an owner picks another, and a name no job was on is free as before. Another tenant's
+roster blocks nothing, since slugs are per tenant.

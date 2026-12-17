@@ -684,6 +684,10 @@ Epic 9 (`planning/vendor-spec.md`): `vendor-core` is the headless domain
   leaves the margin unset (`currency_mismatch`), and totals are per currency of the price. Only an admin
   (`margins` in `tenantRoleAllows`), never through a grant. `projectMargin` is the one definition: the
   screen never subtracts.
+- **A project's slug stays taken while the roster names it** (issue #436, `rosterNamesProject`). A job
+  names its project by slug and outlives the project's deletion, and the margin, the review, the accept's
+  grant and the reconcile all read that slug, so creating a project under it is a 409. Don't move the
+  check into the readers, and don't delete or rename roster rows to free a name: they are history.
 - **A grant is mended against the roster, never by repeating a step**
   (backlog #51c, `reconcileAssignmentGrants`): accept and review each
   change two files, and a failed revoke after a review cannot be retried

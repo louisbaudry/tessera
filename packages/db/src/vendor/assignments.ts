@@ -851,6 +851,23 @@ export const acceptAssignment = (db: Database.Database, o: VendorMove) =>
 export const declineAssignment = (db: Database.Database, o: VendorMove) =>
   moveAssignment(db, { ...o, to: 'declined', by: 'vendor' });
 
+/**
+ * Whether any assignment on the roster names the project `name`, in any status (issue #436). A
+ * job names its project by slug and outlives the project's deletion, so a slug the roster names
+ * is not free: a new project under it would take the old jobs' pay, review and grants. Reads the
+ * `assignment_project` index.
+ *
+ * @param db The tenant's roster.
+ * @param name The project's slug.
+ * @returns True when at least one assignment, past or open, is on that slug.
+ */
+export function rosterNamesProject(db: Database.Database, name: string): boolean {
+  return (
+    db.prepare('SELECT 1 FROM assignment WHERE project_name = ? LIMIT 1').get(name) !==
+    undefined
+  );
+}
+
 /** Every assignment on the roster, newest first: the owner's list (backlog #51). */
 export function listAssignments(db: Database.Database): Assignment[] {
   return (db.prepare(`${SELECT_ASSIGNMENT} ORDER BY a.id DESC`).all() as Row[]).map(

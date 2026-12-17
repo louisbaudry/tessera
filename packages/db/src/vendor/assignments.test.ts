@@ -36,6 +36,7 @@ import {
   moveAssignment,
   openVendorFile,
   postToPool,
+  rosterNamesProject,
   VENDOR_APPLICATION_ID,
   VENDOR_MIGRATIONS,
   VendorError,
@@ -388,6 +389,22 @@ describe('the log and the table', () => {
     expect(() => insert('pool_open', ana)).toThrow(/CHECK/);
     expect(() => insert('claimed', null)).toThrow(/CHECK/);
     expect(() => insert('lost', ana)).toThrow(/CHECK/);
+  });
+});
+
+describe('whether the roster names a project (issue #436)', () => {
+  it('is false for a name no job was ever on, and true once one was, whatever became of it', () => {
+    expect(rosterNamesProject(db, 'brief')).toBe(false);
+    const a = offer();
+    expect(rosterNamesProject(db, 'brief')).toBe(true);
+    declineAssignment(db, {
+      assignmentId: a.id,
+      vendorId: ana,
+      actor: vendorActor('ana'),
+      now: NOW,
+    });
+    expect(rosterNamesProject(db, 'brief')).toBe(true);
+    expect(rosterNamesProject(db, 'brief-2')).toBe(false);
   });
 });
 
