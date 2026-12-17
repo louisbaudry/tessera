@@ -684,6 +684,11 @@ Epic 9 (`planning/vendor-spec.md`): `vendor-core` is the headless domain
   leaves the margin unset (`currency_mismatch`), and totals are per currency of the price. Only an admin
   (`margins` in `tenantRoleAllows`), never through a grant. `projectMargin` is the one definition: the
   screen never subtracts.
+- **A pay estimate at offer is the payable's own pricing, as advice** (issue #434, `vendor-core/src/estimate.ts`,
+  `GET /api/vendors/estimates`, the offer screen `#/p/<project>/offer`). The tier words come from the
+  `project.analyseTiers` job, awaited, and each vendor is priced with `priceTierWords` at today, never a second
+  pricing. It filters nothing; the price and every margin go to an admin only (`margins`), a pm gets the estimate
+  alone. `offerEstimate` is the one definition and the screen never subtracts.
 - **A project's slug stays taken while the roster names it** (issue #436, `rosterNamesProject`). A job
   names its project by slug and outlives the project's deletion, and the margin, the review, the accept's
   grant and the reconcile all read that slug, so creating a project under it is a 409. Don't move the
@@ -1284,7 +1289,7 @@ or state library until a screen needs one. Three things to keep true:
 - **Logic worth testing is a `.ts` module, not a component.** The root
   vitest config runs `*.test.ts` in node; `route.ts`, `pieces.ts`,
   `gutter.ts`, `layout.ts` and the editor's `target-doc.ts`, `tags.ts`,
-  `tag-label.ts`, `save-queue.ts`, `drafts.ts`, `tm-order.ts`, `qa-panel.ts`, `filter.ts`, `glossary-panel.ts`, `payables.ts`, `resources.ts`, `stale-scan.ts`, `vendor-record.ts`, `webhooks.ts`, `staff.ts`, `commands.ts`, `add-term.ts`, `concordance.ts`, `find-replace.ts`, `shortcuts.ts`, `shortcut-settings.ts`, `qa-mode.ts`, `focus-trap.ts`, `grid-entry.ts`, `screen-access.ts`, `announce.ts`, `suggestions.ts`, `reading-view.ts` and `margins-view.ts` are pure and tested there. A
+  `tag-label.ts`, `save-queue.ts`, `drafts.ts`, `tm-order.ts`, `qa-panel.ts`, `filter.ts`, `glossary-panel.ts`, `payables.ts`, `resources.ts`, `stale-scan.ts`, `vendor-record.ts`, `webhooks.ts`, `staff.ts`, `commands.ts`, `add-term.ts`, `concordance.ts`, `find-replace.ts`, `shortcuts.ts`, `shortcut-settings.ts`, `qa-mode.ts`, `focus-trap.ts`, `grid-entry.ts`, `screen-access.ts`, `announce.ts`, `suggestions.ts`, `reading-view.ts`, `margins-view.ts` and `offer-view.ts` are pure and tested there. A
   component holds rendering and nothing that needs a DOM to prove.
 - **The editor's keys are bindings, not literals** (issue #193, `web/src/shortcuts.ts`, `loadShortcuts`
   in `prefs.ts`). `Grid.tsx` resolves a key press through one listener (`resolveKey`) and

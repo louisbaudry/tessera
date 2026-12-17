@@ -145,6 +145,24 @@ function attachExistingMemories(project: Database.Database): {
   };
 }
 
+/**
+ * A rate card that prices a job's tiers in more than one currency (a `VendorError`, so a route that
+ * maps those still answers it): adding them would be a number in no currency. A pay estimate at offer
+ * (issue #434) reads it as "no total" for that vendor rather than as a failure of the whole read.
+ */
+export class MixedCurrencyError extends VendorError {
+  constructor(
+    readonly pair: LanguagePair,
+    readonly currencies: readonly string[],
+  ) {
+    super(
+      `the rate card prices ${pair.src}→${pair.tgt} in more than one currency ` +
+        `(${currencies.join(', ')}): a payable cannot be summed`,
+    );
+    this.name = 'MixedCurrencyError';
+  }
+}
+
 export interface PayableOptions {
   readonly vendorId: number;
   readonly pair: LanguagePair;
@@ -193,10 +211,7 @@ export function priceTierWords(
     currencies.add(entry.currency);
   }
   if (currencies.size > 1) {
-    throw new VendorError(
-      `the rate card prices ${pair.src}→${pair.tgt} in more than one currency ` +
-        `(${[...currencies].sort().join(', ')}): a payable cannot be summed`,
-    );
+    throw new MixedCurrencyError(pair, [...currencies].sort());
   }
   const payable = computePayable(options.words, rates as TierRates);
   return { ...payable, currency: [...currencies][0] ?? null };

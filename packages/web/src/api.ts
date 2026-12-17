@@ -35,6 +35,7 @@ import type {
 
 import type { CallPage, SpendLimits, SpendView } from './ai-spend-view.js';
 import type { MarginsView } from './margins-view.js';
+import type { EligibilityView, EstimatesView } from './offer-view.js';
 import type { AuditEventView } from './audit-view.js';
 import type {
   ExceptionProposalView,
@@ -60,6 +61,8 @@ export class ApiError extends Error {
   constructor(
     readonly status: number,
     message: string,
+    /** The error's JSON body, for a refusal that says more than a message (issue #434). */
+    readonly body: unknown = null,
   ) {
     super(message);
     this.name = 'ApiError';
@@ -329,13 +332,15 @@ async function call<T>(
   });
   if (!res.ok) {
     let message = `${res.status} ${res.statusText}`;
+    let body: unknown = null;
     try {
-      const body = (await res.json()) as { error?: string };
-      if (body.error) message = body.error;
+      body = await res.json();
+      const error = (body as { error?: unknown } | null)?.error;
+      if (typeof error === 'string' && error) message = error;
     } catch {
       // Not JSON; the status line will do.
     }
-    throw new ApiError(res.status, message);
+    throw new ApiError(res.status, message, body);
   }
   return (await res.json()) as T;
 }
@@ -728,6 +733,45 @@ export const api = {
     call<SpendLimits>(`/api/projects/${encodeURIComponent(name)}/ai-limit`, token, {
       method: 'PUT',
       body,
+    }),
+  /** Who on the roster fits a project's job, and why the others do not (backlog #128). Advice only. */
+  eligibility: (token: string, project: string, signal?: AbortSignal) =>
+    call<EligibilityView>(
+      `/api/vendors/eligibility?project=${encodeURIComponent(project)}`,
+      token,
+      { signal },
+    ),
+  /**
+   * What each roster vendor's card would pay for a project now, and for an admin the margin at the
+   * client's price (issue #434). Slow: the server analyses the project's memories first.
+   */
+  offerEstimates: (token: string, project: string, signal?: AbortSignal) =>
+    call<EstimatesView>(
+      `/api/vendors/estimates?project=${encodeURIComponent(project)}`,
+      token,
+      { signal },
+    ),
+  /** Offers a project to one vendor, by account (backlog #48). A 409 names who is outside the client's pool. */
+  offerTo: (
+    token: string,
+    body: {
+      project: string;
+      accountId: number;
+      deadline: string | null;
+      instructions: string | null;
+      overrideClientPool: boolean;
+    },
+  ) =>
+    call<{ assignment: { id: number } }>('/api/assignments', token, {
+      method: 'POST',
+      body: {
+        project: body.project,
+        channel: 'direct',
+        vendors: [body.accountId],
+        deadline: body.deadline,
+        instructions: body.instructions,
+        overrideClientPool: body.overrideClientPool,
+      },
     }),
   /** Every project's client price, locked pay and margin, with totals per currency (admin only, issue #154). */
   margins: (token: string, signal?: AbortSignal) =>

@@ -32,6 +32,7 @@ import {
   createVendorFile,
   priceTierWords,
   setVendorRate,
+  MixedCurrencyError,
   VendorError,
 } from './index.js';
 
@@ -298,9 +299,21 @@ describe('priceTierWords', () => {
         at: '2026-03-02',
       }),
     ).toThrow(/more than one currency/);
+    // Its own class (issue #434), so an estimate can tell it from a missing vendor.
+    expect(() =>
+      priceTierWords(ctv, {
+        vendorId: 1,
+        pair: PAIR,
+        words: { no_match: 1, exact: 1 },
+        at: '2026-03-02',
+      }),
+    ).toThrow(MixedCurrencyError);
     expect(() =>
       priceTierWords(ctv, { vendorId: 99, pair: PAIR, words: {}, at: '2026-03-02' }),
     ).toThrow(VendorError);
+    expect(() =>
+      priceTierWords(ctv, { vendorId: 99, pair: PAIR, words: {}, at: '2026-03-02' }),
+    ).not.toThrow(MixedCurrencyError);
   });
 
   it('refuses a source language with no word count rather than invent a unit', () => {

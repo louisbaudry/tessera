@@ -994,8 +994,8 @@ scorecard of decision 6's deferred "scoring" is, in its first slice:
   (an assignment names a project, and its pair lives in the project file, not the roster),
   blocking-QA findings per thousand words, rework rounds, and decline reasons (a short enum plus
   an optional note, which needs a frozen `CHECK` and a migration, and a note that stays out of
-  the hashed audit `detail`). A sort or filter "when offering" waits on there being an owner-side
-  offer screen at all: offers are made by the API today.
+  the hashed audit `detail`). A sort or filter "when offering" waited on an owner-side offer screen,
+  which #434 built; it sorts by nothing (the #123 rule).
 
 **Implementation note (issue #197), written before the code (2026-12-05).** The second slice of
 the record, scoped by Louis: the record per language pair, and blocking QA findings per thousand
@@ -1446,8 +1446,40 @@ The estimated pay per vendor at offer, the card's other half, waits for an offer
   `?tenant=` naming another tenant is a missing project's 404). `GET /api/margins` lists every project of
   the tenant with its client number, pair, price, pay and margin. The Margins screen sets the client
   number and the price on each project.
-- **Not built:** the pay estimate per vendor at offer (no offer screen, issue #434), a link to the portal order (a
-  second process's file), and any margin by vendor (a vendor's record is counts, never money, #197).
+- **Not built:** a link to the portal order (a second process's file), and any margin by vendor (a
+  vendor's record is counts, never money, #197). The pay estimate per vendor at offer is the #434 note.
+
+**#434 note (2026-12-17): the offer screen, with each vendor's pay estimate and, for an admin, the
+margin.** Louis chose this card and TypeScript (asked first). There was no owner-side offer screen, so
+the card builds one: `#/p/<project>/offer`, linked from the project's files, owner staff only.
+
+- **One read, `GET /api/vendors/estimates?project=`**, beside the eligibility read it sits next to. The
+  project's tier words are analysed once per read by the `project.analyseTiers` job, awaited, never
+  inline; each roster vendor's rate card is then priced over them with `priceTierWords`, the function
+  the payable at delivery uses, at today's date (the offer's date when it is sent now). So the
+  estimate is the payable the job would lock if the words did not change before delivery, and nothing
+  more: a segment confirmed before the offer changes the frozen analysis, so the estimate is advice.
+- **Advice, never a gate.** It filters and refuses nothing, and the offer goes through the existing
+  `POST /api/assignments`, client pool and its override included. A vendor with no rate for a tier the
+  job has is listed with that tier named (`no_rate` when nothing is priced, `incomplete` otherwise); a
+  vendor whose tiers are in two currencies for the pair is `mixed_currency`, the error delivery would
+  raise, and never summed.
+- **Nothing is converted.** The margin is `projectMargin` (the #154 rule) over the one estimate, so a
+  pay in another currency than the price is `currency_mismatch`, and an incomplete estimate gives a
+  margin flagged as too high. `offerEstimate` (`vendor-core/src/estimate.ts`) is the one definition;
+  the screen only words it (`web/src/offer-view.ts`).
+- **Only an admin sees the price or a margin** (`margins` in `tenantRoleAllows`). The route sends the
+  `price` key only to an admin and leaves every margin null for a pm, who still sees the pay estimate
+  and makes the offer. Nothing opens through a grant: the read is the session's own tenant's, and a
+  vendor or another tenant's project is a missing project's 404.
+- **A language written without spaces has no per-word estimate** (`perWord: false`), as delivery
+  prices none: the words cannot be counted, so the screen says so instead of showing zero.
+- **The owner's screen shows one total per vendor; the vendor's does not.** Decision 10 keeps the
+  vendor's offer to the tier breakdown and their rate card; this screen is the owner's choice of
+  vendor, so it shows the total each would cost. The vendor's record is shown as its counts beside it,
+  and nothing is sorted or filtered by it (the #123 rule).
+- **Not built:** a pool post from this screen (a direct offer only), a cascade, a per-vendor deadline,
+  and an estimate that follows the words as segments are confirmed after the offer.
 
 **#436 note (2026-12-17): a slug the roster names stays taken.** An assignment names its project by slug
 (`assignment.project_name`), and deleting a project removes its file and its grants but never a roster

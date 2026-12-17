@@ -20,6 +20,7 @@ import { ProjectFiles, Projects } from './Projects.js';
 import { Staff } from './Staff.js';
 import { AiSpend } from './AiSpend.js';
 import { Margins } from './Margins.js';
+import { Offer } from './Offer.js';
 import { Audit } from './Audit.js';
 import { parseProjectKey } from './project-key.js';
 import { loadTheme, saveTheme } from './prefs.js';
@@ -242,6 +243,9 @@ export function App() {
           {route.screen === 'payables' && role === 'owner' && <Payables />}
           {route.screen === 'payments' && role === 'vendor' && <Payments />}
           {route.screen === 'project' && <ProjectFiles name={route.project} />}
+          {route.screen === 'offer' && role === 'owner' && (
+            <Offer project={route.project} />
+          )}
           {route.screen === 'grid' && (
             <Grid
               key={`${route.project}/${route.fileId}`}
@@ -309,10 +313,16 @@ function Breadcrumbs({ route, role }: { route: Route; role: AccountRole | null }
     <nav className="crumbs" aria-label="Breadcrumb">
       <a href={formatRoute({ screen: 'projects' })}>{home}</a>
       <span aria-hidden="true">/</span>
-      {route.screen === 'grid' ? (
+      {route.screen === 'grid' || route.screen === 'offer' ? (
         <a href={formatRoute({ screen: 'project', project: route.project })}>{shown}</a>
       ) : (
         <span>{shown}</span>
+      )}
+      {route.screen === 'offer' && (
+        <>
+          <span aria-hidden="true">/</span>
+          <span>Offer</span>
+        </>
       )}
     </nav>
   );
