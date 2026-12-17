@@ -1,7 +1,8 @@
 /**
  * The offer screen (issue #434): an owner opens it from a project, reads a vendor's pay estimate
  * from their rate card and, as an admin, the margin at the client's price, then offers the job with a
- * deadline. The vendor finds it in their feed. The rate and the price are set through the API, as
+ * deadline. The vendor finds it in their feed. The fit is read for the job's days, so time off before
+ * the chosen deadline is named once a deadline is picked (issue #439). The rate and the price are set through the API, as
  * their own screens are tested elsewhere.
  */
 import { expect, test } from '@playwright/test';
@@ -16,6 +17,13 @@ test('an owner reads the pay estimate and the margin, and offers the job', async
   await signIn(page);
   await makeProject(page, 'e2e-offer');
   const { context, vendor } = await inviteVendor(page, browser, 'offer-vendor');
+  // Away for a few days inside the job's window, not today (issue #439).
+  await vendor.getByLabel('From').fill('2099-01-10');
+  await vendor.getByLabel('To').fill('2099-01-12');
+  await vendor.getByRole('button', { name: 'Add' }).click();
+  await expect(
+    vendor.getByRole('list', { name: 'Planned time off' }).getByRole('listitem'),
+  ).toHaveCount(1);
   const me = await call<{ id: number }>(vendor, 'GET', '/api/me');
   await call(page, 'PUT', `/api/vendors/${me.id}/rates`, {
     src: 'en',
@@ -44,7 +52,10 @@ test('an owner reads the pay estimate and the margin, and offers the job', async
   await expect(cells.nth(3)).toContainText('€');
   await expect(cells.nth(3)).not.toContainText('1,000.00');
 
+  // The fit is read for the job's days: today alone until a deadline is chosen, then up to it.
+  await expect(cells.nth(1)).not.toContainText('time off');
   await page.getByLabel('Deadline').fill('2099-01-31');
+  await expect(cells.nth(1)).toContainText('has time off in the job\u2019s days');
   await row.getByRole('button', { name: /^Offer to / }).click();
   await expect(row.getByText(/^Offered \(job \d+\)$/)).toBeVisible();
 

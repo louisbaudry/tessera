@@ -14,6 +14,7 @@ import {
   marginText,
   offerRows,
   wordsLine,
+  eligibilityPath,
   type EligibilityView,
   type EstimatesView,
   type VendorEstimate,
@@ -159,5 +160,21 @@ describe('the offer screen', () => {
     expect(deadlineFor('2026-12-20')).toBe('2026-12-20T23:59:59Z');
     expect(deadlineFor('')).toBeNull();
     expect(deadlineFor('20/12/2026')).toBeNull();
+  });
+});
+
+describe('eligibilityPath (issue #439)', () => {
+  it('reads the job up to the chosen deadline', () => {
+    expect(eligibilityPath('job one', '2099-01-31')).toBe(
+      '/api/vendors/eligibility?project=job%20one&deadline=2099-01-31',
+    );
+  });
+
+  it('reads today alone with no deadline, or one only half typed', () => {
+    expect(eligibilityPath('job', null)).toBe('/api/vendors/eligibility?project=job');
+    expect(eligibilityPath('job', '')).toBe('/api/vendors/eligibility?project=job');
+    expect(eligibilityPath('job', '2099-01')).toBe(
+      '/api/vendors/eligibility?project=job',
+    );
   });
 });

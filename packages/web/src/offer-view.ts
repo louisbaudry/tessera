@@ -193,3 +193,15 @@ export function wordsLine(view: EstimatesView): string | null {
 export function deadlineFor(date: string): string | null {
   return /^\d{4}-\d{2}-\d{2}$/.test(date) ? `${date}T23:59:59Z` : null;
 }
+
+/**
+ * The eligibility read for a project's job (issue #439): with a chosen deadline date, the job's
+ * days run up to it, so a vendor away before then is named; with none (or a half-typed date), today
+ * alone. The fit must follow the date the owner picks, never stop at today.
+ */
+export function eligibilityPath(project: string, deadline: string | null): string {
+  const base = `/api/vendors/eligibility?project=${encodeURIComponent(project)}`;
+  return deadline !== null && /^\d{4}-\d{2}-\d{2}$/.test(deadline)
+    ? `${base}&deadline=${deadline}`
+    : base;
+}

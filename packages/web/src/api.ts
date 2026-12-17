@@ -36,6 +36,7 @@ import type {
 import type { CallPage, SpendLimits, SpendView } from './ai-spend-view.js';
 import type { MarginsView } from './margins-view.js';
 import type { EligibilityView, EstimatesView } from './offer-view.js';
+import { eligibilityPath } from './offer-view.js';
 import type { AuditEventView } from './audit-view.js';
 import type {
   ExceptionProposalView,
@@ -734,13 +735,17 @@ export const api = {
       method: 'PUT',
       body,
     }),
-  /** Who on the roster fits a project's job, and why the others do not (backlog #128). Advice only. */
-  eligibility: (token: string, project: string, signal?: AbortSignal) =>
-    call<EligibilityView>(
-      `/api/vendors/eligibility?project=${encodeURIComponent(project)}`,
-      token,
-      { signal },
-    ),
+  /**
+   * Who on the roster fits a project's job, and why the others do not (backlog #128). Advice only.
+   * The job's days run from today to `deadline` (a `YYYY-MM-DD` date), or are today alone without
+   * one, so time off inside them is named (issue #439).
+   */
+  eligibility: (
+    token: string,
+    project: string,
+    deadline: string | null,
+    signal?: AbortSignal,
+  ) => call<EligibilityView>(eligibilityPath(project, deadline), token, { signal }),
   /**
    * What each roster vendor's card would pay for a project now, and for an admin the margin at the
    * client's price (issue #434). Slow: the server analyses the project's memories first.

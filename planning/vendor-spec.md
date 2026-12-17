@@ -1478,6 +1478,9 @@ the card builds one: `#/p/<project>/offer`, linked from the project's files, own
   vendor's offer to the tier breakdown and their rate card; this screen is the owner's choice of
   vendor, so it shows the total each would cost. The vendor's record is shown as its counts beside it,
   and nothing is sorted or filtered by it (the #123 rule).
+- **The fit follows the deadline the owner picks** (issue #439, found by review after merge): the
+  eligibility read is asked again with the chosen date whenever it changes (`eligibilityPath`), so time
+  off before the deadline is named, not only time off today. The estimate does not depend on it.
 - **Not built:** a pool post from this screen (a direct offer only), a cascade, a per-vendor deadline,
   and an estimate that follows the words as segments are confirmed after the offer.
 
