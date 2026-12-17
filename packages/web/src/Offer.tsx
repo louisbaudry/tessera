@@ -31,12 +31,7 @@ type Sent =
 
 export function Offer({ project }: { project: string }) {
   const { token, signOut } = useSession();
-  const fit = useLoad(
-    useCallback(
-      (t: string, signal: AbortSignal) => api.eligibility(t, project, signal),
-      [project],
-    ),
-  );
+
   const estimates = useLoad(
     useCallback(
       (t: string, signal: AbortSignal) => api.offerEstimates(t, project, signal),
@@ -44,6 +39,14 @@ export function Offer({ project }: { project: string }) {
     ),
   );
   const [deadline, setDeadline] = useState('');
+  // The fit is read again whenever the deadline changes: time off is judged over the job's days,
+  // which end at the deadline (issue #439). The estimate does not depend on it, so it is not reloaded.
+  const fit = useLoad(
+    useCallback(
+      (t: string, signal: AbortSignal) => api.eligibility(t, project, deadline, signal),
+      [project, deadline],
+    ),
+  );
   const [instructions, setInstructions] = useState('');
   const [sent, setSent] = useState<ReadonlyMap<number, Sent>>(new Map());
 

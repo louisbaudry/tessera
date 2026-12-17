@@ -4802,6 +4802,12 @@ rest of that range:
     wording (9 tests) and the whole flow in a browser (`e2e/offer.spec.ts`: estimate, margin, offer sent,
     the vendor's feed holding it with the deadline). Not verified: a screen reader, and a roster larger
     than the handful of vendors the tests make (one analysis per read, then one pricing per vendor).
+- **Issue #439 · ~~Offer screen: check vendor time off against the chosen deadline~~ · DONE — `web/src/Offer.tsx`, `web/src/offer-view.ts` (`eligibilityPath`)**
+  (2026-12-17; design note: `vendor-spec.md`, the #434 note.) Found by an automated review of #434's PR, marked
+  optional and filed rather than pushed. A bug fix, so no stack question. The screen read eligibility once,
+  without the deadline, so the server judged time off over today alone. It now reads it again with the chosen
+  date. Verified: the path (unit tests), and in a browser a vendor away inside the window is named only once a
+  deadline is picked (`e2e/offer.spec.ts`, seen to fail before the fix).
 
 ### Epic 14 — Tenancy (spec'd 2026-10-23, not started)
 
