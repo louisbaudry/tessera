@@ -4786,6 +4786,22 @@ rest of that range:
     when declined jobs were left out; the route through Fastify's `inject` (refused and nothing created,
     a name no job was on reused, another tenant's roster ignored), seen to fail before the fix. Not
     verified: an owner meeting the message in the SPA.
+- **Issue #434 · ~~Pay estimate per vendor at offer, against the client price~~ · DONE — `vendor-core/src/estimate.ts`, `server/src/assignments.ts` (`GET /api/vendors/estimates`), `web/src/Offer.tsx`, `web/src/offer-view.ts`**
+  (2026-12-17; design note: `vendor-spec.md`, the #434 note.) Louis chose TypeScript. What it taught:
+  - **The card was blocked on a screen, so the screen is most of it.** The owner's offer screen did not
+    exist; it now lists every roster vendor with their fit (eligibility's reasons), record, pay estimate
+    and, for an admin, margin, and sends a direct offer with a deadline. An offer refused for the
+    client's pool asks before overriding it, so the one gate stays the server's.
+  - **The estimate reuses the payable's own pricing** (`priceTierWords` at today, over the frozen-at-offer
+    analysis), so it cannot disagree with what delivery locks unless the words change. The error two
+    currencies raise became `MixedCurrencyError`, so the read can tell it from a missing vendor.
+  - **What a pm may see is decided by the server, not hidden by the page**: no `price` key and null
+    margins for a pm, through the `margins` action, seen to fail when loosened to `work`.
+  - Verified: the rule (9 tests), the route through Fastify's `inject` (an admin's margins in and out of
+    currency, a pm's none, a vendor's and another tenant's 404, an unspaced language), the screen's
+    wording (9 tests) and the whole flow in a browser (`e2e/offer.spec.ts`: estimate, margin, offer sent,
+    the vendor's feed holding it with the deadline). Not verified: a screen reader, and a roster larger
+    than the handful of vendors the tests make (one analysis per read, then one pricing per vendor).
 
 ### Epic 14 — Tenancy (spec'd 2026-10-23, not started)
 

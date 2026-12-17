@@ -2538,6 +2538,9 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     tenant: sessionTenant,
     ownTenant,
     sessionActor,
+    // A pm makes offers too, so the estimate route is not an admin route: only its price is.
+    seesMargins: (req) =>
+      req.membership !== null && tenantRoleAllows(req.membership.role, 'margins'),
     ...(options.webhooks?.now ? { now: options.webhooks.now } : {}),
   });
 

@@ -18,6 +18,7 @@ describe('parseRoute / formatRoute', () => {
       { screen: 'invite', token: 'AbC_-123456789AbC_-123456789AbC_-1234' },
       { screen: 'project', project: 'job-2026' },
       { screen: 'grid', project: 'job-2026', fileId: 12 },
+      { screen: 'offer', project: 'job-2026' },
       { screen: 'job', tenantId: 7, id: 3 },
       // another account's project is a key (project-key.ts), through the same routes
       { screen: 'project', project: 'job@7' },
@@ -47,6 +48,7 @@ describe('parseRoute / formatRoute', () => {
       '#/invite/has%20a%20space-AbC_-123456789AbC',
       '#/invite/AbC_-123456789AbC_-123456789AbC_-1234/extra',
       '#/p',
+      '#/p/job/offer/x',
       '#/p/job/f',
       '#/p/job/f/0',
       '#/p/job/f/01',

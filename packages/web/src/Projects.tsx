@@ -196,6 +196,13 @@ export function ProjectFiles({ name }: { name: string }) {
           </ul>
         )}
         {!foreign && <AddFiles project={name} onAdded={() => setVersion((v) => v + 1)} />}
+        {!foreign && (
+          <p>
+            <a href={formatRoute({ screen: 'offer', project: name })}>
+              Offer to a vendor{'\u2026'}
+            </a>
+          </p>
+        )}
       </section>
       {!foreign && <ProjectMemories key={name} project={name} />}
     </div>

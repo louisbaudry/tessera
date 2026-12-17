@@ -481,6 +481,7 @@ const ROUTES: Record<string, Entry> = {
   'GET /api/webhooks/reminders': { kind: 'list' },
   'GET /api/vendors': { kind: 'list' },
   'GET /api/vendors/eligibility': { kind: 'list' },
+  'GET /api/vendors/estimates': { kind: 'list' },
   'GET /api/assignments': { kind: 'list' },
   'GET /api/client-pools': { kind: 'list' },
   'GET /api/payables': { kind: 'list' },
@@ -1008,7 +1009,11 @@ describe('a session of tenant A, against tenant B', () => {
         }
       } else if (entry.kind === 'list') {
         const [method, url] = route.split(' ') as [Req['method'], string];
-        const query = url === '/api/vendors/eligibility' ? `${url}?src=en&tgt=de` : url;
+        // The two vendor reads take a project by name: ask for B's, which A's storage lacks.
+        const query =
+          url === '/api/vendors/eligibility' || url === '/api/vendors/estimates'
+            ? `${url}?project=${world.project}`
+            : url;
         const res = await send(a, { method, url: query });
         probes++;
         const shown = world.markers.filter((m) => res.body.includes(m));

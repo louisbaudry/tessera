@@ -8,7 +8,7 @@ const vendor: Viewer = { role: 'vendor', staffRole: null };
 
 describe('screenAllowed', () => {
   it('gives staff the tenant screens and a vendor none of them', () => {
-    for (const screen of ['tms', 'vendors', 'payables'] as const) {
+    for (const screen of ['tms', 'vendors', 'payables', 'offer'] as const) {
       expect(screenAllowed(screen, admin), screen).toBe(true);
       expect(screenAllowed(screen, pm), screen).toBe(true);
       expect(screenAllowed(screen, vendor), screen).toBe(false);

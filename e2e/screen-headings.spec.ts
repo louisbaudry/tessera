@@ -52,6 +52,7 @@ test("a member of staff's screens each have their title as the level-1 heading",
     ['#/audit', 'Activity'],
     ['#/ai-spend', 'AI spend'],
     ['#/margins', 'Margins'],
+    ['#/p/e2e-headings/offer', 'Offer e2e-headings'],
     ['#/account', 'Account'],
   ] as const) {
     await page.goto(`/${hash}`);

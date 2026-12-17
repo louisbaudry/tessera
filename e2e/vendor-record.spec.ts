@@ -2,7 +2,7 @@
  * The vendor record per language pair, with the QA count fixed at delivery (issue #197):
  * a vendor invited through the Vendors screen is offered a job, delivers it, and the owner
  * reads their record under the job's pair on the roster. The offer and the vendor's moves
- * go through the API, as an owner's offer does today (there is no offer screen yet).
+ * go through the API (the offer screen has its own test, `offer.spec.ts`).
  * The second test (issue #423) declines a job on the vendor's own job screen, with a
  * reason and a note, and reads the decline and the specialty named at offer on the roster.
  * The third (issue #209) reads the vendor's reminder: an overdue job and one due soon, marked
@@ -11,44 +11,10 @@
  * owner screen for a job yet): the vendor reads the note on their job screen and the marker in
  * their feed, delivers again, and the owner reads the round on the roster.
  */
-import { expect, test, type Browser, type Page } from '@playwright/test';
+import { expect, test } from '@playwright/test';
 
 import { makeProject, signIn } from './editor.js';
-
-/** A JSON request from the page, with the session that page holds. */
-function call<T>(page: Page, method: string, url: string, body?: unknown): Promise<T> {
-  return page.evaluate(
-    async ({ method, url, body }) => {
-      const res = await fetch(url, {
-        method,
-        headers: {
-          authorization: `Bearer ${localStorage.getItem('cat-tool.session')}`,
-          ...(body === undefined ? {} : { 'content-type': 'application/json' }),
-        },
-        body: body === undefined ? undefined : JSON.stringify(body),
-      });
-      if (!res.ok) throw new Error(`${method} ${url}: ${res.status} ${await res.text()}`);
-      return (await res.json()) as T;
-    },
-    { method, url, body },
-  );
-}
-
-/** Invites a vendor through the Vendors screen and signs them up in a page of their own. */
-async function inviteVendor(page: Page, browser: Browser, who: string) {
-  await page.goto('/#/vendors');
-  await page.getByLabel('Email').fill(`${who}@example.test`);
-  await page.getByRole('button', { name: 'Create link' }).click();
-  const link = await page.getByRole('textbox', { name: 'Invitation link' }).inputValue();
-  const context = await browser.newContext();
-  const vendor = await context.newPage();
-  await vendor.goto(link);
-  await vendor.getByLabel('Password', { exact: true }).fill(`${who}-password`);
-  await vendor.getByLabel('Repeat the password').fill(`${who}-password`);
-  await vendor.getByRole('button', { name: 'Set password and join' }).click();
-  await expect(vendor.getByText('None planned')).toBeVisible();
-  return { context, vendor };
-}
+import { call, inviteVendor } from './vendors.js';
 
 test('the owner reads a vendor’s record by language pair, with the QA count from delivery', async ({
   page,

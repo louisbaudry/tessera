@@ -19,6 +19,7 @@ import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 
 import {
+  hasSpacedWords,
   isCalendarDate,
   isSlug,
   plainText,
@@ -61,6 +62,9 @@ import {
   listRosterTenants,
   assessRoster,
   getClientPool,
+  getClientPrice,
+  MixedCurrencyError,
+  priceTierWords,
   getPortalClient,
   listClientPools,
   setClientPool,
@@ -109,6 +113,8 @@ import {
   isCapacityStatus,
   isDeclineReason,
   normalizeSpecialty,
+  offerEstimate,
+  type EstimatePay,
   parseTimeOff,
   type DateWindow,
   InvalidAssignmentTransitionError,
@@ -144,6 +150,8 @@ export interface AssignmentRouteDeps {
   /** The session's tenant, or null for an account with none (a vendor). */
   readonly ownTenant: (req: FastifyRequest) => Tenant | null;
   readonly sessionActor: (req: FastifyRequest) => AuditActor;
+  /** Whether the session's role may see a client's price and a margin (`margins`, issue #434). */
+  readonly seesMargins: (req: FastifyRequest) => boolean;
   /** The clock a job's deadline state is read at (issue #209); the dispatcher's, so tests share one. */
   readonly now?: () => Date;
 }
@@ -243,6 +251,16 @@ async function analyseProject(path: string): Promise<TierWords> {
   const outcome = await startJob('project.analyseTiers', { projectPath: path }).done;
   if (outcome.status !== 'done') throw new Error('the tier analysis was cancelled');
   return outcome.value;
+}
+
+/** The client's price typed on the project (issue #154), or null for none. */
+function readClientPrice(path: string) {
+  const project = openProjectDb(path);
+  try {
+    return getClientPrice(project);
+  } finally {
+    project.close();
+  }
 }
 
 /** `404 no such assignment`: what a missing assignment, a missing roster and a stranger all get. */
@@ -1273,6 +1291,69 @@ export function registerAssignmentRoutes(
           .filter((f) => f.reasons.length > 0)
           .map((f) => ({ ...view(f), reasons: f.reasons })),
       };
+    },
+  );
+
+  // The pay each roster vendor's card would give for the project as it stands (issue #434,
+  // vendor-spec.md's #434 note): its words by tier, analysed on a worker as an offer does, priced
+  // with the rates in force now by `priceTierWords`, the function that locks pay at delivery.
+  // Advice beside eligibility, which it does not filter or sort. The client's price and each
+  // margin are an admin's alone (`margins`): a pm gets the pay and no `price` key at all.
+  app.get<{ Querystring: { project?: string } }>(
+    '/api/vendors/estimates',
+    async (req, reply) => {
+      const tenant = deps.ownTenant(req);
+      const { project } = req.query;
+      if (!isSlug(project ?? ''))
+        return reply.code(400).send({ error: 'name a project' });
+      const path = tenant ? projectPath(deps.storageRoot, tenant, project!) : null;
+      const job = path ? readJob(path) : null;
+      if (!tenant || !path || !job)
+        return reply.code(404).send({ error: 'no such project' });
+      const price = deps.seesMargins(req) ? readClientPrice(path) : undefined;
+      const now = clock();
+      const base = {
+        pair: job.pair,
+        at: now.toISOString(),
+        ...(price === undefined ? {} : { price }),
+      };
+      // A word is not a unit of work in a language that does not space its words, so a
+      // per-word card prices nothing there (`priceTierWords` refuses it): say so once.
+      if (!hasSpacedWords(job.pair.src)) {
+        return { ...base, perWord: false, words: null, estimates: [] };
+      }
+      const words = await analyseProject(path);
+      const roster = openRoster(tenant);
+      if (!roster) return { ...base, perWord: true, words, estimates: [] };
+      try {
+        const estimates = listVendors(roster).map((v) => {
+          let pay: EstimatePay | 'mixed_currency';
+          try {
+            const p = priceTierWords(roster, {
+              vendorId: v.id,
+              pair: job.pair,
+              words,
+              at: now,
+            });
+            pay = {
+              currency: p.currency,
+              totalMicros: p.totalMicros,
+              unpriced: p.unpriced,
+            };
+          } catch (err) {
+            if (!(err instanceof MixedCurrencyError)) throw err;
+            pay = 'mixed_currency';
+          }
+          return {
+            accountId: v.accountId,
+            displayName: v.displayName,
+            ...offerEstimate(pay, price),
+          };
+        });
+        return { ...base, perWord: true, words, estimates };
+      } finally {
+        roster.close();
+      }
     },
   );
 

@@ -36,6 +36,7 @@ export type Route =
   | { readonly screen: 'invite'; readonly token: string }
   | { readonly screen: 'job'; readonly tenantId: number; readonly id: number }
   | { readonly screen: 'project'; readonly project: string }
+  | { readonly screen: 'offer'; readonly project: string }
   | { readonly screen: 'grid'; readonly project: string; readonly fileId: number };
 
 const HOME: Route = { screen: 'projects' };
@@ -89,6 +90,7 @@ export function parseRoute(hash: string): Route {
     return HOME;
   }
   if (parts.length === 2) return { screen: 'project', project };
+  if (parts.length === 3 && parts[2] === 'offer') return { screen: 'offer', project };
   if (parts.length === 4 && parts[2] === 'f' && /^[1-9]\d*$/.test(parts[3]!)) {
     return { screen: 'grid', project, fileId: Number(parts[3]) };
   }
@@ -132,6 +134,8 @@ export function formatRoute(route: Route): string {
       return `#/jobs/${route.tenantId}/${route.id}`;
     case 'project':
       return `#/p/${encodeURIComponent(route.project)}`;
+    case 'offer':
+      return `#/p/${encodeURIComponent(route.project)}/offer`;
     case 'grid':
       return `#/p/${encodeURIComponent(route.project)}/f/${route.fileId}`;
   }
