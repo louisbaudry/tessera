@@ -26,6 +26,12 @@
 > that repo. It should not silently contradict them; where it does, the
 > repo file wins and the conflict is worth flagging to Louis.
 >
+> Doctrine: where a repo imports `.claude/shared/DOCTRINE.md`, that file is
+> the rule on research, evidence, people, publication and sharing between
+> projects, and it wins over the repo's own files and over this one on
+> those subjects. A repo may add stricter rules, never looser ones. Its
+> master is in Louis's private notes repository; never edit the copy.
+>
 > Guidance that applies across repos belongs here, not copied into each one.
 > Two copies of the same rule drift apart as soon as one is edited.
 
