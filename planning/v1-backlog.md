@@ -4834,6 +4834,13 @@ rest of that range:
   so a statement printed as one clipped viewport. In print media the shell now gives up its height and the page
   its scroll area. Verified: `e2e/statements.spec.ts` prints the statement to a PDF three inches tall and counts
   more than one page (seen to fail at one page before the fix). Not verified: how it looks on paper.
+- **Issue #445 · ~~CI: raise vitest's hookTimeout on CI with testTimeout~~ · DONE — `vitest.config.ts`**
+  (2026-12-19.) Found when PR #444 (CSS and a browser test only) failed `check` on two `beforeEach` hooks past
+  vitest's 10 s hook default, in suites green on `main`: #276 had raised the per-test limit on CI to 20 s and left
+  hooks out. Both limits now come from one value (`ciLimit`), so they cannot drift again; locally both stay vitest's
+  defaults. Verified with a throwaway test whose hook waits 11 s: under `CI=1` it timed out before the change and
+  passes after, and without `CI` it still times out. The failing hooks themselves were not reproduced (a loaded
+  runner is not something this container can make).
 
 ### Epic 14 — Tenancy (spec'd 2026-10-23, not started)
 

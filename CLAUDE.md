@@ -1560,6 +1560,9 @@ pattern.
   did not touch them; they take about half a second on a quiet machine, so the cause was the runner,
   not the code, and the fix is a limit several times the quiet time, never a skip. Locally the 5 s
   stays, so a test that becomes slow is still seen. A test that fails at 20 s is slow, not starved.
+  **A hook has the same 20 s on CI** (issue #445, `hookTimeout`): #276 raised the test limit only, and
+  a `beforeEach` that makes accounts and builds the app then timed out at vitest's 10 s hook default.
+  Locally a hook keeps the 10 s.
 - **A matrix job's real check name is the expanded one.**
   `name: 🚦 roundtrip gate` with a two-OS matrix produces
   `🚦 roundtrip gate (ubuntu-latest)` and `(windows-latest)`; the bare
