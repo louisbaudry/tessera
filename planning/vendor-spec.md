@@ -1482,7 +1482,7 @@ and neither is a claim this product makes yet.
 - **Routes and screens.** The owner's: `GET /api/statements[?vendor=<account id>]`, `POST /api/statements`
   (`{ vendor, from, to }`), `GET /api/statements/:id`, `GET /api/statements/:id/csv` and
   `POST /api/statements/:id/withdraw`, on the screens `#/statements` (list and issue) and `#/statements/<id>`
-  (the printable copy: the browser's print, the shell hidden by print styles). The vendor's:
+  (the printable copy: the browser's print, the shell hidden by print styles and its screen height and scroll released so a long statement runs onto further sheets, issue #443). The vendor's:
   `GET /api/vendor/statements` and `POST /api/vendor/statements/:id/confirm|dispute?tenant=`, as a section of
   `#/payments`. The vendor's view carries no staff label. A statement is named by its id, which only means
   something in its own roster, so a probe from another tenant meets the stranger's 404.

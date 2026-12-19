@@ -2018,7 +2018,8 @@ button.chip-button:hover {
 }
 
 /* A statement of locked payables (issue #158): its head as a two-column list, a vendor's
-   statement as a card, and the printed copy without the application around it. */
+   statement as a card, and the printed copy without the application around it (any screen
+   prints this way; the statement is the one that is meant to). */
 .statement-head {
   display: grid;
   grid-template-columns: max-content 1fr;
@@ -2047,7 +2048,16 @@ button.chip-button:hover {
   .no-print {
     display: none !important;
   }
-  .statement .ledger {
-    page-break-inside: auto;
+  /* The shell is a screen-high flex column whose page scrolls inside it: printed as it is, the
+     page is one clipped viewport. Paper flows instead, so the shell gives up its height and the
+     page its scroll area, and a long statement runs onto the next sheet (issue #443). */
+  .app,
+  .screen {
+    display: block;
+    height: auto;
+    min-height: 0;
+  }
+  .page {
+    overflow: visible;
   }
 }

@@ -4828,6 +4828,12 @@ rest of that range:
     the flow in a browser (`e2e/statements.spec.ts`: issue, the vendor's dispute with a note, the withdrawal). Not
     verified: the printed page on paper (the print styles were not looked at in a print preview), and a screen
     reader.
+- **Issue #443 · ~~Statement print: release the shell's height and scroll so a long statement paginates~~ · DONE — `web/src/styles.css` (`@media print`)**
+  (2026-12-19.) Found by an automated review of #158's PR, marked optional and filed rather than pushed; a bug fix,
+  so no stack question. The shell is a screen-high flex column whose page scrolls inside it, and print kept both,
+  so a statement printed as one clipped viewport. In print media the shell now gives up its height and the page
+  its scroll area. Verified: `e2e/statements.spec.ts` prints the statement to a PDF three inches tall and counts
+  more than one page (seen to fail at one page before the fix). Not verified: how it looks on paper.
 
 ### Epic 14 — Tenancy (spec'd 2026-10-23, not started)
 
