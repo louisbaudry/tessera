@@ -71,9 +71,11 @@ interface World {
   readonly clientId: number;
   readonly connectorTokenId: number;
   readonly connectionId: number;
+  readonly statementId: number;
   readonly markers: readonly string[];
 }
 let world: World;
+let statementId: number;
 
 beforeEach(async () => {
   dir = mkdtempSync(join(tmpdir(), 'cat-isolation-'));
@@ -102,7 +104,17 @@ beforeEach(async () => {
   const rosterPath = join(config.storageRoot, tenantB.storageRoot, 'vendors.ctv');
   mkdirSync(dirname(rosterPath), { recursive: true });
   const roster = createVendorFile(rosterPath, { generator: 'test' });
-  addVendor(roster, { accountId: zed.id, actor: SETUP });
+  const zedOnB = addVendor(roster, { accountId: zed.id, actor: SETUP });
+  // A statement of B's to probe (issue #158). Issuing one needs a delivered job, so the row is
+  // written directly: a statement with no lines is all a probe needs to find.
+  statementId = Number(
+    roster
+      .prepare(
+        `INSERT INTO payable_statement (vendor_id, period_from, period_to, actor, actor_label, issued_at)
+         VALUES (?, '2026-01-01', '2026-01-31', 'system:test-setup', NULL, '2026-02-01T00:00:00.000Z')`,
+      )
+      .run(zedOnB.id).lastInsertRowid,
+  );
   roster.close();
 
   routes = [];
@@ -338,6 +350,7 @@ async function buildWorld(): Promise<World> {
     clientId,
     connectorTokenId: connection.connection.id,
     connectionId: connections[0]!.id,
+    statementId,
     markers: [
       'b-connector',
       'b-chat-host',
@@ -490,6 +503,17 @@ const ROUTES: Record<string, Entry> = {
   'GET /api/vendor/capacity': { kind: 'list' },
   'GET /api/vendor/job': { kind: 'list' },
   'GET /api/vendor/payments': { kind: 'list' },
+  'GET /api/statements': { kind: 'list' },
+  'GET /api/vendor/statements': { kind: 'list' },
+  'POST /api/statements': {
+    kind: 'own',
+    why: 'issues on the caller’s own roster, for a vendor on it',
+    req: {
+      method: 'POST',
+      url: '/api/statements',
+      body: { vendor: 1, from: '2026-01-01', to: '2026-01-31' },
+    },
+  },
 
   // Writes that name no object of B's: they act on the caller's own tenant. Sent with
   // nothing that would make one valid, they cannot make anything in B; the snapshot after
@@ -824,6 +848,19 @@ const ROUTES: Record<string, Entry> = {
       },
     ],
   },
+  'GET /api/statements/:id': statementEntry('GET', ''),
+  'GET /api/statements/:id/csv': statementEntry('GET', '/csv'),
+  'POST /api/statements/:id/withdraw': statementEntry('POST', '/withdraw'),
+  'POST /api/vendor/statements/:id/confirm': statementEntry(
+    'POST',
+    '/confirm',
+    'vendor/',
+  ),
+  'POST /api/vendor/statements/:id/dispute': statementEntry(
+    'POST',
+    '/dispute',
+    'vendor/',
+  ),
   'GET /api/assignments/:id': assignmentEntry('GET', ''),
   'GET /api/assignments/:id/offer': assignmentEntry('GET', '/offer'),
   ...Object.fromEntries(
@@ -880,6 +917,26 @@ function jobEntry(method: 'GET' | 'DELETE'): Entry {
         echo: [w.jobId, 'not-a-job'],
       },
     ],
+  };
+}
+
+/** A statement of B's (issue #158), by the caller's own roster and by naming B as a stranger. */
+function statementEntry(method: 'GET' | 'POST', suffix: string, side = ''): Entry {
+  return {
+    kind: 'object',
+    pairs: (w) => {
+      const body = method === 'POST' ? { body: { note: 'probe' } } : {};
+      const pair = (query: (u: string) => string): Pair => ({
+        actual: {
+          method,
+          url: query(`/api/${side}statements/${w.statementId}${suffix}`),
+          ...body,
+        },
+        missing: { method, url: query(`/api/${side}statements/9999${suffix}`), ...body },
+        echo: [String(w.statementId), '9999'],
+      });
+      return [pair((u) => u), pair(asTenantB)];
+    },
   };
 }
 

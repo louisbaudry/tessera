@@ -2524,6 +2524,245 @@ describe('payments against locked payables (#112)', () => {
       });
     }
   });
+
+  describe('a statement of locked payables (issue #158)', () => {
+    const issue = (token: string, payload: Record<string, unknown>) =>
+      app.inject({ method: 'POST', url: '/api/statements', headers: as(token), payload });
+    const vendorAct = (
+      token: string,
+      id: number | string,
+      verb: 'confirm' | 'dispute',
+      payload: Record<string, unknown> = {},
+    ) =>
+      app.inject({
+        method: 'POST',
+        url: `/api/vendor/statements/${id}/${verb}?tenant=${tenantOf(config, alice).id}`,
+        headers: as(token),
+        payload,
+      });
+
+    interface StatementView {
+      id: number;
+      vendorAccountId: number;
+      status: string;
+      lines: number;
+      payables: PayableView[];
+      totals: unknown[];
+      events: Array<{ kind: string; note: string | null }>;
+    }
+
+    it('lists the vendor’s locked payables of the period, and refuses a second statement while it is live', async () => {
+      const { owner } = await lockedPayable();
+      const res = await issue(owner, { vendor: bob.id, from: today(), to: today() });
+      expect(res.statusCode, res.body).toBe(201);
+      const { statement } = res.json() as { statement: StatementView };
+      expect(statement).toMatchObject({
+        vendorAccountId: bob.id,
+        status: 'issued',
+        lines: 1,
+      });
+      expect(statement.payables.map((p) => p.assignment)).toEqual([1]);
+      expect(statement.totals).toHaveLength(1);
+
+      const again = await issue(owner, { vendor: bob.id, from: today(), to: today() });
+      expect(again.statusCode).toBe(409);
+      expect(
+        (await issue(owner, { vendor: carol.id, from: today(), to: today() })).statusCode,
+      ).toBe(409);
+      expect(
+        (await issue(owner, { vendor: dave.id, from: today(), to: today() })).statusCode,
+      ).toBe(404);
+      for (const bad of [
+        { vendor: 'bob', from: today(), to: today() },
+        { vendor: bob.id, from: 'soon', to: today() },
+        { vendor: bob.id },
+      ]) {
+        expect((await issue(owner, bad)).statusCode, JSON.stringify(bad)).toBe(400);
+      }
+
+      const list = (
+        await app.inject({ method: 'GET', url: '/api/statements', headers: as(owner) })
+      ).json() as {
+        statements: StatementView[];
+      };
+      expect(list.statements.map((s) => s.id)).toEqual([statement.id]);
+      const mine = await app.inject({
+        method: 'GET',
+        url: `/api/statements?vendor=${carol.id}`,
+        headers: as(owner),
+      });
+      expect((mine.json() as { statements: unknown[] }).statements).toEqual([]);
+    });
+
+    it('lets the vendor confirm it, once, and the owner then cannot withdraw it', async () => {
+      const { owner, vendor } = await lockedPayable();
+      const { statement } = (
+        await issue(owner, { vendor: bob.id, from: today(), to: today() })
+      ).json() as {
+        statement: StatementView;
+      };
+      const seen = (
+        await app.inject({
+          method: 'GET',
+          url: '/api/vendor/statements',
+          headers: as(vendor),
+        })
+      ).json() as {
+        statements: Array<StatementView & { tenantId: number; issuedBy?: unknown }>;
+      };
+      expect(seen.statements).toHaveLength(1);
+      expect(seen.statements[0]).toMatchObject({
+        id: statement.id,
+        status: 'issued',
+        lines: 1,
+      });
+      expect(seen.statements[0]).not.toHaveProperty('issuedBy');
+
+      const ok = await vendorAct(vendor, statement.id, 'confirm');
+      expect(ok.statusCode, ok.body).toBe(200);
+      expect((ok.json() as { statement: StatementView }).statement.status).toBe(
+        'confirmed',
+      );
+      expect((await vendorAct(vendor, statement.id, 'confirm')).statusCode).toBe(409);
+      expect(
+        (await vendorAct(vendor, statement.id, 'dispute', { note: 'x' })).statusCode,
+      ).toBe(409);
+      const withdraw = await app.inject({
+        method: 'POST',
+        url: `/api/statements/${statement.id}/withdraw`,
+        headers: as(owner),
+        payload: {},
+      });
+      expect(withdraw.statusCode).toBe(409);
+    });
+
+    it('takes a dispute with a note, and the owner withdraws it and states the payable again', async () => {
+      const { owner, vendor } = await lockedPayable();
+      const { statement } = (
+        await issue(owner, { vendor: bob.id, from: today(), to: today() })
+      ).json() as {
+        statement: StatementView;
+      };
+      expect((await vendorAct(vendor, statement.id, 'dispute')).statusCode).toBe(400);
+      const disputed = await vendorAct(vendor, statement.id, 'dispute', {
+        note: 'job 1 is short',
+      });
+      expect(disputed.statusCode, disputed.body).toBe(200);
+      const read = (
+        await app.inject({
+          method: 'GET',
+          url: `/api/statements/${statement.id}`,
+          headers: as(owner),
+        })
+      ).json() as {
+        statement: StatementView;
+      };
+      expect(read.statement.status).toBe('disputed');
+      expect(read.statement.events.map((e) => [e.kind, e.note])).toEqual([
+        ['disputed', 'job 1 is short'],
+      ]);
+      const withdrawn = await app.inject({
+        method: 'POST',
+        url: `/api/statements/${statement.id}/withdraw`,
+        headers: as(owner),
+        payload: { note: 'corrected' },
+      });
+      expect(withdrawn.statusCode, withdrawn.body).toBe(200);
+      expect(
+        (await issue(owner, { vendor: bob.id, from: today(), to: today() })).statusCode,
+      ).toBe(201);
+    });
+
+    it('sends its lines as the ledger’s CSV and logs the export under the statement', async () => {
+      const { owner } = await lockedPayable();
+      const { statement } = (
+        await issue(owner, { vendor: bob.id, from: today(), to: today() })
+      ).json() as {
+        statement: StatementView;
+      };
+      const res = await app.inject({
+        method: 'GET',
+        url: `/api/statements/${statement.id}/csv`,
+        headers: as(owner),
+      });
+      expect(res.statusCode, res.body).toBe(200);
+      expect(res.headers['content-disposition']).toBe(
+        `attachment; filename="statement-${statement.id}.csv"`,
+      );
+      expect(res.body.split('\r\n')[0]).toBe(
+        'assignment,project,vendor,currency,words,total,complete,locked_on,status,paid_on',
+      );
+      expect(res.body.split('\r\n')[1]).toMatch(/^1,job,/);
+      const roster = openVendorFile(
+        join(config.storageRoot, alice.storageRoot, 'vendors.ctv'),
+      );
+      try {
+        const rows = roster
+          .prepare(
+            "SELECT subject_type, subject_id, detail FROM audit_event WHERE action = 'payables.exported'",
+          )
+          .all() as Array<{ subject_type: string; subject_id: string; detail: string }>;
+        expect(rows).toHaveLength(1);
+        expect(rows[0]).toMatchObject({
+          subject_type: 'payable_statement',
+          subject_id: String(statement.id),
+        });
+        expect(JSON.parse(rows[0]!.detail)).toEqual({
+          rows: 1,
+          sha256: createHash('sha256').update(res.body).digest('hex'),
+        });
+      } finally {
+        roster.close();
+      }
+    });
+
+    it('is the same 404 for another vendor, a stranger, the owner’s own side and a missing statement', async () => {
+      const { owner, vendor } = await lockedPayable();
+      const { statement } = (
+        await issue(owner, { vendor: bob.id, from: today(), to: today() })
+      ).json() as {
+        statement: StatementView;
+      };
+      const carolT = await login('carol');
+      const daveT = await login('dave');
+      for (const token of [carolT, daveT, owner]) {
+        expect((await vendorAct(token, statement.id, 'confirm')).statusCode).toBe(404);
+      }
+      expect((await vendorAct(vendor, 9999, 'confirm')).statusCode).toBe(404);
+      for (const token of [vendor, carolT, daveT]) {
+        for (const url of [
+          `/api/statements/${statement.id}`,
+          `/api/statements/${statement.id}/csv`,
+        ]) {
+          expect(
+            (await app.inject({ method: 'GET', url, headers: as(token) })).statusCode,
+            url,
+          ).toBe(404);
+        }
+        expect(
+          (
+            await app.inject({
+              method: 'GET',
+              url: '/api/statements',
+              headers: as(token),
+            })
+          ).json(),
+        ).toEqual({ statements: [] });
+      }
+      expect(
+        (
+          await app.inject({
+            method: 'GET',
+            url: '/api/vendor/statements',
+            headers: as(carolT),
+          })
+        ).json(),
+      ).toEqual({ statements: [] });
+      for (const url of ['/api/statements', '/api/vendor/statements']) {
+        expect((await app.inject({ method: 'GET', url })).statusCode, url).toBe(401);
+      }
+    });
+  });
 });
 
 describe('a vendor’s time off (issue #156)', () => {

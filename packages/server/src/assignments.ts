@@ -50,7 +50,15 @@ import {
   getVendor,
   getProject,
   getVendorByAccount,
+  getStatement,
   grantProjectAuthorization,
+  issueStatement,
+  answerStatement,
+  listStatements,
+  NoStatementError,
+  StatementConflictError,
+  type Statement,
+  type StatementSummary,
   listAssignmentEvents,
   listAssignments,
   listAssignmentsFor,
@@ -263,6 +271,10 @@ function readClientPrice(path: string) {
   }
 }
 
+/** `404 no such statement`: a missing statement, another vendor's and a stranger's alike (issue #158). */
+const noStatement = (reply: FastifyReply) =>
+  reply.code(404).send({ error: 'no such statement' });
+
 /** `404 no such assignment`: what a missing assignment, a missing roster and a stranger all get. */
 const noSuch = (reply: FastifyReply) =>
   reply.code(404).send({ error: 'no such assignment' });
@@ -401,9 +413,10 @@ export function registerAssignmentRoutes(
     if (err instanceof AssignmentAccessError || err instanceof NoPayableError) {
       return noSuch(reply);
     }
-    if (err instanceof PaymentConflictError) {
+    if (err instanceof PaymentConflictError || err instanceof StatementConflictError) {
       return reply.code(409).send({ error: err.message });
     }
+    if (err instanceof NoStatementError) return noStatement(reply);
     if (err instanceof ReviewBlockedError) {
       return reply.code(409).send({ error: err.message, blocking: err.blocking });
     }
@@ -1192,6 +1205,238 @@ export function registerAssignmentRoutes(
       paidOn: r.paidOn,
       daysToPay: r.paidOn === null ? null : daysToPay(r.lockedAt, r.paidOn),
     };
+  }
+
+  // --- statements of locked payables (issue #158, vendor-spec.md's #158 note) ---
+
+  /** A statement as its owner reads it: the vendor by account and label, its lines and totals. */
+  function statementView(roster: Roster, s: Statement) {
+    return {
+      ...statementSummaryView(roster, s),
+      payables: s.payables.map(ledgerView),
+      totals: totalsByCurrency(s.payables),
+      events: s.events,
+    };
+  }
+
+  function statementSummaryView(roster: Roster, s: StatementSummary) {
+    const vendor = getVendor(roster, s.vendorId);
+    return {
+      id: s.id,
+      vendorAccountId: vendor?.accountId ?? null,
+      vendor: vendor?.displayName ?? (vendor ? `account ${vendor.accountId}` : null),
+      periodFrom: s.periodFrom,
+      periodTo: s.periodTo,
+      issuedBy: s.issuedBy,
+      issuedAt: s.issuedAt,
+      status: s.status,
+      lines: s.lines,
+    };
+  }
+
+  /** A statement as its vendor reads it: their own lines, no other vendor, no staff label. */
+  function vendorStatementView(tenantId: number, s: Statement) {
+    return {
+      tenantId,
+      id: s.id,
+      periodFrom: s.periodFrom,
+      periodTo: s.periodTo,
+      issuedAt: s.issuedAt,
+      status: s.status,
+      lines: s.lines,
+      payables: s.payables.map((r) => vendorPaymentView(tenantId, r)),
+      totals: totalsByCurrency(s.payables),
+      events: s.events.map((e) => ({ kind: e.kind, note: e.note, at: e.at })),
+    };
+  }
+
+  // The owner's statements, newest first; one vendor's with `?vendor=<account id>`.
+  app.get('/api/statements', async (req, reply) => {
+    const roster = ownRoster(req);
+    if (!roster) return { statements: [] };
+    try {
+      const asked = (req.query as { vendor?: unknown }).vendor;
+      let vendorId: number | undefined;
+      if (asked !== undefined) {
+        const account = typeof asked === 'string' ? accountParam(asked) : 0;
+        const vendor = account === 0 ? null : getVendorByAccount(roster, account);
+        if (!vendor) return noSuch(reply);
+        vendorId = vendor.id;
+      }
+      return {
+        statements: listStatements(roster, { vendorId }).map((s) =>
+          statementSummaryView(roster, s),
+        ),
+      };
+    } finally {
+      roster.close();
+    }
+  });
+
+  // The owner issues a statement: every payable of the vendor that locked in the period and is on
+  // no live statement. Nothing to state is a 409; a vendor not on the roster the stranger's 404.
+  app.post<{ Body: { vendor?: unknown; from?: unknown; to?: unknown } | undefined }>(
+    '/api/statements',
+    async (req, reply) => {
+      const { vendor, from, to } = req.body ?? {};
+      if (typeof vendor !== 'number' || !Number.isSafeInteger(vendor) || vendor < 1) {
+        return reply.code(400).send({ error: 'vendor is an account id' });
+      }
+      if (typeof from !== 'string' || typeof to !== 'string') {
+        return reply.code(400).send({ error: 'from and to are dates: YYYY-MM-DD' });
+      }
+      const tenant = deps.ownTenant(req);
+      const roster = tenant === null ? null : openRoster(tenant);
+      if (!roster) return noSuch(reply);
+      try {
+        const v = getVendorByAccount(roster, vendor);
+        if (!v) return noSuch(reply);
+        const s = issueStatement(roster, {
+          vendorId: v.id,
+          from,
+          to,
+          actor: deps.sessionActor(req),
+          now: clock(),
+        });
+        return reply.code(201).send({ statement: statementView(roster, s) });
+      } catch (err) {
+        return mapError(err, reply);
+      } finally {
+        roster.close();
+      }
+    },
+  );
+
+  app.get<{ Params: { id: string } }>('/api/statements/:id', async (req, reply) => {
+    const id = accountParam(req.params.id);
+    const roster = id === 0 ? null : ownRoster(req);
+    if (!roster) return noStatement(reply);
+    try {
+      const s = getStatement(roster, id);
+      return s ? { statement: statementView(roster, s) } : noStatement(reply);
+    } finally {
+      roster.close();
+    }
+  });
+
+  // The owner withdraws a statement as issued or disputed: its payables may be stated again.
+  app.post<{ Params: { id: string }; Body: { note?: unknown } | undefined }>(
+    '/api/statements/:id/withdraw',
+    async (req, reply) => {
+      const id = accountParam(req.params.id);
+      const note = req.body?.note;
+      if (note !== undefined && note !== null && typeof note !== 'string') {
+        return reply.code(400).send({ error: 'note must be text' });
+      }
+      const roster = id === 0 ? null : ownRoster(req);
+      if (!roster) return noStatement(reply);
+      try {
+        const s = answerStatement(roster, {
+          statementId: id,
+          kind: 'withdrawn',
+          party: 'owner',
+          note: (note as string | null | undefined) ?? null,
+          actor: deps.sessionActor(req),
+          now: clock(),
+        });
+        return { statement: statementView(roster, s) };
+      } catch (err) {
+        return mapError(err, reply);
+      } finally {
+        roster.close();
+      }
+    },
+  );
+
+  // One statement's lines as the ledger's CSV, logged as \`payables.exported\` with its id, a count
+  // and a digest, never a name or an amount.
+  app.get<{ Params: { id: string } }>('/api/statements/:id/csv', async (req, reply) => {
+    const id = accountParam(req.params.id);
+    const roster = id === 0 ? null : ownRoster(req);
+    if (!roster) return noStatement(reply);
+    try {
+      const s = getStatement(roster, id);
+      if (!s) return noStatement(reply);
+      const csv = ledgerCsv(s.payables);
+      recordLedgerExport(roster, {
+        rows: s.payables.length,
+        sha256: createHash('sha256').update(csv).digest('hex'),
+        actor: deps.sessionActor(req),
+        statementId: s.id,
+      });
+      return reply
+        .header('content-type', 'text/csv; charset=utf-8')
+        .header('content-disposition', `attachment; filename="statement-${s.id}.csv"`)
+        .send(csv);
+    } finally {
+      roster.close();
+    }
+  });
+
+  // A vendor's own statements across every roster that lists them, newest first (the payments'
+  // shape): never another vendor's, and nothing of the owner's but what the statement states.
+  app.get('/api/vendor/statements', async (req) => {
+    const me = deps.account(req);
+    const items: Array<ReturnType<typeof vendorStatementView>> = [];
+    for (const tenantId of rosterTenantsFor(req, me.id)) {
+      const tenant = getTenantById(platform, tenantId);
+      const roster = tenant ? openRoster(tenant) : null;
+      if (!roster) continue;
+      try {
+        const vendor = getVendorByAccount(roster, me.id);
+        if (!vendor) continue;
+        for (const s of listStatements(roster, { vendorId: vendor.id })) {
+          const full = getStatement(roster, s.id, { vendorId: vendor.id });
+          if (full) items.push(vendorStatementView(tenantId, full));
+        }
+      } finally {
+        roster.close();
+      }
+    }
+    items.sort((a, b) => b.issuedAt.localeCompare(a.issuedAt) || b.id - a.id);
+    return { statements: items };
+  });
+
+  // The vendor confirms or disputes their own statement, on the roster \`?tenant=\` names. A dispute
+  // says what is wrong. Another vendor's statement, and one on a roster that does not list them, is
+  // the stranger's 404.
+  for (const [verb, kind] of [
+    ['confirm', 'confirmed'],
+    ['dispute', 'disputed'],
+  ] as const) {
+    app.post<{ Params: { id: string }; Body: { note?: unknown } | undefined }>(
+      `/api/vendor/statements/:id/${verb}`,
+      async (req, reply) => {
+        const me = deps.account(req);
+        const id = accountParam(req.params.id);
+        const note = req.body?.note;
+        if (note !== undefined && note !== null && typeof note !== 'string') {
+          return reply.code(400).send({ error: 'note must be text' });
+        }
+        const tenant = tenantParam(req);
+        if (id === 0 || !tenant || isOwn(req, tenant)) return noStatement(reply);
+        const roster = openRoster(tenant);
+        if (!roster) return noStatement(reply);
+        try {
+          const vendor = getVendorByAccount(roster, me.id);
+          if (!vendor) return noStatement(reply);
+          const s = answerStatement(roster, {
+            statementId: id,
+            kind,
+            party: 'vendor',
+            vendorId: vendor.id,
+            note: (note as string | null | undefined) ?? null,
+            actor: deps.sessionActor(req),
+            now: clock(),
+          });
+          return { statement: vendorStatementView(tenant.id, s) };
+        } catch (err) {
+          return mapError(err, reply);
+        } finally {
+          roster.close();
+        }
+      },
+    );
   }
 
   // --- the owner's roster (backlog #51): who they engage, and what they pay ---

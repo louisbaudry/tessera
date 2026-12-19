@@ -278,8 +278,8 @@ parsing and matching is Tessera's.
 invoice _on the vendor's behalf_ from locked payables (UBL type 389). It
 needs a prior written agreement with each vendor, the vendor's acceptance of
 each document, and the vendor's own VAT status, and the rules differ by
-country. Per `#158`, a **vendor-confirmed payable statement** comes first
-and self-billing is a per-vendor flag backed by an uploaded agreement. A
+country. Per `#158`, a **vendor-confirmed payable statement** comes first (built
+2026-12-19: `vendor-spec.md`'s #158 note; it is no invoice) and self-billing is a per-vendor flag backed by an uploaded agreement. A
 vendor with no VAT registration (a small-business or franchise regime) is
 invoiced without VAT and with the exemption stated; the vendor's tax
 profile is a roster field the owner sets, not inferred.

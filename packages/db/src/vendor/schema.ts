@@ -22,6 +22,7 @@ import type {
   DeclineReason,
   PaymentKind,
   RateTier,
+  StatementEventKind,
   WebhookFilterableEvent,
 } from '@cat-tool/vendor-core';
 import type {
@@ -753,6 +754,94 @@ const v14: Migration = {
   },
 };
 
+/** `payable_statement_event.kind` since v15: `STATEMENT_EVENT_KINDS` as of issue #158. */
+const V15_STATEMENT_EVENT_KINDS = [
+  'confirmed',
+  'disputed',
+  'withdrawn',
+] as const satisfies readonly StatementEventKind[];
+
+/**
+ * v15 (issue #158, vendor-spec.md's #158 note): a statement of a vendor's locked payables for a
+ * period, which the vendor confirms or disputes. The statement and its lines are fixed when issued
+ * (each payable is itself immutable, so its amounts cannot move); what happens to it is an
+ * append-only event with a required actor, the payment events' way, and its state is the latest
+ * event. A payable is on one live statement at most: the line's trigger refuses one that a statement
+ * not yet withdrawn already holds, and a line whose payable is another vendor's.
+ */
+const v15: Migration = {
+  version: 15,
+  description: 'payable statements a vendor confirms or disputes (issue #158)',
+  up: (db) => {
+    db.exec(`
+      CREATE TABLE payable_statement (
+        id          INTEGER PRIMARY KEY,
+        vendor_id   INTEGER NOT NULL REFERENCES vendor(id),
+        period_from TEXT    NOT NULL CHECK (length(period_from) = 10),
+        period_to   TEXT    NOT NULL CHECK (length(period_to) = 10),
+        actor       TEXT    NOT NULL,
+        actor_label TEXT,
+        issued_at   TEXT    NOT NULL,
+        CHECK (period_from <= period_to)
+      );
+      CREATE INDEX payable_statement_vendor ON payable_statement(vendor_id, id);
+      CREATE TRIGGER payable_statement_no_delete BEFORE DELETE ON payable_statement
+      BEGIN SELECT RAISE(ABORT, 'a payable statement is fixed when issued'); END;
+      -- The one permitted UPDATE: erasing a person's display label (audit-spec.md §5).
+      CREATE TRIGGER payable_statement_no_update BEFORE UPDATE ON payable_statement
+      WHEN NEW.id IS NOT OLD.id OR NEW.vendor_id IS NOT OLD.vendor_id
+        OR NEW.period_from IS NOT OLD.period_from OR NEW.period_to IS NOT OLD.period_to
+        OR NEW.actor IS NOT OLD.actor OR NEW.issued_at IS NOT OLD.issued_at
+        OR NEW.actor_label IS NOT '[erased]'
+      BEGIN SELECT RAISE(ABORT, 'a payable statement is fixed when issued'); END;
+
+      CREATE TABLE payable_statement_line (
+        statement_id  INTEGER NOT NULL REFERENCES payable_statement(id),
+        assignment_id INTEGER NOT NULL REFERENCES assignment_payable(assignment_id),
+        PRIMARY KEY (statement_id, assignment_id)
+      ) WITHOUT ROWID;
+      CREATE INDEX payable_statement_line_assignment
+        ON payable_statement_line(assignment_id, statement_id);
+      CREATE TRIGGER payable_statement_line_own_vendor BEFORE INSERT ON payable_statement_line
+      WHEN (SELECT vendor_id FROM assignment WHERE id = NEW.assignment_id)
+        IS NOT (SELECT vendor_id FROM payable_statement WHERE id = NEW.statement_id)
+      BEGIN SELECT RAISE(ABORT, 'a statement lists its own vendor''s payables'); END;
+      CREATE TRIGGER payable_statement_line_once BEFORE INSERT ON payable_statement_line
+      WHEN EXISTS (
+        SELECT 1 FROM payable_statement_line l
+         WHERE l.assignment_id = NEW.assignment_id AND l.statement_id <> NEW.statement_id
+           AND COALESCE((SELECT e.kind FROM payable_statement_event e
+                          WHERE e.statement_id = l.statement_id
+                          ORDER BY e.id DESC LIMIT 1), 'issued') <> 'withdrawn')
+      BEGIN SELECT RAISE(ABORT, 'a payable is on one live statement at most'); END;
+      CREATE TRIGGER payable_statement_line_no_update BEFORE UPDATE ON payable_statement_line
+      BEGIN SELECT RAISE(ABORT, 'a payable statement is fixed when issued'); END;
+      CREATE TRIGGER payable_statement_line_no_delete BEFORE DELETE ON payable_statement_line
+      BEGIN SELECT RAISE(ABORT, 'a payable statement is fixed when issued'); END;
+
+      CREATE TABLE payable_statement_event (
+        id           INTEGER PRIMARY KEY,
+        statement_id INTEGER NOT NULL REFERENCES payable_statement(id),
+        kind         TEXT    NOT NULL CHECK (kind IN (${sqlList(V15_STATEMENT_EVENT_KINDS)})),
+        actor        TEXT    NOT NULL,
+        actor_label  TEXT,
+        note         TEXT,
+        at           TEXT    NOT NULL,
+        CHECK (kind <> 'disputed' OR note IS NOT NULL)
+      );
+      CREATE INDEX payable_statement_event_statement ON payable_statement_event(statement_id, id);
+      CREATE TRIGGER payable_statement_event_no_delete BEFORE DELETE ON payable_statement_event
+      BEGIN SELECT RAISE(ABORT, 'payable_statement_event is append-only'); END;
+      CREATE TRIGGER payable_statement_event_no_update BEFORE UPDATE ON payable_statement_event
+      WHEN NEW.id IS NOT OLD.id OR NEW.statement_id IS NOT OLD.statement_id
+        OR NEW.kind IS NOT OLD.kind OR NEW.actor IS NOT OLD.actor
+        OR NEW.note IS NOT OLD.note OR NEW.at IS NOT OLD.at
+        OR NEW.actor_label IS NOT '[erased]'
+      BEGIN SELECT RAISE(ABORT, 'payable_statement_event is append-only'); END;
+    `);
+  },
+};
+
 export const VENDOR_MIGRATIONS: readonly Migration[] = [
   v1,
   v2,
@@ -768,4 +857,5 @@ export const VENDOR_MIGRATIONS: readonly Migration[] = [
   v12,
   v13,
   v14,
+  v15,
 ];

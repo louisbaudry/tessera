@@ -2016,3 +2016,38 @@ button.chip-button:hover {
   padding: 0.2rem 0;
   border-bottom: none;
 }
+
+/* A statement of locked payables (issue #158): its head as a two-column list, a vendor's
+   statement as a card, and the printed copy without the application around it. */
+.statement-head {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 0.25rem 1rem;
+  margin: 0 0 1rem;
+}
+.statement-head dt {
+  font-weight: 600;
+}
+.statement-head dd {
+  margin: 0;
+}
+.statement-card {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 0.75rem 1rem;
+  margin: 0 0 1rem;
+}
+.statement-card h3 {
+  margin: 0 0 0.5rem;
+  font-size: 1rem;
+}
+@media print {
+  .topbar,
+  .skip-link,
+  .no-print {
+    display: none !important;
+  }
+  .statement .ledger {
+    page-break-inside: auto;
+  }
+}

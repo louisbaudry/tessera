@@ -25,6 +25,7 @@ import type {
   InvitationStatus,
   PaymentStatus,
   RateTier,
+  StatementStatus,
   DeclineReason,
   RecordByPair,
   RecordBySpecialty,
@@ -223,6 +224,49 @@ export interface VendorPaymentRow {
   readonly status: PaymentStatus;
   readonly paidOn: string | null;
   readonly daysToPay: number | null;
+}
+
+/** A statement of locked payables as the owner lists it (`GET /api/statements`; issue #158). */
+export interface StatementSummary {
+  readonly id: number;
+  readonly vendorAccountId: number | null;
+  /** What the owner calls the vendor; never an email address. */
+  readonly vendor: string | null;
+  readonly periodFrom: string;
+  readonly periodTo: string;
+  /** The staff member who issued it, by label, or null once erased. */
+  readonly issuedBy: string | null;
+  readonly issuedAt: string;
+  readonly status: StatementStatus;
+  readonly lines: number;
+}
+
+/** What was said about a statement, oldest first. */
+export interface StatementEvent {
+  readonly kind: 'confirmed' | 'disputed' | 'withdrawn';
+  readonly note: string | null;
+  readonly at: string;
+}
+
+/** One statement with its payables and totals, as the owner reads it. */
+export interface StatementDetail extends StatementSummary {
+  readonly payables: readonly PayableRow[];
+  readonly totals: readonly CurrencyTotal[];
+  readonly events: readonly StatementEvent[];
+}
+
+/** A vendor's own statement (`GET /api/vendor/statements`): nothing of the owner's staff. */
+export interface VendorStatement {
+  readonly tenantId: number;
+  readonly id: number;
+  readonly periodFrom: string;
+  readonly periodTo: string;
+  readonly issuedAt: string;
+  readonly status: StatementStatus;
+  readonly lines: number;
+  readonly payables: readonly VendorPaymentRow[];
+  readonly totals: readonly CurrencyTotal[];
+  readonly events: readonly StatementEvent[];
 }
 
 /** An owner's invitation as they see it: never the token, which only its creation returns. */
@@ -912,6 +956,42 @@ export const api = {
       '/api/vendor/payments',
       token,
       { signal },
+    ),
+  /** The owner's statements of locked payables, newest first (issue #158). */
+  statements: (token: string, signal?: AbortSignal) =>
+    call<{ statements: StatementSummary[] }>('/api/statements', token, { signal }),
+  /** Issues a statement: the vendor's payables locked in the period and on no live statement. */
+  issueStatement: (token: string, body: { vendor: number; from: string; to: string }) =>
+    call<{ statement: StatementDetail }>('/api/statements', token, {
+      method: 'POST',
+      body,
+    }),
+  statement: (token: string, id: number, signal?: AbortSignal) =>
+    call<{ statement: StatementDetail }>(`/api/statements/${id}`, token, { signal }),
+  /** Withdraws a statement as issued or disputed; its payables may be stated again. */
+  withdrawStatement: (token: string, id: number, note?: string) =>
+    call<{ statement: StatementDetail }>(`/api/statements/${id}/withdraw`, token, {
+      method: 'POST',
+      body: note === undefined ? {} : { note },
+    }),
+  /** The statement's lines as CSV text; the server records the export. */
+  statementCsv: (token: string, id: number, signal?: AbortSignal) =>
+    callText(`/api/statements/${id}/csv`, token, signal),
+  /** The signed-in vendor's statements across every roster that lists them. */
+  vendorStatements: (token: string, signal?: AbortSignal) =>
+    call<{ statements: VendorStatement[] }>('/api/vendor/statements', token, { signal }),
+  /** The vendor confirms their statement, or disputes it with a note. */
+  answerStatement: (
+    token: string,
+    tenantId: number,
+    id: number,
+    verb: 'confirm' | 'dispute',
+    note?: string,
+  ) =>
+    call<{ statement: VendorStatement }>(
+      `/api/vendor/statements/${id}/${verb}?tenant=${tenantId}`,
+      token,
+      { method: 'POST', body: note === undefined ? {} : { note } },
     ),
   me: (token: string, signal?: AbortSignal) => call<Me>('/api/me', token, { signal }),
   projects: (token: string, signal?: AbortSignal) =>

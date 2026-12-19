@@ -951,7 +951,7 @@ the record of it.
   (`{ paidOn, note? }`) and `.../payment/reopen`. A vendor and a stranger get
   the identical 404.
 - **Not built here:** a payment note shown to the vendor, an email when a payment is
-  recorded, and the vendor-confirmed statement of issue #158. The routes are
+  recorded. (The vendor-confirmed statement came later: the #158 note below.) The routes are
   the contract the screens use.
 
 **The screens (#113, issue #167).** `#/payables` for an owner (a "Pay run" link
@@ -1448,6 +1448,46 @@ The estimated pay per vendor at offer, the card's other half, waits for an offer
   number and the price on each project.
 - **Not built:** a link to the portal order (a second process's file), and any margin by vendor (a
   vendor's record is counts, never money, #197). The pay estimate per vendor at offer is the #434 note.
+
+**#158 note (2026-12-19): a statement of locked payables the vendor confirms or disputes.** Louis chose
+this card, TypeScript (asked first) and the scope: the statement alone. Self-billing (a per-vendor flag
+backed by an agreement) and a structured e-invoice are left out, since tax rules on both vary by country
+and neither is a claim this product makes yet.
+
+- **A statement is a frozen list of payables, never an amount.** The owner issues one per vendor and
+  period (`payable_statement`, `.ctv` v15): every locked payable of that vendor whose lock day falls in
+  the period and that is on no live statement. Its lines (`payable_statement_line`) are the assignment
+  ids and are immutable by trigger, and each payable is itself immutable (#51b), so a statement's
+  amounts cannot move after it is issued. Its totals are read when asked, per currency and never
+  converted (`totalsByCurrency`, the ledger's), with an incomplete payable flagged, never hidden. A
+  period is two dates, the end no later than today; a period with nothing to state is refused.
+- **A payable is on one live statement at most**, held by a trigger on the line, not by the route: a
+  withdrawn statement frees its payables to be stated again.
+- **The state is the latest event, and the log is append-only** (`payable_statement_event`, with a
+  required actor, the payment events' way). `issued` is the statement's own row; then the vendor
+  `confirmed` or `disputed` it (a dispute needs a note), and the owner may `withdraw` an issued or
+  disputed one. Confirmed and withdrawn are final: a correction is a withdrawal and a new statement.
+  `statementMove` (`vendor-core/src/statement.ts`) is the one place the moves and who makes them are
+  checked.
+- **What it is, and is not.** A confirmation is the vendor's statement that the amounts are right, kept
+  with who and when; it is not an invoice, a tax document or a payment. Payment stays the ledger's
+  (#112): a line shows its live payment state beside the frozen amount.
+- **Who sees it.** The owner's staff list, issue, read and withdraw on their own roster (the payables'
+  reach); a vendor sees and answers their own statements across every roster that lists them (the
+  payments' shape), addressed `?tenant=`; anyone else gets the stranger's 404. A dispute note is the
+  owner's and the vendor's, and stays out of `audit_event`.
+- **Exports.** The CSV is `ledgerCsv` over the statement's lines, logged as `payables.exported` with the
+  statement's id, a count and a digest. The document is a printable page in the SPA (the portal quote's
+  way: no PDF library).
+- **Routes and screens.** The owner's: `GET /api/statements[?vendor=<account id>]`, `POST /api/statements`
+  (`{ vendor, from, to }`), `GET /api/statements/:id`, `GET /api/statements/:id/csv` and
+  `POST /api/statements/:id/withdraw`, on the screens `#/statements` (list and issue) and `#/statements/<id>`
+  (the printable copy: the browser's print, the shell hidden by print styles). The vendor's:
+  `GET /api/vendor/statements` and `POST /api/vendor/statements/:id/confirm|dispute?tenant=`, as a section of
+  `#/payments`. The vendor's view carries no staff label. A statement is named by its id, which only means
+  something in its own roster, so a probe from another tenant meets the stranger's 404.
+- **Not built:** self-billing, an e-invoice, a webhook for a statement's events, and mail to the vendor
+  when one is issued (#188).
 
 **#434 note (2026-12-17): the offer screen, with each vendor's pay estimate and, for an admin, the
 margin.** Louis chose this card and TypeScript (asked first). There was no owner-side offer screen, so

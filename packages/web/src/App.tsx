@@ -16,6 +16,8 @@ import { Login, takeLanding } from './Login.js';
 import { Memories } from './Memories.js';
 import { Payables } from './Payables.js';
 import { Payments } from './Payments.js';
+import { Statement } from './Statement.js';
+import { Statements } from './Statements.js';
 import { ProjectFiles, Projects } from './Projects.js';
 import { Staff } from './Staff.js';
 import { AiSpend } from './AiSpend.js';
@@ -188,6 +190,9 @@ export function App() {
             {role === 'owner' && (
               <a href={formatRoute({ screen: 'payables' })}>Pay run</a>
             )}
+            {role === 'owner' && (
+              <a href={formatRoute({ screen: 'statements' })}>Statements</a>
+            )}
             {staffRole === 'admin' && (
               <a href={formatRoute({ screen: 'staff' })}>Staff</a>
             )}
@@ -242,6 +247,10 @@ export function App() {
           {route.screen === 'connect' && <Connect request={route.request} />}
           {route.screen === 'payables' && role === 'owner' && <Payables />}
           {route.screen === 'payments' && role === 'vendor' && <Payments />}
+          {route.screen === 'statements' && role === 'owner' && <Statements />}
+          {route.screen === 'statement' && role === 'owner' && (
+            <Statement id={route.id} />
+          )}
           {route.screen === 'project' && <ProjectFiles name={route.project} />}
           {route.screen === 'offer' && role === 'owner' && (
             <Offer project={route.project} />
@@ -263,6 +272,17 @@ function Breadcrumbs({ route, role }: { route: Route; role: AccountRole | null }
   const home = role === 'vendor' ? 'Jobs' : 'Projects';
   if (route.screen === 'projects')
     return <nav className="crumbs" aria-label="Breadcrumb" />;
+  if (route.screen === 'statement') {
+    return (
+      <nav className="crumbs" aria-label="Breadcrumb">
+        <a href={formatRoute({ screen: 'projects' })}>{home}</a>
+        <span aria-hidden="true">/</span>
+        <a href={formatRoute({ screen: 'statements' })}>Statements</a>
+        <span aria-hidden="true">/</span>
+        <span>#{route.id}</span>
+      </nav>
+    );
+  }
   if (route.screen === 'job') {
     return (
       <nav className="crumbs" aria-label="Breadcrumb">
@@ -276,6 +296,7 @@ function Breadcrumbs({ route, role }: { route: Route; role: AccountRole | null }
     route.screen === 'tms' ||
     route.screen === 'payables' ||
     route.screen === 'payments' ||
+    route.screen === 'statements' ||
     route.screen === 'vendors' ||
     route.screen === 'staff' ||
     route.screen === 'audit' ||
@@ -288,6 +309,7 @@ function Breadcrumbs({ route, role }: { route: Route; role: AccountRole | null }
       tms: 'Memories',
       payables: 'Pay run',
       payments: 'Payments',
+      statements: 'Statements',
       vendors: 'Vendors',
       staff: 'Staff',
       audit: 'Activity',

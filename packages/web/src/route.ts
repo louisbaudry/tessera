@@ -8,6 +8,8 @@
  * address because a job lives on that tenant's roster. The money screens (backlog
  * #113) are `#/payables`, the owner's pay run, and `#/payments`, a vendor's own
  * record; each account sees only its own, whatever a hand-typed link says.
+ * `#/statements` lists the owner's statements of locked payables and issues one, and
+ * `#/statements/<id>` is one of them, printable (issue #158).
  * `#/vendors` is the owner's roster and invitations, and `#/invite/<token>` the
  * page a vendor's invitation link opens (backlog #111). `#/audit` is an admin's activity log (backlog #211), `#/ai-spend` an admin's AI spend (issue #150), `#/margins` an admin's margin report (issue #154), `#/staff` an admin's staff
  * list and `#/join/<token>` the page a staff link opens (backlog #210). The two link
@@ -25,6 +27,8 @@ export type Route =
   | { readonly screen: 'tms' }
   | { readonly screen: 'payables' }
   | { readonly screen: 'payments' }
+  | { readonly screen: 'statements' }
+  | { readonly screen: 'statement'; readonly id: number }
   | { readonly screen: 'vendors' }
   | { readonly screen: 'staff' }
   | { readonly screen: 'audit' }
@@ -61,6 +65,12 @@ export function parseRoute(hash: string): Route {
   if (parts.length === 1 && parts[0] === 'tms') return { screen: 'tms' };
   if (parts.length === 1 && parts[0] === 'payables') return { screen: 'payables' };
   if (parts.length === 1 && parts[0] === 'payments') return { screen: 'payments' };
+  if (parts.length === 1 && parts[0] === 'statements') return { screen: 'statements' };
+  if (parts.length === 2 && parts[0] === 'statements') {
+    return /^[1-9]\d{0,14}$/.test(parts[1]!)
+      ? { screen: 'statement', id: Number(parts[1]) }
+      : HOME;
+  }
   if (parts.length === 1 && parts[0] === 'vendors') return { screen: 'vendors' };
   if (parts.length === 1 && parts[0] === 'staff') return { screen: 'staff' };
   if (parts.length === 1 && parts[0] === 'audit') return { screen: 'audit' };
@@ -107,6 +117,10 @@ export function formatRoute(route: Route): string {
       return '#/payables';
     case 'payments':
       return '#/payments';
+    case 'statements':
+      return '#/statements';
+    case 'statement':
+      return `#/statements/${route.id}`;
     case 'vendors':
       return '#/vendors';
     case 'staff':
