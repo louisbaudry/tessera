@@ -38,6 +38,7 @@ import {
   DEADLINE_NOTICE_KINDS,
   DECLINE_REASONS,
   PAYMENT_KINDS,
+  STATEMENT_EVENT_KINDS,
   RATE_TIERS,
   WEBHOOK_FILTERABLE_EVENTS,
 } from '@cat-tool/vendor-core';
@@ -128,6 +129,7 @@ const DATABASES: Readonly<Record<string, Case>> = {
       'assignment_analysis.tier': RATE_TIERS,
       'assignment_payable_line.tier': RATE_TIERS,
       'assignment_payment_event.kind': PAYMENT_KINDS,
+      'payable_statement_event.kind': STATEMENT_EVENT_KINDS,
       'webhook_delivery.event_type': WEBHOOK_EVENT_TYPES,
       'webhook_delivery.status': WEBHOOK_DELIVERY_STATUSES,
       'assignment_notice.kind': DEADLINE_NOTICE_KINDS,

@@ -4221,9 +4221,9 @@ rest of that range:
     `GET /api/payables[.csv]`, `POST /api/assignments/:id/payment[/reopen]`;
     `GET /api/vendor/payments` is the vendor's own record across rosters, with
     days to payment and no one else's row.
-  - **Not built:** an email when a payment is recorded and the vendor-confirmed
-    statement (issue #158). The owner's pay-run screen and the vendor's record
-    screen are `#113` below.
+  - **Not built:** an email when a payment is recorded. The vendor-confirmed
+    statement is issue #158's record, further down. The owner's
+    pay-run screen and the vendor's record screen are `#113` below.
 
 - **#113 · ~~Payables screens: the owner's pay run and the vendor's payment record~~ · DONE — `web/src/{Payables,Payments}.tsx`, `web/src/payables.ts`, routes `#/payables` (owner) and `#/payments` (vendor).**
   The routes from `#112` had no screens; this card is the screens and nothing on
@@ -4808,6 +4808,26 @@ rest of that range:
   without the deadline, so the server judged time off over today alone. It now reads it again with the chosen
   date. Verified: the path (unit tests), and in a browser a vendor away inside the window is named only once a
   deadline is picked (`e2e/offer.spec.ts`, seen to fail before the fix).
+
+- **Issue #158 · ~~Vendor-confirmed payable statement~~ · DONE — `vendor-core/src/statement.ts`, `db/src/vendor/statements.ts` (`.ctv` v15), `server/src/assignments.ts`, `web/src/{Statements,Statement}.tsx`, `web/src/statements-view.ts`, the statements section of `web/src/Payments.tsx`**
+  (2026-12-19; design note: `vendor-spec.md`, the #158 note.) Louis chose the card, TypeScript (asked first) and
+  the scope: the statement alone, without self-billing or an e-invoice, whose tax rules vary by country. What it
+  taught:
+  - **A statement is a list of payables, never an amount.** Its lines are assignment ids, frozen by trigger, and
+    each payable is already frozen (#51b), so nothing on a statement can move after issue; its totals are the
+    ledger's `totalsByCurrency`, read when asked. The lines reach the ledger through one more filter on
+    `listLedger` (`statementId`), so the CSV and the totals are the pay run's own code, not a second copy.
+  - **One live statement per payable is a trigger, not a route check**, and a withdrawn statement frees them: a
+    correction is a withdrawal and a new statement, never an edit. The moves and who makes them are
+    `statementMove`, which the SPA also asks, so a button on screen is a move the server allows.
+  - **The export reuses an audit action rather than widen one.** A statement's CSV is logged as
+    `payables.exported` with the statement as the subject, which avoided an `audit_event` rebuild for a new action.
+  - Verified: the moves (5 tests), the repository (10, the triggers among them), the routes through Fastify's
+    `inject` (issue, list, read, withdraw, CSV with its audit row, confirm, dispute, and the 404 for another vendor,
+    a stranger and the owner's own side), the isolation probes for every new route, the screens' wording (5) and
+    the flow in a browser (`e2e/statements.spec.ts`: issue, the vendor's dispute with a note, the withdrawal). Not
+    verified: the printed page on paper (the print styles were not looked at in a print preview), and a screen
+    reader.
 
 ### Epic 14 — Tenancy (spec'd 2026-10-23, not started)
 

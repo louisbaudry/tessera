@@ -31,6 +31,8 @@ export function screenAllowed(screen: Route['screen'], viewer: Viewer): boolean 
     case 'tms':
     case 'vendors':
     case 'payables':
+    case 'statements':
+    case 'statement':
     case 'offer':
       return viewer.role === 'owner';
     case 'staff':

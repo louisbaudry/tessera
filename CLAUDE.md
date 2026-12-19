@@ -589,6 +589,14 @@ Epic 9 (`planning/vendor-spec.md`): `vendor-core` is the headless domain
   never converted**, and an incomplete payable is listed with its flag, never
   hidden. The CSV (`ledgerCsv`) neutralises formula-injection cells, writes money
   from integer micros, and logs `payables.exported` with a count and a digest.
+- **A payable statement is a frozen list of payables, never an amount or an invoice** (issue #158,
+  `db/vendor/statements.ts`, `.ctv` v15): its lines are assignment ids, immutable by trigger, and a
+  payable is on one live statement at most (a trigger, not a route). Its state is the latest event in
+  `payable_statement_event` (append-only, actor required): the vendor confirms or disputes (with a
+  note), the owner withdraws an issued or disputed one, and a correction is a withdrawal and a new
+  statement. `statementMove` (`vendor-core`) is the one check, and the SPA asks it too. Its CSV is the
+  ledger's, logged as `payables.exported` with the statement as subject. Self-billing and an e-invoice
+  are not built.
 - **An owner's invitation makes a vendor account** (backlog #111,
   `db/platform/invitations.ts`, `server/src/invitations.ts`): a one-time link,
   stored only as its hash, **shown to the owner and never mailed**, whose state is
@@ -1289,7 +1297,7 @@ or state library until a screen needs one. Three things to keep true:
 - **Logic worth testing is a `.ts` module, not a component.** The root
   vitest config runs `*.test.ts` in node; `route.ts`, `pieces.ts`,
   `gutter.ts`, `layout.ts` and the editor's `target-doc.ts`, `tags.ts`,
-  `tag-label.ts`, `save-queue.ts`, `drafts.ts`, `tm-order.ts`, `qa-panel.ts`, `filter.ts`, `glossary-panel.ts`, `payables.ts`, `resources.ts`, `stale-scan.ts`, `vendor-record.ts`, `webhooks.ts`, `staff.ts`, `commands.ts`, `add-term.ts`, `concordance.ts`, `find-replace.ts`, `shortcuts.ts`, `shortcut-settings.ts`, `qa-mode.ts`, `focus-trap.ts`, `grid-entry.ts`, `screen-access.ts`, `announce.ts`, `suggestions.ts`, `reading-view.ts`, `margins-view.ts` and `offer-view.ts` are pure and tested there. A
+  `tag-label.ts`, `save-queue.ts`, `drafts.ts`, `tm-order.ts`, `qa-panel.ts`, `filter.ts`, `glossary-panel.ts`, `payables.ts`, `resources.ts`, `stale-scan.ts`, `vendor-record.ts`, `webhooks.ts`, `staff.ts`, `commands.ts`, `add-term.ts`, `concordance.ts`, `find-replace.ts`, `shortcuts.ts`, `shortcut-settings.ts`, `qa-mode.ts`, `focus-trap.ts`, `grid-entry.ts`, `screen-access.ts`, `announce.ts`, `suggestions.ts`, `reading-view.ts`, `margins-view.ts`, `offer-view.ts` and `statements-view.ts` are pure and tested there. A
   component holds rendering and nothing that needs a DOM to prove.
 - **The editor's keys are bindings, not literals** (issue #193, `web/src/shortcuts.ts`, `loadShortcuts`
   in `prefs.ts`). `Grid.tsx` resolves a key press through one listener (`resolveKey`) and

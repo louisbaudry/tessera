@@ -281,6 +281,8 @@ export interface LedgerFilter {
   readonly from?: string;
   readonly to?: string;
   readonly status?: PaymentStatus;
+  /** The payables one statement lists (issue #158): the ledger read through its frozen lines. */
+  readonly statementId?: number;
 }
 
 /** A ledger row with the ids a route needs to name the vendor and the job. */
@@ -339,12 +341,15 @@ export function listLedger(
         WHERE (@vendor IS NULL OR a.vendor_id = @vendor)
           AND (@from IS NULL OR substr(p.locked_at, 1, 10) >= @from)
           AND (@to IS NULL OR substr(p.locked_at, 1, 10) <= @to)
+          AND (@statement IS NULL OR p.assignment_id IN
+                (SELECT l.assignment_id FROM payable_statement_line l WHERE l.statement_id = @statement))
         ORDER BY p.locked_at DESC, p.assignment_id DESC`,
     )
     .all({
       vendor: filter.vendorId ?? null,
       from: from ?? null,
       to: to ?? null,
+      statement: filter.statementId ?? null,
     }) as LedgerSqlRow[];
   return rows
     .map((r): LedgerEntry => {
@@ -374,13 +379,19 @@ export function listLedger(
  */
 export function recordLedgerExport(
   db: Database.Database,
-  options: { readonly rows: number; readonly sha256: string; readonly actor: AuditActor },
+  options: {
+    readonly rows: number;
+    readonly sha256: string;
+    readonly actor: AuditActor;
+    /** The statement the rows are, when the CSV is one statement's (issue #158). */
+    readonly statementId?: number;
+  },
 ): void {
   appendAuditEvent(db, {
     actor: options.actor,
     action: 'payables.exported',
-    subjectType: 'payables',
-    subjectId: null,
+    subjectType: options.statementId === undefined ? 'payables' : 'payable_statement',
+    subjectId: options.statementId === undefined ? null : String(options.statementId),
     detail: { rows: options.rows, sha256: options.sha256 },
   });
 }
