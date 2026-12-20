@@ -11,7 +11,10 @@
  * the text; a key the browser, the OS or ProseMirror owns is refused; and two
  * actions cannot share a key. Stored bindings that fail any rule fall back to
  * the defaults as a whole, never partly: a half-read set would bind a key the
- * person did not choose.
+ * person did not choose. An action the stored set does not name at all was
+ * added after it was saved (`revise`, issue #171), so it takes its default and
+ * the person's own keys stay; only if that default collides with one of them
+ * does the set fall back.
  */
 
 /** A physical key, as `KeyboardEvent.code` names it. */
@@ -46,6 +49,7 @@ export const SHORTCUT_ACTIONS = [
   'addTerm',
   'concordance',
   'findReplace',
+  'revise',
 ] as const;
 export type ShortcutAction = (typeof SHORTCUT_ACTIONS)[number];
 
@@ -63,6 +67,7 @@ export const SHORTCUT_TITLES: Readonly<Record<ShortcutAction, string>> = {
   addTerm: 'Add a term',
   concordance: 'Concordance search',
   findReplace: 'Find and replace',
+  revise: 'Mark the segment revised',
 };
 
 /** The keys the editor uses today, so nothing changes until a person changes it. */
@@ -79,6 +84,7 @@ export const DEFAULT_BINDINGS: Readonly<Record<ShortcutAction, Combo>> = {
   addTerm: { ctrl: true, shift: true, alt: false, meta: false, code: 'KeyD' },
   concordance: { ctrl: true, shift: true, alt: false, meta: false, code: 'KeyL' },
   findReplace: { ctrl: true, shift: true, alt: false, meta: false, code: 'KeyH' },
+  revise: { ctrl: true, shift: true, alt: false, meta: false, code: 'Enter' },
 };
 
 /**
@@ -357,6 +363,10 @@ export function parseBindings(text: string | null): {
   const candidate = {} as Record<ShortcutAction, Combo>;
   for (const action of SHORTCUT_ACTIONS) {
     const value = (raw as Record<string, unknown>)[action];
+    if (value === undefined && !Object.hasOwn(raw, action)) {
+      candidate[action] = DEFAULT_BINDINGS[action];
+      continue;
+    }
     if (!isCombo(value)) return { bindings: resetBindings(), fellBack: true };
     candidate[action] = value;
   }

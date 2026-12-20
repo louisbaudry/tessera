@@ -4841,6 +4841,26 @@ rest of that range:
   defaults. Verified with a throwaway test whose hook waits 11 s: under `CI=1` it timed out before the change and
   passes after, and without `CI` it still times out. The failing hooks themselves were not reproduced (a loaded
   runner is not something this container can make).
+- **Issue #171 · ~~Segment revision step~~ · DONE — `core/model/revision.ts`, `db/project/revisions.ts`, `web/src/revision.ts`**
+  (2026-12-20; `v1-spec.md` §7.12.) Louis chose TypeScript and the revision step alone: the bilingual export (#448),
+  error scoring (#449) and a reviser on a grant (#447) are cards of their own. A second person marks a confirmed
+  segment revised; the mark is the segment's version at marking (`segment_revision`, project v27), never a status,
+  so any later write makes it lapse without a single write path changing, and no reader of `SEGMENT_STATUSES` (the
+  export, the memory, QA, a vendor's progress) learns a new value. `isRevised` is the one definition, asked by the
+  server and the SPA. Marking logs `segment.revised` and taking it back `segment.revision_withdrawn`; `revise` is a
+  new project action that `assigned_translator` does not hold, so revising is the tenant's staff's for now. Two
+  things it taught: the word is "revision", because `GLOSSARY.md` already fixed it (ISO 17100's word) and kept
+  "review" for an assignment's `reviewed`, so the first draft, written as "review", was renamed before it was
+  committed; and the editor's key had to commit the open text before marking, since a mark on the version before
+  the commit would lapse at once. The PR's automated review found two more, both fixed before merge: a new
+  shortcut action made every stored set that lacked it fall back to the defaults (a person's own keys lost on
+  upgrade), so an action a set does not name now takes its default; and the save queue's `whenIdle` resolves after
+  a failed write too, so marking could put the reviser's name on the older stored text, so the mark now asks
+  `landed` first. Verified: unit tests for the mark, its lapse and the cascade on a deleted segment,
+  the route as owner and as a grantee (a 403 on both methods, the badges still visible), the SPA's filter, count
+  and advance, and `e2e/revision.spec.ts` (marks from the cursor and the open editor, a reload, a refusal said
+  aloud, an edit dropping the mark; seen to fail with the badge logic broken). Not verified: a screen reader, and
+  nothing here makes a tenant ISO 17100 conformant.
 
 ### Epic 14 — Tenancy (spec'd 2026-10-23, not started)
 

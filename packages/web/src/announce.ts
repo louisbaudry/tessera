@@ -78,3 +78,17 @@ export function failedAnnouncement(
 ): string {
   return `${named(position)}: ${message}`;
 }
+
+/**
+ * A revision mark given or taken back (issue #171, `v1-spec.md` §7.12): "Segment 12
+ * revised." or "Segment 12 is no longer revised.", said like a confirmation, since the
+ * badge that changed is the same one.
+ */
+export function revisionAnnouncement(
+  position: number | undefined,
+  revised: boolean,
+): string {
+  return revised
+    ? `${named(position)} revised.`
+    : `${named(position)} is no longer revised.`;
+}

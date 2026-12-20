@@ -1215,6 +1215,12 @@ log, never translation data) and the storage volume, with `core` and
   (§2.4) again. `countSegments` is the model: when a route needs
   something `db` lacks, add it to `db`, where the CLI and the editor
   reach it too.
+- **A revision mark is a version, never a status** (issue #171, `v1-spec.md` §7.12,
+  `db/project/revisions.ts`). `segment_revision` holds the segment's `updated_at` at marking, and
+  `isRevised` (`core/model/revision.ts`, the one definition) is true only while that is still the
+  segment's version and it is confirmed and unlocked, so any write makes it lapse and no write path
+  clears it. Only a confirmed segment is marked, under the `revise` action, which a grant does not
+  hold; nothing gates on a mark.
 - **What a segment edit means is `db`'s** (`editSegmentTarget`,
   `v1-spec.md` §7.2): hidden tags carried, status and origin derived, a
   visible no-change written as nothing, a stale version refused, QA
@@ -1297,13 +1303,14 @@ or state library until a screen needs one. Three things to keep true:
 - **Logic worth testing is a `.ts` module, not a component.** The root
   vitest config runs `*.test.ts` in node; `route.ts`, `pieces.ts`,
   `gutter.ts`, `layout.ts` and the editor's `target-doc.ts`, `tags.ts`,
-  `tag-label.ts`, `save-queue.ts`, `drafts.ts`, `tm-order.ts`, `qa-panel.ts`, `filter.ts`, `glossary-panel.ts`, `payables.ts`, `resources.ts`, `stale-scan.ts`, `vendor-record.ts`, `webhooks.ts`, `staff.ts`, `commands.ts`, `add-term.ts`, `concordance.ts`, `find-replace.ts`, `shortcuts.ts`, `shortcut-settings.ts`, `qa-mode.ts`, `focus-trap.ts`, `grid-entry.ts`, `screen-access.ts`, `announce.ts`, `suggestions.ts`, `reading-view.ts`, `margins-view.ts`, `offer-view.ts` and `statements-view.ts` are pure and tested there. A
+  `tag-label.ts`, `save-queue.ts`, `drafts.ts`, `tm-order.ts`, `qa-panel.ts`, `filter.ts`, `glossary-panel.ts`, `payables.ts`, `resources.ts`, `stale-scan.ts`, `vendor-record.ts`, `webhooks.ts`, `staff.ts`, `commands.ts`, `add-term.ts`, `concordance.ts`, `find-replace.ts`, `shortcuts.ts`, `shortcut-settings.ts`, `qa-mode.ts`, `focus-trap.ts`, `grid-entry.ts`, `screen-access.ts`, `announce.ts`, `suggestions.ts`, `reading-view.ts`, `margins-view.ts`, `offer-view.ts`, `statements-view.ts` and `revision.ts` are pure and tested there. A
   component holds rendering and nothing that needs a DOM to prove.
 - **The editor's keys are bindings, not literals** (issue #193, `web/src/shortcuts.ts`, `loadShortcuts`
   in `prefs.ts`). `Grid.tsx` resolves a key press through one listener (`resolveKey`) and
   `TargetEditor.tsx` builds its keymap from the same set (`pmKeyName`); a new editor key is an entry
   in `SHORTCUT_ACTIONS` with a default, never a `e.code === …` in a component. A stored set that
-  breaks any rule falls back to the defaults as a whole. Undo, redo and the browser's own keys are
+  breaks any rule falls back to the defaults as a whole; an action it does not name (added after
+  it was saved) takes its default, so a new action never resets anyone's keys. Undo, redo and the browser's own keys are
   reserved (Meta counts as Ctrl). The Account screen lists and changes them (`ShortcutSettings.tsx`, rules and key capture in `shortcut-settings.ts`), kept in this browser only and read when a file opens.
 - **The editor was audited for accessibility once, by script, and that is all** (issue #193,
   `planning/accessibility-audit.md`; the other staff screens the same day, issue #392): no screen reader,

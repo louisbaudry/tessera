@@ -229,6 +229,7 @@ their `*_by` columns have always been free text; writers pass the
 | `project.pretranslate` | project | `{ tm_refs, counts }` — batch parent |
 | `project.exported` | file | `{ sha256 }` of the DOCX produced — what exactly was delivered |
 | `project.setting_changed` | project | `{ key, from, to }` — QA switches, AI opt-out, TM/glossary refs |
+| `segment.revised` / `segment.revision_withdrawn` | segment | `{ version }` / — — a second person's revision mark given at that version, or taken back (issue #171, `v1-spec.md` §7.12) |
 | `qa.dismissed` / `qa.reinstated` | segment | `{ rule }` — a finding set aside, or counted again (backlog #33, `v1-spec.md` §7.6) |
 | `draft.purged` | project | `{ engine, count, reason }` — unaccepted engine suggestions deleted on a withdrawn consent (backlog #137, `translation-engine-spec.md` D15) |
 | `ai.requested` | segment | §4 |

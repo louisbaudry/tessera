@@ -40,16 +40,22 @@ import {
   originBadge,
   qaMarks,
   replaceIssues,
+  REVISED_BADGE,
   STATUS_BADGE,
   statusOf,
   type QaMark,
 } from './gutter.js';
 import { AddTermDialog } from './AddTermDialog.js';
-import { failedAnnouncement, savedAnnouncement } from './announce.js';
+import {
+  failedAnnouncement,
+  revisionAnnouncement,
+  savedAnnouncement,
+} from './announce.js';
 import { ConcordanceDialog } from './ConcordanceDialog.js';
 import { FindReplaceDialog } from './FindReplaceDialog.js';
 import { draftFromSelection, type TermDraft, type TermSide } from './add-term.js';
 import { nextUnconfirmed } from './advance.js';
+import { markVersions, nextUnrevised, revisedIds } from './revision.js';
 import { nextMarked } from './commands.js';
 import { isCursorKey, moveCursor, segmentToOpen } from './grid-entry.js';
 import { formatCombo, resolveKey } from './shortcuts.js';
@@ -219,18 +225,25 @@ function SegmentGrid({
   >();
   const [dismissing, setDismissing] = useState<ReadonlySet<string>>(new Set());
   const marks = useMemo(() => qaMarks(issues), [issues]);
+  // The stored revision marks (issue #171, §7.12), and the segments they hold for now: a
+  // mark is a version, so an edit here drops the badge with no request.
+  const [revisionMarks, setRevisionMarks] = useState(() => markVersions(file.revisions));
+  const revised = useMemo(
+    () => revisedIds(segments, revisionMarks),
+    [segments, revisionMarks],
+  );
   const positions = useMemo(() => new Map(segments.map((s, i) => [s.id, i])), [segments]);
   const scrollRef = useRef<HTMLDivElement>(null);
   const filterRef = useRef<HTMLInputElement>(null);
   const [filter, setFilter] = useState<SegmentFilter>(NO_FILTER);
   // The rows on screen: the filter's, in document order, the open one kept.
   const shown = useMemo(
-    () => visibleSegments(segments, marks, filter, activeId),
-    [segments, marks, filter, activeId],
+    () => visibleSegments(segments, marks, filter, activeId, revised),
+    [segments, marks, filter, activeId, revised],
   );
   const done = useMemo(
-    () => progress(segments, detail.project.srcLang),
-    [segments, detail.project.srcLang],
+    () => progress(segments, detail.project.srcLang, revised),
+    [segments, detail.project.srcLang, revised],
   );
 
   const activeIndex = useMemo(
@@ -606,6 +619,77 @@ function SegmentGrid({
   useEffect(() => {
     activeNow.current = activeId;
   });
+  // A revision mark given or taken back (issue #171, §7.12): after every write of the
+  // segment already asked for, over the version the last one returned, so a reviser who
+  // confirms and then marks is not refused as stale. Marking moves on at once to the next
+  // confirmed segment not yet revised, as confirm-and-advance does; the answer, or a
+  // refusal said on the page, follows. Only the tenant's staff may (`revise`): the key and
+  // the commands are not offered on a grant.
+  const revisedNow = useRef(revised);
+  useEffect(() => {
+    revisedNow.current = revised;
+  });
+  const cursorNow = useRef(cursorId);
+  useEffect(() => {
+    cursorNow.current = cursorId;
+  });
+  const setRevised = useCallback(
+    async (segmentId: number, mark: boolean) => {
+      try {
+        await queue.whenIdle([segmentId]);
+        // A write that failed leaves the stored text older than the one on screen;
+        // marking it would put the reviser's name on text they did not read.
+        if (!queue.landed(segmentId)) throw new Error('the text was not saved');
+        const { token: bearer, project: name } = session.current;
+        const answer = await api.revise(bearer, name, segmentId, {
+          revised: mark,
+          baseUpdatedAt: queue.version(segmentId),
+        });
+        setRevisionMarks((all) => {
+          const next = new Map(all);
+          if (answer.revised) next.set(segmentId, answer.segment.updatedAt);
+          else next.delete(segmentId);
+          return next;
+        });
+        if (answer.changed)
+          say('status', revisionAnnouncement(numberOf(segmentId), mark));
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 401) {
+          session.current.signOut();
+          return;
+        }
+        const message = `Not ${mark ? 'revised' : 'unmarked'}: ${
+          err instanceof Error ? err.message : String(err)
+        }`;
+        setNote(message);
+        say('alert', failedAnnouncement(numberOf(segmentId), message));
+      }
+    },
+    [queue],
+  );
+  const reviseAndAdvance = useCallback(
+    (segmentId: number) => {
+      void setRevised(segmentId, true);
+      const all = shownNow.current;
+      const to = nextUnrevised(
+        all,
+        new Set(revisedNow.current).add(segmentId),
+        all.findIndex((s) => s.id === segmentId),
+      );
+      const open = activeNow.current !== null;
+      if (to === null) {
+        if (open) setActiveId(null);
+        return;
+      }
+      if (open) activate(all[to]!.id);
+      else {
+        setCursorId(all[to]!.id);
+        rowFocusOwed.current = true;
+      }
+      virtualizer.scrollToIndex(to, { align: 'auto' });
+    },
+    [setRevised, activate, virtualizer],
+  );
   const busy = useRef(false);
   const restructure = useCallback(
     async (kind: 'split' | 'merge') => {
@@ -808,13 +892,21 @@ function SegmentGrid({
           e.preventDefault();
           setReplacing(true);
           return;
+        case 'revise': {
+          // The open editor marks its own segment (it sends its text first); here, the row
+          // under the cursor.
+          if (foreign || activeNow.current !== null || cursorNow.current === null) return;
+          e.preventDefault();
+          reviseAndAdvance(cursorNow.current);
+          return;
+        }
         default:
           return;
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [bindings, restructure, foreign, openAddTerm, openConcordance]);
+  }, [bindings, restructure, foreign, openAddTerm, openConcordance, reviseAndAdvance]);
   const commands = useMemo<PaletteCommand[]>(() => {
     const from = () => segmentsNow.current.findIndex((s) => s.id === activeNow.current);
     const goTo = (index: number | null, none: string) => {
@@ -881,6 +973,37 @@ function SegmentGrid({
       ...(foreign
         ? []
         : [
+            {
+              id: 'revise',
+              title: 'Mark the segment revised',
+              keywords: 'revise revision second reading check',
+              hint: formatCombo(bindings.revise),
+              run: () => {
+                const id = activeNow.current ?? cursorNow.current;
+                if (id === null) setNote('Open a segment, or move to one, to revise it.');
+                else reviseAndAdvance(id);
+              },
+            },
+            {
+              id: 'unrevise',
+              title: 'Take back the revision mark',
+              keywords: 'unmark revise revision',
+              run: () => {
+                const id = activeNow.current ?? cursorNow.current;
+                if (id === null) setNote('Open a segment, or move to one, to unmark it.');
+                else void setRevised(id, false);
+              },
+            },
+            {
+              id: 'next-unrevised',
+              title: 'Go to next confirmed segment not revised',
+              keywords: 'revise revision todo next',
+              run: () =>
+                goTo(
+                  nextUnrevised(segmentsNow.current, revisedNow.current, from()),
+                  'No confirmed segment left to revise below.',
+                ),
+            },
             {
               id: 'add-term',
               title: 'Add a term to the glossary',
@@ -951,6 +1074,8 @@ function SegmentGrid({
     qaOpen,
     glossaryOpen,
     resourcesOpen,
+    reviseAndAdvance,
+    setRevised,
   ]);
   // A dismissal waits for the segment's writes already asked for: their
   // answers carry its findings as QA left them, and one landing after the
@@ -1004,6 +1129,12 @@ function SegmentGrid({
               {done.segments.confirmed.toLocaleString()} /{' '}
               {done.segments.total.toLocaleString()} segments
             </span>
+            {done.segments.revised > 0 && (
+              <span title="Confirmed segments a second person has revised (issue #171)">
+                {' · '}
+                {done.segments.revised.toLocaleString()} revised
+              </span>
+            )}
             {' · '}
             {done.words ? (
               <span title="Confirmed words, of the file's words (each text box once)">
@@ -1159,6 +1290,7 @@ function SegmentGrid({
                       project={project}
                       position={positions.get(segment.id)! + 1}
                       mark={marks.get(segment.id)}
+                      revised={revised.has(segment.id)}
                       active={segment.id === activeId}
                       cursor={activeId === null && segment.id === cursorId}
                       clickAt={segment.id === activeId ? clickAt : undefined}
@@ -1175,6 +1307,7 @@ function SegmentGrid({
                       accepted={accepted?.id === segment.id ? accepted : undefined}
                       onAccept={acceptSuggestion}
                       onConfirm={confirmAndAdvance}
+                      onRevise={foreign ? undefined : reviseAndAdvance}
                       registerPageHide={pageHide.register}
                     />
                   </div>
@@ -1274,6 +1407,7 @@ const SegmentRow = memo(function SegmentRow({
   project,
   position,
   mark,
+  revised,
   active,
   cursor,
   clickAt,
@@ -1288,12 +1422,15 @@ const SegmentRow = memo(function SegmentRow({
   accepted,
   onAccept,
   onConfirm,
+  onRevise,
   registerPageHide,
 }: {
   segment: Segment;
   project: string;
   position: number;
   mark: QaMark | undefined;
+  /** A second person's mark holds on this segment (issue #171, §7.12). */
+  revised: boolean;
   active: boolean;
   /** The row cursor is on this row (no segment is open). */
   cursor: boolean;
@@ -1311,6 +1448,8 @@ const SegmentRow = memo(function SegmentRow({
   accepted: { readonly tokens: readonly Token[] } | undefined;
   onAccept: (segmentId: number) => void;
   onConfirm: (segmentId: number) => void;
+  /** Marks the segment revised and moves on; absent where the session may not revise. */
+  onRevise: ((segmentId: number) => void) | undefined;
   registerPageHide: (leaveNow: () => void) => () => void;
 }) {
   const groups = useMemo(
@@ -1318,12 +1457,13 @@ const SegmentRow = memo(function SegmentRow({
     [segment.sourceTokens, segment.formatTable],
   );
   const status = statusOf(segment);
-  const badge = STATUS_BADGE[status];
+  const badge = revised ? REVISED_BADGE : STATUS_BADGE[status];
   const origin = originBadge(segment.origin);
   const editable = status !== 'locked';
   const classes = ['row', `status-${status}`];
   if (active) classes.push('active');
   if (cursor) classes.push('cursor');
+  if (revised) classes.push('revised');
   if (unsaved !== undefined) classes.push('unsaved');
   return (
     <div
@@ -1402,6 +1542,7 @@ const SegmentRow = memo(function SegmentRow({
             accepted={accepted}
             onAccept={onAccept}
             onConfirm={onConfirm}
+            onRevise={onRevise}
             registerPageHide={registerPageHide}
           />
         ) : (

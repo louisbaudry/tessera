@@ -125,13 +125,39 @@ describe('progress', () => {
       'en-US',
     );
     expect(p).toEqual({
-      segments: { confirmed: 2, total: 3 },
+      segments: { confirmed: 2, revised: 0, total: 3 },
       words: { confirmed: 3, total: 5 },
     });
   });
 
   it('has no word count for a language that does not space its words', () => {
     const p = progress([seg({ status: 'confirmed' })], 'ja');
-    expect(p).toEqual({ segments: { confirmed: 1, total: 1 }, words: null });
+    expect(p).toEqual({ segments: { confirmed: 1, revised: 0, total: 1 }, words: null });
+  });
+});
+
+describe('the revision filter and count (issue #171, §7.12)', () => {
+  const confirmed = () => seg({ status: 'confirmed' });
+
+  it('shows revised segments, or the confirmed ones still to revise', () => {
+    const done = confirmed();
+    const todo = confirmed();
+    const draft = seg({ status: 'draft' });
+    const revised = new Set([done.id]);
+    const all = [done, todo, draft];
+    const marks = new Map<number, QaMark>();
+    expect(
+      visibleSegments(all, marks, f({ revision: 'revised' }), null, revised),
+    ).toEqual([done]);
+    expect(
+      visibleSegments(all, marks, f({ revision: 'to_revise' }), null, revised),
+    ).toEqual([todo]);
+    expect(isFiltering(f({ revision: 'to_revise' }))).toBe(true);
+  });
+
+  it('counts the revised among the confirmed', () => {
+    const done = confirmed();
+    const p = progress([done, confirmed(), seg()], 'en', new Set([done.id]));
+    expect(p.segments).toEqual({ confirmed: 2, revised: 1, total: 3 });
   });
 });

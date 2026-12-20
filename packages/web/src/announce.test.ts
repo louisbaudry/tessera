@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 
-import { failedAnnouncement, savedAnnouncement, type AnsweredWrite } from './announce.js';
+import {
+  failedAnnouncement,
+  revisionAnnouncement,
+  savedAnnouncement,
+  type AnsweredWrite,
+} from './announce.js';
 
 const write = (over: Partial<AnsweredWrite>): AnsweredWrite => ({
   position: 12,
@@ -110,5 +115,13 @@ describe('failedAnnouncement', () => {
     expect(failedAnnouncement(undefined, 'Not saved: offline')).toBe(
       'A segment: Not saved: offline',
     );
+  });
+});
+
+describe('revisionAnnouncement', () => {
+  it('says a mark given or taken back, naming the segment', () => {
+    expect(revisionAnnouncement(12, true)).toBe('Segment 12 revised.');
+    expect(revisionAnnouncement(12, false)).toBe('Segment 12 is no longer revised.');
+    expect(revisionAnnouncement(undefined, true)).toBe('A segment revised.');
   });
 });

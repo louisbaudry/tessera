@@ -68,6 +68,10 @@ import {
   createTm,
   deleteAccountSession,
   confirmEditedSegment,
+  listFileRevisions,
+  markRevised,
+  RevisionError,
+  withdrawRevision,
   dismissQaIssue,
   ConfirmError,
   editSegmentTarget,
@@ -950,7 +954,13 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
         if (!file) {
           return reply.code(404).send({ error: `no file #${req.params.fileId}` });
         }
-        return { file, segments: listSegments(db, fileId) };
+        // The revision marks beside the segments (issue #171, §7.12): the page asks
+        // `isRevised` of each, so its own edit drops a badge without asking here.
+        return {
+          file,
+          segments: listSegments(db, fileId),
+          revisions: listFileRevisions(db, fileId),
+        };
       } finally {
         db.close();
       }
@@ -1136,6 +1146,55 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
       db.close();
     }
   });
+
+  // A second person's mark on a confirmed segment, given or taken back (issue #171,
+  // v1-spec.md §7.12): `markRevised`/`withdrawRevision` with the session's actor, over the
+  // version the page saw. `revise` is the tenant's staff's alone: a grant's translator does
+  // not hold it. What a mark means (confirmed only, lapses on a later write) is db's.
+  for (const method of ['POST', 'DELETE'] as const) {
+    app.route<{
+      Params: { name: string; segmentId: string };
+      Body: { baseUpdatedAt?: unknown };
+    }>({
+      method,
+      url: '/api/projects/:name/segments/:segmentId/revision',
+      handler: async (req, reply) => {
+        const opened = openProject(req, reply, req.params.name, 'revise');
+        if (!opened) return reply;
+        const { db } = opened;
+        try {
+          const id = Number(req.params.segmentId);
+          if (!Number.isInteger(id) || !getSegment(db, id)) {
+            return reply.code(404).send({ error: `no segment #${req.params.segmentId}` });
+          }
+          const body = req.body ?? {};
+          if (typeof body !== 'object' || Array.isArray(body)) {
+            return reply.code(400).send({ error: 'the body must be a JSON object' });
+          }
+          const { baseUpdatedAt } = body;
+          if (baseUpdatedAt !== undefined && typeof baseUpdatedAt !== 'string') {
+            return reply.code(400).send({ error: 'baseUpdatedAt must be a string' });
+          }
+          const options = { actor: sessionActor(req), baseUpdatedAt };
+          try {
+            return method === 'POST'
+              ? markRevised(db, id, options)
+              : withdrawRevision(db, id, options);
+          } catch (err) {
+            if (err instanceof TargetConflictError) {
+              return reply.code(409).send({ error: err.message, segment: err.current });
+            }
+            if (err instanceof RevisionError) {
+              return reply.code(409).send({ error: err.message });
+            }
+            throw err;
+          }
+        } finally {
+          db.close();
+        }
+      },
+    });
+  }
 
   // A finding set aside, or counted again (backlog #33, spec §6.4):
   // `dismissQaIssue`/`reinstateQaIssue` with the session's actor, so the

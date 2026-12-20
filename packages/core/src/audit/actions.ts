@@ -36,6 +36,8 @@ export const PROJECT_AUDIT_ACTIONS = [
   'project.replaced',
   'reference.added',
   'reference.removed',
+  'segment.revised',
+  'segment.revision_withdrawn',
 ] as const;
 
 export const PLATFORM_AUDIT_ACTIONS = [
@@ -265,6 +267,14 @@ export interface AuditDetail {
     readonly size: number;
     readonly sha256: string;
   };
+  /**
+   * A confirmed segment marked revised (issue #171, `v1-spec.md` §7.12). Subject: the
+   * segment. The version is the segment's `updated_at` the mark holds for; the text is
+   * already in the log as the `segment.target_set` that made that version.
+   */
+  'segment.revised': { readonly version: string };
+  /** A revision mark taken back; the row is gone, this is the trace. */
+  'segment.revision_withdrawn': null;
   /** A unit tombstoned in one of the project's memories (`v1-spec.md` §6.1c). */
   'tm.unit_retired': {
     readonly tm_ref: number;

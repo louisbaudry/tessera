@@ -110,6 +110,12 @@ interface TargetEditorProps {
    */
   readonly onConfirm: (segmentId: number) => void;
   /**
+   * `Ctrl+Shift+Enter` unless changed, after the editor has sent any change: mark this
+   * segment revised and go on (issue #171, §7.12). Absent where the session may not
+   * revise, and then the key does nothing.
+   */
+  readonly onRevise?: (segmentId: number) => void;
+  /**
    * Hands the grid this editor's leave for the page going away (urgent),
    * and returns its release. The grid's one `pagehide` listener calls it
    * before sending the writes still waiting (`createPageHide`), so this
@@ -145,6 +151,7 @@ export function TargetEditor({
   accepted,
   onAccept,
   onConfirm,
+  onRevise,
   registerPageHide,
 }: TargetEditorProps) {
   // The segment as the editor opened it. A save replaces the grid's copy;
@@ -180,9 +187,9 @@ export function TargetEditor({
   // What was last sent, to tell a change from a click-through; null when
   // the next leave must send whatever is there.
   const committed = useRef<PmNode | null>(null);
-  const callbacks = useRef({ onCommit, onDraft, onLeave, onConfirm, onAccept });
+  const callbacks = useRef({ onCommit, onDraft, onLeave, onConfirm, onAccept, onRevise });
   useEffect(() => {
-    callbacks.current = { onCommit, onDraft, onLeave, onConfirm, onAccept };
+    callbacks.current = { onCommit, onDraft, onLeave, onConfirm, onAccept, onRevise };
   });
   // The draft on offer, and whether taking it is already on its way, for the key.
   const suggestionNow = useRef(suggestion);
@@ -202,6 +209,8 @@ export function TargetEditor({
   const acceptNow = useRef<() => boolean>(() => false);
   // Set with the editor below: send what changed, then confirm.
   const confirmNow = useRef<(editor: EditorView) => void>(() => undefined);
+  // Set with the editor below: send what changed, then mark the segment revised.
+  const reviseNow = useRef<(editor: EditorView) => void>(() => undefined);
 
   useEffect(() => {
     const visible = withoutHiddenTags(opened.targetTokens ?? [], opened.formatTable);
@@ -237,6 +246,13 @@ export function TargetEditor({
       // keystroke for nothing.
       [pmKeyName(keys.acceptDraft)]: () => acceptNow.current(),
       [pmKeyName(keys.confirm)]: confirmKey,
+      // Handled here, not by the grid's listener, so the text goes before the mark. A
+      // session that may not revise gets nothing from the key (`onRevise` absent).
+      [pmKeyName(keys.revise)]: (_state, _dispatch, editor) => {
+        if (!editor || !callbacks.current.onRevise) return false;
+        reviseNow.current(editor);
+        return true;
+      },
     };
     // Cmd on a Mac where confirm is bound to Ctrl, unless an action of its own has that key.
     const cmdConfirm = cmdAliasOf(keys, 'confirm');
@@ -294,6 +310,12 @@ export function TargetEditor({
       // Whatever changed goes first; the queue then confirms after it.
       commit(editor);
       callbacks.current.onConfirm(opened.id);
+    };
+    reviseNow.current = (editor) => {
+      // An edit goes first; the server then refuses the mark if it left the segment
+      // unconfirmed, and the grid says so.
+      commit(editor);
+      callbacks.current.onRevise?.(opened.id);
     };
 
     const clipboard = new SegmentClipboard(project, opened.id);

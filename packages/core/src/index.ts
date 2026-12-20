@@ -6,6 +6,7 @@ export * from './model/slug.js';
 export * from './net/host.js';
 export * from './model/segment.js';
 export * from './model/siblings.js';
+export * from './model/revision.js';
 export * from './model/file.js';
 export * from './model/csv.js';
 export * from './model/calendar.js';

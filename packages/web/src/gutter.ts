@@ -28,6 +28,12 @@ export const STATUS_BADGE: Readonly<Record<SegmentStatus, Badge>> = {
   locked: { text: '\u{1F512}', title: 'Locked' }, // 🔒
 };
 
+/**
+ * A confirmed segment a second person has revised (issue #171, §7.12): a double tick,
+ * named, since the glyph alone says nothing to a screen reader (audit N2).
+ */
+export const REVISED_BADGE: Badge = { text: '\u2713\u2713', title: 'Revised' };
+
 /** A segment locked by the filter keeps its status but is shown locked. */
 export function statusOf(segment: Pick<Segment, 'status' | 'locked'>): SegmentStatus {
   return segment.locked ? 'locked' : segment.status;
