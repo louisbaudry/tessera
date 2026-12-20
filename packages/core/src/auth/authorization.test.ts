@@ -16,6 +16,8 @@ describe('scopeAllows', () => {
     expect(scopeAllows('assigned_translator', 'read')).toBe(true);
     expect(scopeAllows('assigned_translator', 'edit')).toBe(true);
     expect(scopeAllows('assigned_translator', 'manage')).toBe(false);
+    // The translator on a grant does not revise their own job (issue #171).
+    expect(scopeAllows('assigned_translator', 'revise')).toBe(false);
   });
 
   it('answers for every scope and every action', () => {

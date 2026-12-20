@@ -342,9 +342,17 @@ export interface ProjectDetail {
   readonly files: readonly FileSummary[];
 }
 
+/** A revision mark as stored: the segment and the version it was given at (§7.12). */
+export interface RevisionMark {
+  readonly segmentId: number;
+  readonly version: string;
+}
+
 export interface FileSegments {
   readonly file: FileSummary;
   readonly segments: readonly Segment[];
+  /** Every stored mark, lapsed ones too: the page asks `isRevised` of each (issue #171). */
+  readonly revisions: readonly RevisionMark[];
 }
 
 /** Writes still on their way, which signing out waits for (`settled`). */
@@ -1225,6 +1233,29 @@ export const api = {
       method: 'POST',
       body,
     });
+    writes.add(write);
+    void write.catch(() => undefined).finally(() => writes.delete(write));
+    return write;
+  },
+  /**
+   * Marks a confirmed segment revised (`revised: true`) or takes the mark back, over
+   * the version the page last saw (issue #171, v1-spec.md §7.12). `changed` is false
+   * when it was already so.
+   */
+  revise: (
+    token: string,
+    name: string,
+    segmentId: number,
+    body: { revised: boolean; baseUpdatedAt: string | undefined },
+  ) => {
+    const write = call<{ segment: Segment; revised: boolean; changed: boolean }>(
+      projectUrl(name, `/segments/${segmentId}/revision`),
+      token,
+      {
+        method: body.revised ? 'POST' : 'DELETE',
+        body: { baseUpdatedAt: body.baseUpdatedAt },
+      },
+    );
     writes.add(write);
     void write.catch(() => undefined).finally(() => writes.delete(write));
     return write;

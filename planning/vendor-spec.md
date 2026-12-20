@@ -168,7 +168,9 @@ epic in this repo (QA engine, smart glossary, portal):
 
 - ~~Exact `project_authorization.scope` values~~ — decided in backlog `#45`,
   see the implementation note after this list: `assigned_translator` is
-  the only scope in v1, a reviewer/proofreader scope is Ring 1.
+  the only scope in v1, a reviewer/proofreader scope is Ring 1. The segment revision
+  step is built for the tenant's staff (issue #171, `v1-spec.md` §7.12); a reviser scope
+  on a grant is #447.
 - ~~Whether `vendor-server` is its own deployable service or a route module
   mounted into `@cat-tool/server`~~ — decided in backlog `#48`: routes on
   `@cat-tool/server`, see the §4 implementation note (#48) below.

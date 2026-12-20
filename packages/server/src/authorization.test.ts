@@ -137,6 +137,8 @@ describe('a project nobody granted', () => {
       ['GET', `${base}/files/${fileId}/qa-issues?${q}`],
       ['PUT', `${base}/segments/${segment.id}?${q}`],
       ['POST', `${base}/segments/${segment.id}/confirm?${q}`],
+      ['POST', `${base}/segments/${segment.id}/revision?${q}`],
+      ['DELETE', `${base}/segments/${segment.id}/revision?${q}`],
     ] as const;
     for (const [method, url] of probes) {
       const res = await app.inject({
@@ -189,6 +191,93 @@ describe('a project nobody granted', () => {
         `tenant=${tenant}`,
       ).toBe(404);
     }
+  });
+});
+
+describe('a revision mark (issue #171, v1-spec.md §7.12)', () => {
+  /** Saves and confirms `segment` as `token`, returning it as stored. */
+  async function confirmAs(token: string, segment: Segment, q = ''): Promise<Segment> {
+    const saved = await app.inject({
+      method: 'PUT',
+      url: `/api/projects/job/segments/${segment.id}${q}`,
+      headers: as(token),
+      payload: { targetTokens: [{ t: 'text', v: 'Ein Zieltext' }] },
+    });
+    expect(saved.statusCode, saved.body).toBe(200);
+    const confirmed = await app.inject({
+      method: 'POST',
+      url: `/api/projects/job/segments/${segment.id}/confirm${q}`,
+      headers: as(token),
+      payload: {},
+    });
+    expect(confirmed.statusCode, confirmed.body).toBe(200);
+    return (confirmed.json() as { segment: Segment }).segment;
+  }
+
+  it('is given and taken back by the owner over the version they saw, and listed with the segments', async () => {
+    const a = await login('alice');
+    const { fileId, segment } = await projectWithFile(a);
+    const revise = (method: 'POST' | 'DELETE', payload: Record<string, unknown>) =>
+      app.inject({
+        method,
+        url: `/api/projects/job/segments/${segment.id}/revision`,
+        headers: as(a),
+        payload,
+      });
+
+    // not confirmed yet: refused, and nothing listed
+    const early = await revise('POST', {});
+    expect(early.statusCode).toBe(409);
+    expect(early.json()).toEqual({ error: `segment ${segment.id} is not confirmed` });
+
+    const stored = await confirmAs(a, segment);
+    expect((await revise('POST', { baseUpdatedAt: 'stale' })).statusCode).toBe(409);
+    expect((await revise('POST', { baseUpdatedAt: 7 })).statusCode).toBe(400);
+    const marked = await revise('POST', { baseUpdatedAt: stored.updatedAt });
+    expect(marked.statusCode, marked.body).toBe(200);
+    expect(marked.json()).toMatchObject({ revised: true, changed: true });
+
+    const list = await get(a, `/api/projects/job/files/${fileId}/segments`);
+    expect((list.json() as { revisions: unknown }).revisions).toEqual([
+      { segmentId: segment.id, version: stored.updatedAt },
+    ]);
+
+    const unmarked = await revise('DELETE', { baseUpdatedAt: stored.updatedAt });
+    expect(unmarked.statusCode, unmarked.body).toBe(200);
+    expect(unmarked.json()).toMatchObject({ revised: false, changed: true });
+    const after = await get(a, `/api/projects/job/files/${fileId}/segments`);
+    expect((after.json() as { revisions: unknown }).revisions).toEqual([]);
+  });
+
+  it('is refused to an assigned translator, who still sees the marks', async () => {
+    const a = await login('alice');
+    const { fileId, segment } = await projectWithFile(a);
+    grant(bob.id);
+    const b = await login('bob');
+    const q = `?tenant=${tenantOf(config, alice).id}`;
+    const stored = await confirmAs(b, segment, q);
+
+    for (const method of ['POST', 'DELETE'] as const) {
+      const res = await app.inject({
+        method,
+        url: `/api/projects/job/segments/${segment.id}/revision${q}`,
+        headers: as(b),
+        payload: { baseUpdatedAt: stored.updatedAt },
+      });
+      expect(res.statusCode, `${method} ${res.body}`).toBe(403);
+    }
+    // the owner revises the grantee's work, and the grantee sees that it was
+    const marked = await app.inject({
+      method: 'POST',
+      url: `/api/projects/job/segments/${segment.id}/revision`,
+      headers: as(a),
+      payload: { baseUpdatedAt: stored.updatedAt },
+    });
+    expect(marked.statusCode, marked.body).toBe(200);
+    const seen = await get(b, `/api/projects/job/files/${fileId}/segments${q}`);
+    expect((seen.json() as { revisions: unknown }).revisions).toEqual([
+      { segmentId: segment.id, version: stored.updatedAt },
+    ]);
   });
 });
 

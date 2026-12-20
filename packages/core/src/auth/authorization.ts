@@ -63,14 +63,16 @@ export type ProjectScope = (typeof PROJECT_SCOPES)[number];
 /**
  * What a route asks for: `read` the project, its files, segments and QA
  * findings; `edit` them (save, confirm, split, merge, dismiss a finding);
- * `manage` everything else (settings, memories, glossaries, files, export,
- * pre-translate, delete).
+ * `revise` a confirmed segment, a second person's mark (issue #171,
+ * `v1-spec.md` §7.12); `manage` everything else (settings, memories,
+ * glossaries, files, export, pre-translate, delete).
  */
-export const PROJECT_ACTIONS = ['read', 'edit', 'manage'] as const;
+export const PROJECT_ACTIONS = ['read', 'edit', 'revise', 'manage'] as const;
 export type ProjectAction = (typeof PROJECT_ACTIONS)[number];
 
 /** A `Record` over the scope union, so a new scope fails typecheck until it says what it permits. */
 const PERMITTED: Readonly<Record<ProjectScope, readonly ProjectAction[]>> = {
+  // Not `revise`: the person who translated a job on a grant does not revise it (issue #171).
   assigned_translator: ['read', 'edit'],
 };
 

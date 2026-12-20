@@ -1,0 +1,58 @@
+/**
+ * The revision marks as the grid reads them (issue #171, `v1-spec.md` §7.12):
+ * which segments are revised now, and where marking one moves to. Whether a
+ * mark holds is `isRevised` (`@cat-tool/core/model`), the server's own rule,
+ * asked against the segment the page holds, so an edit made here drops the
+ * badge with no request. Pure, so it is tested in node.
+ */
+import type { Segment } from '@cat-tool/core';
+import { isRevised } from '@cat-tool/core/model';
+
+import type { RevisionMark } from './api.js';
+import { statusOf } from './gutter.js';
+
+/** The stored marks, by segment: the version each was given at. */
+export function markVersions(
+  marks: readonly RevisionMark[],
+): ReadonlyMap<number, string> {
+  return new Map(marks.map((m) => [m.segmentId, m.version]));
+}
+
+/**
+ * The segments revised now: those whose mark is their current version, confirmed
+ * and not locked.
+ *
+ * @param segments The segments as the page holds them.
+ * @param versions The stored marks (`markVersions`).
+ * @returns The ids of the revised ones.
+ */
+export function revisedIds(
+  segments: readonly Segment[],
+  versions: ReadonlyMap<number, string>,
+): ReadonlySet<number> {
+  const ids = new Set<number>();
+  for (const s of segments) if (isRevised(s, versions.get(s.id))) ids.add(s.id);
+  return ids;
+}
+
+/**
+ * Where marking a segment revised moves to: the next segment after `from` that is
+ * confirmed and not revised. Forward only and no wrap, as confirm-and-advance
+ * (`nextUnconfirmed`): a segment still to translate is not the reviser's yet.
+ *
+ * @param segments The segments in the order shown.
+ * @param revised The ids revised now, the one just marked included.
+ * @param from The index of the segment just marked (-1 to search from the start).
+ * @returns The index to move to, or null when there is none below.
+ */
+export function nextUnrevised(
+  segments: readonly Pick<Segment, 'id' | 'status' | 'locked'>[],
+  revised: ReadonlySet<number>,
+  from: number,
+): number | null {
+  for (let i = from + 1; i < segments.length; i++) {
+    const s = segments[i]!;
+    if (statusOf(s) === 'confirmed' && !revised.has(s.id)) return i;
+  }
+  return null;
+}

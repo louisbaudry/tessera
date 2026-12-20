@@ -221,6 +221,16 @@ const V20_AUDIT_ACTIONS = [
   'reference.removed',
 ] as const satisfies readonly ProjectAuditAction[];
 
+/**
+ * `audit_event.action` since v27: v20's list, and `segment.revised` and
+ * `segment.revision_withdrawn` (issue #171, `v1-spec.md` §7.12).
+ */
+const V27_AUDIT_ACTIONS = [
+  ...V20_AUDIT_ACTIONS,
+  'segment.revised',
+  'segment.revision_withdrawn',
+] as const satisfies readonly ProjectAuditAction[];
+
 const v1: Migration = {
   version: 1,
   description: 'initial project schema (v1-spec.md §4.1)',
@@ -857,6 +867,31 @@ const v26: Migration = {
 };
 
 /**
+ * v27 (issue #171, `v1-spec.md` §7.12): `segment_revision`, a second person's mark on a
+ * confirmed segment, at most one per segment. The mark is the segment's `updated_at` when it
+ * was given (`version`), never a status: a later write moves the segment's version and the
+ * mark lapses by itself (`isRevised`), so no write path has to clear it. A merge that
+ * deletes a segment deletes its mark (`ON DELETE CASCADE`, as `draft_suggestion`). Not a log:
+ * the log is `audit_event`, widened here with `segment.revised` and
+ * `segment.revision_withdrawn`.
+ */
+const v27: Migration = {
+  version: 27,
+  description:
+    'segment_revision, and audit_event widened with segment.revised and segment.revision_withdrawn (issue #171)',
+  up: (db) => {
+    db.exec(`
+      CREATE TABLE segment_revision (
+        segment_id  INTEGER PRIMARY KEY REFERENCES segment(id) ON DELETE CASCADE,
+        version     TEXT NOT NULL,
+        revised_at TEXT NOT NULL
+      );
+    `);
+    rebuildTable(db, 'audit_event', auditEventDdl(V27_AUDIT_ACTIONS));
+  },
+};
+
+/**
  * `origin` has no CHECK constraint: it is a deliberately open string
  * (`v1-spec.md` §4.3) so a future match kind — `tm_fuzzy_85`, `tm_ice` —
  * is just a new value, never a migration.
@@ -888,4 +923,5 @@ export const PROJECT_MIGRATIONS: readonly Migration[] = [
   v24,
   v25,
   v26,
+  v27,
 ];

@@ -16,6 +16,7 @@ export * from './lang.js';
 export * from './slug.js';
 export * from './segment.js';
 export * from './siblings.js';
+export * from './revision.js';
 export * from './file.js';
 export * from './csv.js';
 export * from './calendar.js';

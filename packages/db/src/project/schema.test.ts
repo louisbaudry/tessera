@@ -53,6 +53,7 @@ describe('openProjectDb', () => {
       'qa_untranslated_allowlist',
       'reference_file',
       'segment',
+      'segment_revision',
       'tm_ref',
     ]);
     db.close();

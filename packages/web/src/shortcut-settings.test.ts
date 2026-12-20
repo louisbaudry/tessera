@@ -20,7 +20,8 @@ const press = (code: string, mods: Partial<Record<string, boolean>> = {}) => ({
 describe('shortcutRows', () => {
   it('lists every action with its key as a person reads it', () => {
     const rows = shortcutRows(DEFAULT_BINDINGS);
-    expect(rows).toHaveLength(12);
+    expect(rows).toHaveLength(13);
+    expect(rows.find((r) => r.action === 'revise')?.keys).toBe('Ctrl+Shift+Enter');
     expect(rows.find((r) => r.action === 'nextTag')?.keys).toBe('Ctrl+,');
     expect(rows.find((r) => r.action === 'split')?.keys).toBe('Ctrl+Shift+M');
     expect(rows.every((r) => r.isDefault)).toBe(true);

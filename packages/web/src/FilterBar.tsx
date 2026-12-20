@@ -1,6 +1,6 @@
 /**
- * The grid's filter bar (v1-spec.md §7; backlog #34): text, status, origin
- * and QA state. What each choice lets through is `filter.ts`'s; this is
+ * The grid's filter bar (v1-spec.md §7; backlog #34): text, status, origin,
+ * QA state and revision state (issue #171). What each choice lets through is `filter.ts`'s; this is
  * rendering. Its key (`Ctrl+Shift+F` unless changed, issue #193) focuses the text
  * box; the grid binds it and passes the key's name for the placeholder.
  */
@@ -12,9 +12,16 @@ import {
   NO_FILTER,
   originCounts,
   type QaFilter,
+  type RevisionFilter,
   type SegmentFilter,
 } from './filter.js';
 import { originBadge, STATUS_BADGE } from './gutter.js';
+
+const REVISION_CHOICES: Readonly<Record<RevisionFilter, string>> = {
+  any: 'Any revision state',
+  revised: 'Revised',
+  to_revise: 'Confirmed, not revised',
+};
 
 const QA_CHOICES: Readonly<Record<QaFilter, string>> = {
   any: 'Any QA state',
@@ -100,6 +107,19 @@ export function FilterBar({
         {(Object.keys(QA_CHOICES) as QaFilter[]).map((qa) => (
           <option key={qa} value={qa}>
             {QA_CHOICES[qa]}
+          </option>
+        ))}
+      </select>
+      <select
+        aria-label="Revision state"
+        value={filter.revision}
+        onChange={(e) =>
+          onChange({ ...filter, revision: e.target.value as RevisionFilter })
+        }
+      >
+        {(Object.keys(REVISION_CHOICES) as RevisionFilter[]).map((revise) => (
+          <option key={revise} value={revise}>
+            {REVISION_CHOICES[revise]}
           </option>
         ))}
       </select>

@@ -31,7 +31,7 @@ pool) rides on top later and is out of scope here.
 
 | Deferred | Reason |
 |---|---|
-| Bilingual review export (DOCX table / XLIFF) | Confirmed: no one reviews the work before delivery. Clean follow-on to v1 if that changes — the segment table already holds everything it needs. |
+| Bilingual review export (DOCX table / XLIFF) | Confirmed: no one reviews the work before delivery. Clean follow-on to v1 if that changes — the segment table already holds everything it needs. (A revision mark per segment is now §7.12; the export is #448.) |
 | Fuzzy matching | Explicit v1 cut. Schema is built fuzzy-ready (§4.3) so it lands later without migration. Designed in §6.1a (backlog #61); not built. |
 | Concordance search | Falls out almost free once the TM index exists — first follow-on to v1. |
 | Termbase / MT / QA against glossary | No user need yet. |
@@ -2476,7 +2476,52 @@ sentence in its target where it has one and in its source, greyed, where it does
   source, and left out of the one-column view, which would have nothing to draw. Not kept between
   visits, like the view.
 - **Not built:** any layout fidelity (headings, tables, images), a view of a whole project across
-  files, and a review step that records a verdict per sentence (#171).
+  files. A revision mark per segment is §7.12.
+
+### 7.12 The revision step (`@cat-tool/core`, `@cat-tool/db`, `@cat-tool/server`, `@cat-tool/web`; issue #171, slice 1)
+
+A second person reads a confirmed segment against its source and marks it revised, or changes it
+first. Revision is ISO 17100's word for this step (`GLOSSARY.md`), kept apart from an assignment's
+`reviewed` state, which is a PM's sign-off on a whole job. Louis decided on 2026-12-20: TypeScript,
+and this step alone. The bilingual export (#448) and error scoring (#449) are cards of their own, and
+so is a reviser on a grant (#447). What it is:
+
+- **A revision mark is a segment's version, never a status.** `segment_revision` (project v27) holds
+  at most one row per segment: the segment's `updated_at` when it was marked, and when. A segment is
+  revised when that version is still the segment's, it is `confirmed`, and it is not locked
+  (`isRevised`, `core/model/revision.ts`, the one definition the server and the SPA both ask). So any
+  later write (an edit, a re-confirm, a split or merge) makes the mark lapse by itself; nothing clears
+  it, and no status is added to `SEGMENT_STATUSES`, which the export, the memory, QA and the vendor's
+  progress all read.
+- **Only a confirmed segment is marked.** A reviser who changes a segment edits and confirms it the
+  ordinary way, then marks it: the edit is a `segment.target_set` and the confirm a
+  `segment.confirmed`, both under the reviser's name, so the trace of what changed and who changed
+  it is the project's log, as for any edit. Marking writes `segment.revised` (detail: the version)
+  and taking a mark back `segment.revision_withdrawn` (no detail), in the same transaction as the row.
+  A stale version is a 409, as for a confirm; marking a revised segment, or unmarking one that is
+  not, writes nothing.
+- **Who may mark: the tenant's staff on its own projects.** `revise` is a new project action
+  (`PROJECT_ACTIONS`); `assigned_translator` does not hold it, so the person who translated a job
+  through a grant cannot revise it. A reviser on a grant (a vendor engaged to revise) needs a
+  reviser scope and a way to give it (#447). Nothing checks that the reviser is not the person who
+  confirmed: a solo translator's tenant has one person, and four eyes is the tenant's process to
+  run, not the tool's to enforce.
+- **Routes:** `POST` and `DELETE /api/projects/:name/segments/:id/revision` (`revise`), with the
+  version the page saw. The segment list returns the marks beside the segments (`revisions`: segment
+  id and version), so the page applies `isRevised` itself and an edit drops the badge at once.
+- **The grid:** a revised segment's badge is a double tick named "Revised". `Ctrl+Shift+Enter` (a
+  binding, `revise`, under §7.2's rules) marks the open segment, after sending its text, or the row
+  under the cursor, and moves to the next confirmed segment not yet revised (`nextUnrevised`). The
+  palette marks, unmarks and finds the next one; the filter bar can show revised segments or the
+  confirmed ones still to revise; the progress line counts segments revised. A refusal (not
+  confirmed, stale) is said on the page and in the alert region, and a mark given or taken back in
+  the status region. A translator on a grant sees the badges and gets neither the key nor the
+  commands.
+- **Nothing gates on it.** Export, delivery and the assignment's `reviewed` state (`vendor-spec.md`
+  §4) do not ask for marks; making one a gate is a decision for later.
+- **Not built:** a reviser scope for a vendor (#447), the bilingual review export (#448), and error
+  categories or a score (#449). Nothing here makes a tenant ISO 17100 conformant; it records that a
+  second reading happened and who did it.
 
 ## 8. Risks
 
