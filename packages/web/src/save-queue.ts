@@ -118,6 +118,13 @@ export interface SaveQueue {
   /** The version of a segment the next write of it goes over. */
   version(segmentId: number): string | undefined;
   /**
+   * Whether the newest write of this segment asked for has landed, read after
+   * `whenIdle`: false while its last answer was a failure, so a step that acts on
+   * the text as stored (a revision mark, issue #171) does not act on an older text
+   * than the one on screen. True for a segment this page never wrote.
+   */
+  landed(segmentId: number): boolean;
+  /**
    * The confirm or accept asked for and still waiting on this segment's writes, if any.
    * Read from `onSaved`: a save answered with a confirm still to go is not the last word
    * on the segment's status.
@@ -155,6 +162,8 @@ export function createSaveQueue(deps: SaveQueueDeps): SaveQueue {
   // Confirms and accepts asked for and not yet sent, by segment: the later
   // of the two replaces the earlier, as either is replaced by a save.
   const confirming = new Map<number, 'confirm' | 'accept'>();
+  // Segments whose newest write failed: the text on screen is not the text stored.
+  const lost = new Set<number>();
   const idle = (id: number) =>
     !inFlight.has(id) && !waiting.has(id) && !confirming.has(id);
   const idleWaiters: Array<{ ids: readonly number[]; resolve: () => void }> = [];
@@ -221,9 +230,11 @@ export function createSaveQueue(deps: SaveQueueDeps): SaveQueue {
           if (n > (versions.get(id)?.n ?? 0)) {
             versions.set(id, { updatedAt: result.segment.updatedAt, n });
           }
+          if (newest.get(id) === n) lost.delete(id);
           deps.onSaved(id, result, newest.get(id) === n, 'save');
         },
         (error: unknown) => {
+          if (newest.get(id) === n) lost.add(id);
           confirming.delete(id);
           deps.onFailed(id, error, newest.get(id) === n, 'save');
         },
@@ -237,11 +248,13 @@ export function createSaveQueue(deps: SaveQueueDeps): SaveQueue {
       return new Promise<void>((resolve) => idleWaiters.push({ ids, resolve }));
     },
     version: versionOf,
+    landed: (id) => !lost.has(id),
     pending: (id) => confirming.get(id),
     forget(ids) {
       for (const id of ids) {
         versions.delete(id);
         newest.delete(id);
+        lost.delete(id);
         confirming.delete(id);
       }
     },

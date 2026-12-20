@@ -1309,7 +1309,8 @@ or state library until a screen needs one. Three things to keep true:
   in `prefs.ts`). `Grid.tsx` resolves a key press through one listener (`resolveKey`) and
   `TargetEditor.tsx` builds its keymap from the same set (`pmKeyName`); a new editor key is an entry
   in `SHORTCUT_ACTIONS` with a default, never a `e.code === …` in a component. A stored set that
-  breaks any rule falls back to the defaults as a whole. Undo, redo and the browser's own keys are
+  breaks any rule falls back to the defaults as a whole; an action it does not name (added after
+  it was saved) takes its default, so a new action never resets anyone's keys. Undo, redo and the browser's own keys are
   reserved (Meta counts as Ctrl). The Account screen lists and changes them (`ShortcutSettings.tsx`, rules and key capture in `shortcut-settings.ts`), kept in this browser only and read when a file opens.
 - **The editor was audited for accessibility once, by script, and that is all** (issue #193,
   `planning/accessibility-audit.md`; the other staff screens the same day, issue #392): no screen reader,

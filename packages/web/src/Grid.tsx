@@ -637,6 +637,9 @@ function SegmentGrid({
     async (segmentId: number, mark: boolean) => {
       try {
         await queue.whenIdle([segmentId]);
+        // A write that failed leaves the stored text older than the one on screen;
+        // marking it would put the reviser's name on text they did not read.
+        if (!queue.landed(segmentId)) throw new Error('the text was not saved');
         const { token: bearer, project: name } = session.current;
         const answer = await api.revise(bearer, name, segmentId, {
           revised: mark,

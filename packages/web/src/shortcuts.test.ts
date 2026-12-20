@@ -23,6 +23,13 @@ const ctrl = (code: string, shift = false): Combo => ({
   meta: false,
   code,
 });
+const alt = (code: string): Combo => ({
+  ctrl: false,
+  shift: false,
+  alt: true,
+  meta: false,
+  code,
+});
 const plain = (code: string): Combo => ({
   ctrl: false,
   shift: false,
@@ -163,14 +170,35 @@ describe('storing bindings', () => {
     expect(parseBindings(null)).toEqual({ bindings: resetBindings(), fellBack: false });
   });
 
-  it('falls back to the defaults as a whole on text that is not JSON, or misses an action', () => {
+  it('falls back to the defaults as a whole on text that is not JSON, or an entry that is not a key', () => {
     expect(parseBindings('not json')).toEqual({
       bindings: resetBindings(),
       fellBack: true,
     });
-    const missing: Record<string, unknown> = { ...DEFAULT_BINDINGS };
-    delete missing.merge;
-    expect(parseBindings(JSON.stringify(missing)).fellBack).toBe(true);
+    const broken = { ...DEFAULT_BINDINGS, merge: null };
+    expect(parseBindings(JSON.stringify(broken)).fellBack).toBe(true);
+  });
+
+  it('keeps a set saved before an action existed, the new action on its default (#171)', () => {
+    const changed = assignKey(DEFAULT_BINDINGS, 'confirm', alt('Enter'));
+    if (!changed.ok) throw new Error('setup');
+    const older: Record<string, unknown> = { ...changed.bindings };
+    delete older.revise;
+    const parsed = parseBindings(JSON.stringify(older));
+    expect(parsed.fellBack).toBe(false);
+    expect(parsed.bindings.confirm).toEqual(alt('Enter'));
+    expect(parsed.bindings.revise).toEqual(DEFAULT_BINDINGS.revise);
+  });
+
+  it("falls back as a whole when the new action's default clashes with a key the person chose", () => {
+    const older: Record<string, unknown> = {
+      ...DEFAULT_BINDINGS,
+      palette: DEFAULT_BINDINGS.revise,
+    };
+    delete older.revise;
+    const parsed = parseBindings(JSON.stringify(older));
+    expect(parsed.fellBack).toBe(true);
+    expect(parsed.bindings).toEqual(resetBindings());
   });
 
   it('falls back as a whole when a stored set holds a clash, not only the one entry', () => {

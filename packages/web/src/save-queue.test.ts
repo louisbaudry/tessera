@@ -270,6 +270,28 @@ describe('createSaveQueue confirm', () => {
     expect(h.failed).toEqual([[1, true, 'save']]);
   });
 
+  it('says whether the newest write landed, for a step that reads the text as stored (#171)', async () => {
+    const h = harness();
+    expect(h.queue.landed(1)).toBe(true);
+    h.queue.save(1, text('a'));
+    await h.answer(false);
+    await h.queue.whenIdle([1]);
+    expect(h.queue.landed(1)).toBe(false);
+    expect(h.queue.landed(2)).toBe(true);
+    h.queue.save(1, text('b'));
+    await h.answer();
+    expect(h.queue.landed(1)).toBe(true);
+  });
+
+  it('counts only the newest write: an older one failing under a newer one that lands is not a loss', async () => {
+    const h = harness();
+    h.queue.save(1, text('a'));
+    h.queue.save(1, text('b'), true);
+    await h.answer(false, 0);
+    await h.answer(true, 0);
+    expect(h.queue.landed(1)).toBe(true);
+  });
+
   it('drops a confirm that has not gone when the segment is edited again', async () => {
     const h = harness();
     h.queue.save(1, text('a'));

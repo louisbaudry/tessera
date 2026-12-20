@@ -4852,7 +4852,11 @@ rest of that range:
   things it taught: the word is "revision", because `GLOSSARY.md` already fixed it (ISO 17100's word) and kept
   "review" for an assignment's `reviewed`, so the first draft, written as "review", was renamed before it was
   committed; and the editor's key had to commit the open text before marking, since a mark on the version before
-  the commit would lapse at once. Verified: unit tests for the mark, its lapse and the cascade on a deleted segment,
+  the commit would lapse at once. The PR's automated review found two more, both fixed before merge: a new
+  shortcut action made every stored set that lacked it fall back to the defaults (a person's own keys lost on
+  upgrade), so an action a set does not name now takes its default; and the save queue's `whenIdle` resolves after
+  a failed write too, so marking could put the reviser's name on the older stored text, so the mark now asks
+  `landed` first. Verified: unit tests for the mark, its lapse and the cascade on a deleted segment,
   the route as owner and as a grantee (a 403 on both methods, the badges still visible), the SPA's filter, count
   and advance, and `e2e/revision.spec.ts` (marks from the cursor and the open editor, a reload, a refusal said
   aloud, an edit dropping the mark; seen to fail with the badge logic broken). Not verified: a screen reader, and
