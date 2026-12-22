@@ -215,6 +215,9 @@ function SegmentGrid({
   // The glossary is the owner's to manage (backlog #45): another account's project has none.
   const { name: projectName, tenantId: projectTenant } = parseProjectKey(project);
   const foreign = projectTenant !== null;
+  // The tenant's staff, or a reviser on a grant (issue #447); the routes decide, this only
+  // offers the key and the commands. An older server sends no flag: staff only, as before.
+  const canRevise = detail.canRevise ?? !foreign;
   // The drafts on offer, by segment, and the target the server last stored for one
   // the translator took (a new object each time: the open editor shows it).
   const [suggestions, setSuggestions] = useState<ReadonlyMap<number, readonly Token[]>>(
@@ -623,8 +626,8 @@ function SegmentGrid({
   // segment already asked for, over the version the last one returned, so a reviser who
   // confirms and then marks is not refused as stale. Marking moves on at once to the next
   // confirmed segment not yet revised, as confirm-and-advance does; the answer, or a
-  // refusal said on the page, follows. Only the tenant's staff may (`revise`): the key and
-  // the commands are not offered on a grant.
+  // refusal said on the page, follows. The tenant's staff and a reviser on a grant may
+  // (`revise`, issue #447): a translator's grant is offered neither the key nor the commands.
   const revisedNow = useRef(revised);
   useEffect(() => {
     revisedNow.current = revised;
@@ -895,7 +898,8 @@ function SegmentGrid({
         case 'revise': {
           // The open editor marks its own segment (it sends its text first); here, the row
           // under the cursor.
-          if (foreign || activeNow.current !== null || cursorNow.current === null) return;
+          if (!canRevise || activeNow.current !== null || cursorNow.current === null)
+            return;
           e.preventDefault();
           reviseAndAdvance(cursorNow.current);
           return;
@@ -906,7 +910,15 @@ function SegmentGrid({
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [bindings, restructure, foreign, openAddTerm, openConcordance, reviseAndAdvance]);
+  }, [
+    bindings,
+    restructure,
+    foreign,
+    canRevise,
+    openAddTerm,
+    openConcordance,
+    reviseAndAdvance,
+  ]);
   const commands = useMemo<PaletteCommand[]>(() => {
     const from = () => segmentsNow.current.findIndex((s) => s.id === activeNow.current);
     const goTo = (index: number | null, none: string) => {
@@ -970,9 +982,8 @@ function SegmentGrid({
         keywords: 'preview document context',
         run: () => setReadingOpen((open) => !open),
       },
-      ...(foreign
-        ? []
-        : [
+      ...(canRevise
+        ? [
             {
               id: 'revise',
               title: 'Mark the segment revised',
@@ -1004,6 +1015,11 @@ function SegmentGrid({
                   'No confirmed segment left to revise below.',
                 ),
             },
+          ]
+        : []),
+      ...(foreign
+        ? []
+        : [
             {
               id: 'add-term',
               title: 'Add a term to the glossary',
@@ -1070,6 +1086,7 @@ function SegmentGrid({
     openAddTerm,
     openConcordance,
     foreign,
+    canRevise,
     fullTags,
     qaOpen,
     glossaryOpen,
@@ -1307,7 +1324,7 @@ function SegmentGrid({
                       accepted={accepted?.id === segment.id ? accepted : undefined}
                       onAccept={acceptSuggestion}
                       onConfirm={confirmAndAdvance}
-                      onRevise={foreign ? undefined : reviseAndAdvance}
+                      onRevise={canRevise ? reviseAndAdvance : undefined}
                       registerPageHide={pageHide.register}
                     />
                   </div>

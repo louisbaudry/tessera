@@ -69,3 +69,35 @@ export function revisionTableName(relPath: string): string {
   const base = relPath.split(/[\\/]/).pop() || relPath;
   return `${base.replace(/\.[^.]+$/, '') || base}.revision.docx`;
 }
+
+/** How a vendor is named on the revisers' list: the roster's name, else their account number. */
+export function vendorLabel(
+  accountId: number,
+  displayName: string | null | undefined,
+): string {
+  const name = displayName?.trim();
+  return name ? name : `Vendor #${accountId}`;
+}
+
+/**
+ * The roster vendors who can still be made a project's reviser (issue #447): everyone on the
+ * roster not already one, by name. The server refuses the project's translator, with why; this
+ * list does not guess it.
+ *
+ * @param roster The tenant's roster.
+ * @param revisers The account ids that already revise the project.
+ * @returns The choices, sorted by their label.
+ */
+export function reviserChoices(
+  roster: readonly { accountId: number; displayName: string | null }[],
+  revisers: readonly number[],
+): { accountId: number; label: string }[] {
+  const taken = new Set(revisers);
+  return roster
+    .filter((v) => !taken.has(v.accountId))
+    .map((v) => ({
+      accountId: v.accountId,
+      label: vendorLabel(v.accountId, v.displayName),
+    }))
+    .sort((a, b) => a.label.localeCompare(b.label) || a.accountId - b.accountId);
+}

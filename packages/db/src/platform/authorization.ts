@@ -55,8 +55,11 @@ export interface GrantOptions {
 
 /**
  * Gives `accountId` a scope on a project. Granting what the account
- * already has changes and records nothing; granting a different scope
- * replaces the old one, as a revoke and a grant in the log. A member of the
+ * already has changes and records nothing; granting a different scope is
+ * refused (issue #447): a translator on a grant is never made the project's
+ * reviser by a second grant, nor a reviser its translator, so one person
+ * cannot revise the work they were given to translate. The holder's grant
+ * has to end first, and its end is in the log. A member of the
  * tenant cannot be granted its projects (their access is the tenant's), and
  * neither the account nor the tenant may be missing. That rule lives here and
  * not in the schema, which cannot see across `tenant_membership` and the grant
@@ -85,8 +88,11 @@ export function grantProjectAuthorization(
     }
     const existing = scopeOf(db, options.accountId, options.project);
     if (existing === options.scope) return;
-    if (existing !== null)
-      removeRow(db, options.accountId, options.project, existing, options.actor);
+    if (existing !== null) {
+      throw new AuthorizationError(
+        `the account already holds ${existing} on this project`,
+      );
+    }
     db.prepare(
       `INSERT INTO project_authorization
          (account_id, tenant_id, project_name, scope, granted_at)

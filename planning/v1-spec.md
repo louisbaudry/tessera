@@ -2484,7 +2484,7 @@ A second person reads a confirmed segment against its source and marks it revise
 first. Revision is ISO 17100's word for this step (`GLOSSARY.md`), kept apart from an assignment's
 `reviewed` state, which is a PM's sign-off on a whole job. Louis decided on 2026-12-20: TypeScript,
 and this step alone. The bilingual export (#448) and error scoring (#449) are cards of their own, and
-so is a reviser on a grant (#447). What it is:
+so was a reviser on a grant (#447, below). What it is:
 
 - **A revision mark is a segment's version, never a status.** `segment_revision` (project v27) holds
   at most one row per segment: the segment's `updated_at` when it was marked, and when. A segment is
@@ -2500,12 +2500,28 @@ so is a reviser on a grant (#447). What it is:
   and taking a mark back `segment.revision_withdrawn` (no detail), in the same transaction as the row.
   A stale version is a 409, as for a confirm; marking a revised segment, or unmarking one that is
   not, writes nothing.
-- **Who may mark: the tenant's staff on its own projects.** `revise` is a new project action
-  (`PROJECT_ACTIONS`); `assigned_translator` does not hold it, so the person who translated a job
-  through a grant cannot revise it. A reviser on a grant (a vendor engaged to revise) needs a
-  reviser scope and a way to give it (#447). Nothing checks that the reviser is not the person who
-  confirmed: a solo translator's tenant has one person, and four eyes is the tenant's process to
-  run, not the tool's to enforce.
+- **Who may mark: the tenant's staff on its own projects, and a reviser on a grant.** `revise` is a
+  project action (`PROJECT_ACTIONS`); `assigned_translator` does not hold it, so the person who
+  translated a job through a grant cannot revise it. The `reviser` scope holds `read`, `edit` and
+  `revise` (issue #447, below). Nothing checks that the reviser is not the person who confirmed: a
+  solo translator's tenant has one person, and four eyes is the tenant's process to run, not the
+  tool's to enforce.
+- **A reviser on a grant (issue #447).** A vendor engaged to revise someone else's translation is
+  given the `reviser` scope on one project by its staff (`work`), from the project page: a plain
+  grant, as Louis chose on 2026-12-22, with no offer, no pay and nothing in the vendor record (a
+  paid revision job would be a card of its own). `PUT` and `DELETE
+  /api/projects/:name/revisers/:accountId` give and withdraw it and `GET .../revisers` lists it, all
+  `manage`, so never through a grant; each change is the `authorization.granted` / `.revoked` event
+  every grant writes (platform v19 widens the scope's CHECK, no new action). The vendor must be on
+  the tenant's roster (else the same 404 as an unknown one), and **the project's translator is
+  refused** (a 409): anyone with a job on the project they did not decline, from an open offer to
+  a reviewed job (`translatesProject`, `db/vendor/revisers.ts`). One account holds one scope on a
+  project and **a grant never replaces one scope by the other** (`grantProjectAuthorization` refuses
+  it), so the accept route refuses the project's reviser a job on it (a 409 telling them to have
+  the grant withdrawn first), and the reconcile skips such a pair, naming why, rather than swap the
+  scope. The vendor's feed lists the projects they revise (`revising`, read from the grants, not
+  the roster index), the project detail says whether the session may revise (`canRevise`), and the
+  editor offers the key and the commands from it.
 - **Routes:** `POST` and `DELETE /api/projects/:name/segments/:id/revision` (`revise`), with the
   version the page saw. The segment list returns the marks beside the segments (`revisions`: segment
   id and version), so the page applies `isRevised` itself and an edit drops the badge at once.
@@ -2516,11 +2532,11 @@ so is a reviser on a grant (#447). What it is:
   confirmed ones still to revise; the progress line counts segments revised. A refusal (not
   confirmed, stale) is said on the page and in the alert region, and a mark given or taken back in
   the status region. A translator on a grant sees the badges and gets neither the key nor the
-  commands.
+  commands; a reviser on a grant gets both.
 - **Nothing gates on it.** Export, delivery and the assignment's `reviewed` state (`vendor-spec.md`
   §4) do not ask for marks; making one a gate is a decision for later.
-- **Not built:** a reviser scope for a vendor (#447) and error categories or a score (#449). The
-  bilingual revision table (#448) is §7.13. Nothing here makes a tenant ISO 17100 conformant; it
+- **Not built:** error categories or a score (#449), and a paid revision job (an assignment kind
+  with its own pay tier). The bilingual revision table (#448) is §7.13. Nothing here makes a tenant ISO 17100 conformant; it
   records that a second reading happened and who did it.
 
 ### 7.13 The bilingual revision table (`@cat-tool/core`, `@cat-tool/db`, `@cat-tool/server`, `@cat-tool/web`; issue #448)

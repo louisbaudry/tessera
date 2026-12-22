@@ -56,8 +56,13 @@ export function tenantRoleAllows(role: TenantRole, action: TenantAction): boolea
 export const isTenantRole = (value: unknown): value is TenantRole =>
   (TENANT_ROLES as readonly unknown[]).includes(value);
 
-/** What an owner can grant another account on a project. A reviewer scope is Ring 1. */
-export const PROJECT_SCOPES = ['assigned_translator'] as const;
+/**
+ * What a tenant can grant an account outside it on a project: `assigned_translator`, given
+ * by accepting a job (backlog #45), and `reviser`, given by the tenant's staff to a vendor
+ * engaged to revise someone else's translation (issue #447, `v1-spec.md` §7.12). One account
+ * holds at most one of them on a project, and one never silently becomes the other.
+ */
+export const PROJECT_SCOPES = ['assigned_translator', 'reviser'] as const;
 export type ProjectScope = (typeof PROJECT_SCOPES)[number];
 
 /**
@@ -74,6 +79,8 @@ export type ProjectAction = (typeof PROJECT_ACTIONS)[number];
 const PERMITTED: Readonly<Record<ProjectScope, readonly ProjectAction[]>> = {
   // Not `revise`: the person who translated a job on a grant does not revise it (issue #171).
   assigned_translator: ['read', 'edit'],
+  // A reviser reads, corrects and marks; settings, files and exports stay the tenant's.
+  reviser: ['read', 'edit', 'revise'],
 };
 
 /** Whether a grant of `scope` lets its holder do `action`. */
