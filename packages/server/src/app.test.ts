@@ -24,8 +24,10 @@ import { createHash } from 'node:crypto';
 
 import {
   carryHiddenTags,
+  getPart,
   hashPassword,
   plainText,
+  readDocx,
   withoutHiddenTags,
   type AuditActor,
   type QaIssue,
@@ -702,6 +704,55 @@ describe('the audit trail (audit-spec.md §2.5)', () => {
       const res = await app.inject({
         method: 'GET',
         url: '/api/projects/job/files/99/export',
+        headers: auth(token),
+      });
+      expect(res.statusCode).toBe(404);
+    });
+    expect(missing).toEqual([]);
+  });
+
+  it('sends the bilingual revision table as a download, logged like an export (issue #448)', async () => {
+    const token = await login('alice@example.com', 'alice-pw');
+    const { fileId } = await jobWithFile(token);
+    let bytes: Buffer | undefined;
+    const events = await newEvents(async () => {
+      const res = await app.inject({
+        method: 'GET',
+        url: `/api/projects/job/files/${fileId}/revision-table`,
+        headers: auth(token),
+      });
+      expect(res.statusCode, res.body).toBe(200);
+      expect(res.headers['content-type']).toBe(
+        'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      );
+      expect(res.headers['content-disposition']).toContain('form-minimal.revision.docx');
+      bytes = res.rawPayload;
+    });
+    const sha256 = createHash('sha256').update(bytes!).digest('hex');
+    expect(events).toMatchObject([
+      {
+        action: 'file.downloaded',
+        subject_id: `t${tenantOf(config, alice).id}/job`,
+        detail: JSON.stringify({ file_id: fileId, name: 'form-minimal.docx', sha256 }),
+      },
+    ]);
+    // A Word package whose document is the table.
+    const document = getPart(readDocx(new Uint8Array(bytes!)), 'word/document.xml');
+    expect(new TextDecoder().decode(document)).toContain('<w:tbl>');
+    const db = openProjectDb(projectFile(alice, 'job'));
+    try {
+      const exported = listEvents(db, { subjectType: 'file', subjectId: String(fileId) });
+      expect(exported.map((e) => [e.action, e.detail])).toContainEqual([
+        'project.exported',
+        JSON.stringify({ sha256, revisionTable: true }),
+      ]);
+    } finally {
+      db.close();
+    }
+    const missing = await newEvents(async () => {
+      const res = await app.inject({
+        method: 'GET',
+        url: '/api/projects/job/files/99/revision-table',
         headers: auth(token),
       });
       expect(res.statusCode).toBe(404);

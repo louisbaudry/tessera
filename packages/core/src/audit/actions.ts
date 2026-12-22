@@ -193,7 +193,12 @@ export interface AuditDetail {
    * The digest of the document produced — what exactly left. `reviewedState`
    * is present only when an XLIFF export was asked to write `final` (issue #358).
    */
-  'project.exported': { readonly sha256: string; readonly reviewedState?: true };
+  'project.exported': {
+    readonly sha256: string;
+    readonly reviewedState?: true;
+    /** The bilingual revision table, not the file itself (issue #448). */
+    readonly revisionTable?: true;
+  };
   'project.setting_changed': {
     readonly key: string;
     readonly from: JsonValue;

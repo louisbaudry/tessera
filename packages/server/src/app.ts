@@ -76,6 +76,7 @@ import {
   ConfirmError,
   editSegmentTarget,
   exportFile,
+  exportRevisionTable,
   getAccountByEmail,
   getAccountBySessionToken,
   resolveConnectorToken,
@@ -1031,6 +1032,50 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
       .header('content-disposition', attachmentDisposition(name))
       .send(Buffer.from(exported.bytes));
   });
+
+  // The file's bilingual revision table (issue #448, `v1-spec.md` §7.13): a `.docx` of every
+  // segment with its status and revision mark, for a reviser who works outside the editor.
+  // Logged as the export is, `project.exported` in the project and `file.downloaded` on the
+  // platform, and `manage` like it: the table holds the whole text.
+  app.get<{ Params: { name: string; fileId: string } }>(
+    '/api/projects/:name/files/:fileId/revision-table',
+    async (req, reply) => {
+      const opened = openProject(req, reply, req.params.name, 'manage');
+      if (!opened) return reply;
+      const { db } = opened;
+      const actor = sessionActor(req);
+      let table: ReturnType<typeof exportRevisionTable>;
+      try {
+        const fileId = Number(req.params.fileId);
+        if (!Number.isInteger(fileId)) {
+          return reply.code(404).send({ error: `no file #${req.params.fileId}` });
+        }
+        table = exportRevisionTable(db, fileId, { actor });
+      } catch (err) {
+        if (err instanceof ProjectExportError) {
+          return reply.code(404).send({ error: err.message });
+        }
+        throw err;
+      } finally {
+        db.close();
+      }
+      const base = table.file.relPath.split(/[\\/]/).pop() || table.file.relPath;
+      recordDownload(platform, {
+        actor,
+        project: { tenantId: opened.tenant.id, name: req.params.name },
+        fileId: table.file.id,
+        name: table.file.relPath,
+        sha256: table.sha256,
+      });
+      return reply
+        .header('content-type', EXPORT_TYPE.docx)
+        .header(
+          'content-disposition',
+          attachmentDisposition(`${base.replace(/\.[^.]+$/, '')}.revision.docx`),
+        )
+        .send(Buffer.from(table.bytes));
+    },
+  );
 
   // One segment's target, as the translator left it: `editSegmentTarget`
   // with the session's actor, so the edit lands in the *project's* log

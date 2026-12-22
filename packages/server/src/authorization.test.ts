@@ -266,6 +266,9 @@ describe('a revision mark (issue #171, v1-spec.md §7.12)', () => {
       });
       expect(res.statusCode, `${method} ${res.body}`).toBe(403);
     }
+    // nor may they take the revision table: it holds the whole text, and is the owner's
+    const table = await get(b, `/api/projects/job/files/${fileId}/revision-table${q}`);
+    expect(table.statusCode, table.body).toBe(403);
     // the owner revises the grantee's work, and the grantee sees that it was
     const marked = await app.inject({
       method: 'POST',

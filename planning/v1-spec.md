@@ -31,7 +31,7 @@ pool) rides on top later and is out of scope here.
 
 | Deferred | Reason |
 |---|---|
-| Bilingual review export (DOCX table / XLIFF) | Confirmed: no one reviews the work before delivery. Clean follow-on to v1 if that changes — the segment table already holds everything it needs. (A revision mark per segment is now §7.12; the export is #448.) |
+| Bilingual review export (DOCX table / XLIFF) | Confirmed: no one reviews the work before delivery. Clean follow-on to v1 if that changes — the segment table already holds everything it needs. (A revision mark per segment is now §7.12, and a bilingual revision table §7.13.) |
 | Fuzzy matching | Explicit v1 cut. Schema is built fuzzy-ready (§4.3) so it lands later without migration. Designed in §6.1a (backlog #61); not built. |
 | Concordance search | Falls out almost free once the TM index exists — first follow-on to v1. |
 | Termbase / MT / QA against glossary | No user need yet. |
@@ -2519,9 +2519,36 @@ so is a reviser on a grant (#447). What it is:
   commands.
 - **Nothing gates on it.** Export, delivery and the assignment's `reviewed` state (`vendor-spec.md`
   §4) do not ask for marks; making one a gate is a decision for later.
-- **Not built:** a reviser scope for a vendor (#447), the bilingual review export (#448), and error
-  categories or a score (#449). Nothing here makes a tenant ISO 17100 conformant; it records that a
-  second reading happened and who did it.
+- **Not built:** a reviser scope for a vendor (#447) and error categories or a score (#449). The
+  bilingual revision table (#448) is §7.13. Nothing here makes a tenant ISO 17100 conformant; it
+  records that a second reading happened and who did it.
+
+### 7.13 The bilingual revision table (`@cat-tool/core`, `@cat-tool/db`, `@cat-tool/server`, `@cat-tool/web`; issue #448)
+
+For a reviser who reads outside the editor: one file's segments as a Word table. Louis chose
+it on 2026-12-21, in TypeScript; the card fixes it as an export only.
+
+- **What it holds:** a heading (the file's name and language pair), a line on the tag markers,
+  then one row per segment with its number, source, target, status, whether it is revised now
+  (`isRevised`, §7.12) and an empty Notes column for the reviser. Rows are numbered as the grid
+  numbers them, by position in the file, fallback copies included, so a reviser's "segment 12"
+  is the editor's. The source and target cells carry their language (`w:lang`) for Word's
+  spelling check.
+- **Tags:** a tag the translator places is a marker numbered by its tag id, as the editor's chips
+  are: `{1}` opens, `{/1}` closes, `{1/}` stands alone. A hidden tag is never shown
+  (`withoutHiddenTags`). Text that already holds such a marker is not told apart from one; a
+  table is read, never parsed back.
+- **The package is written from nothing**, the three parts Word needs (`revisionTableDocx`,
+  `core/project/revision-table.ts`), never from a template file. `pnpm test:ooxml` holds it to no
+  validator finding at all, over a table of every DOCX fixture.
+- **Who and what is logged:** `GET /api/projects/:name/files/:fileId/revision-table`, `manage`, so
+  only the tenant's staff, never a grant: it holds the whole text. It is logged as an export is,
+  `project.exported` in the project with `revisionTable: true` beside the digest
+  (`exportRevisionTable`, `db/project/export.ts`) and `file.downloaded` on the platform. The
+  project page offers it beside each file.
+- **Not built:** reading a reviser's changes back in (a table is not a round trip: a merge needs
+  the segment ids, a stale-version rule and a decision on who the edit's actor is), and an XLIFF
+  form (an XLIFF file already exports as XLIFF).
 
 ## 8. Risks
 

@@ -1,7 +1,12 @@
 import type { Segment } from '@cat-tool/core';
 import { describe, expect, it } from 'vitest';
 
-import { markVersions, nextUnrevised, revisedIds } from './revision.js';
+import {
+  markVersions,
+  nextUnrevised,
+  revisedIds,
+  revisionTableName,
+} from './revision.js';
 
 const seg = (id: number, over: Partial<Segment> = {}): Segment => ({
   id,
@@ -45,5 +50,14 @@ describe('nextUnrevised', () => {
     expect(nextUnrevised(segments, new Set([1]), 0)).toBe(2);
     expect(nextUnrevised(segments, new Set([1, 3]), 0)).toBeNull();
     expect(nextUnrevised(segments, new Set(), -1)).toBe(0);
+  });
+});
+
+describe('revisionTableName (issue #448)', () => {
+  it('keeps the file name, drops its folders and extension', () => {
+    expect(revisionTableName('docs/brochure.docx')).toBe('brochure.revision.docx');
+    expect(revisionTableName('docs\\ui.en.xliff')).toBe('ui.en.revision.docx');
+    expect(revisionTableName('README')).toBe('README.revision.docx');
+    expect(revisionTableName('.hidden')).toBe('.hidden.revision.docx');
   });
 });

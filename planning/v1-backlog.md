@@ -4861,6 +4861,17 @@ rest of that range:
   and advance, and `e2e/revision.spec.ts` (marks from the cursor and the open editor, a reload, a refusal said
   aloud, an edit dropping the mark; seen to fail with the badge logic broken). Not verified: a screen reader, and
   nothing here makes a tenant ISO 17100 conformant.
+- **Issue #448 · ~~Bilingual revision table~~ · DONE — `core/project/revision-table.ts`, `db/project/export.ts` (`exportRevisionTable`)**
+  (2026-12-21; `v1-spec.md` §7.13.) Louis chose it and TypeScript; the card fixed it as an export only, and the DOCX
+  form only, since an XLIFF file already exports as XLIFF. A file's segments as a Word table (number, source, target,
+  status, revised, an empty Notes column), downloaded from the project page by the tenant's staff and logged as an
+  export is (`project.exported` with `revisionTable: true`, and `file.downloaded`). What it taught: the SPA had no
+  way to download a file at all until now, so the button is the first file download on the project page; and a
+  document written from nothing has no original to compare with, so the OOXML check holds it to zero findings
+  rather than the exports' differential bar. Verified: the text and tag markers, a hidden tag never shown and markup
+  escaped (each test seen to fail with the rule broken), the row numbers and revised marks through the database, the
+  route as owner and as a grantee (403), and a browser download (`e2e/revision.spec.ts`). Not verified here: the
+  validator run (no .NET in the session; CI runs it), and the file opened in Word.
 
 ### Epic 14 — Tenancy (spec'd 2026-10-23, not started)
 
