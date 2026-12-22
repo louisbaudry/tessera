@@ -117,6 +117,19 @@ describe('revisionTableDocx', () => {
     expect(xml).not.toContain('bookmarkStart');
   });
 
+  it('fits the table, and every column, inside the page margins', () => {
+    const xml = documentXml(revisionTableDocx(input([row()])));
+    const attr = (tag: string, name: string): number =>
+      Number(new RegExp(`<${tag}[^>]*\\bw:${name}="(\\d+)"`).exec(xml)![1]);
+    const text = attr('w:pgSz', 'w') - attr('w:pgMar', 'left') - attr('w:pgMar', 'right');
+    const columns = [...xml.matchAll(/<w:gridCol w:w="(\d+)"\/>/g)].map((m) =>
+      Number(m[1]),
+    );
+    expect(columns).toHaveLength(6);
+    expect(columns.reduce((a, b) => a + b, 0)).toBeLessThanOrEqual(text);
+    expect(attr('w:tblW', 'w')).toBeLessThanOrEqual(text);
+  });
+
   it('writes an empty table for a file with no segments', () => {
     const xml = documentXml(revisionTableDocx(input([])));
     expect(xml.match(/<w:tr>/g)).toHaveLength(1);

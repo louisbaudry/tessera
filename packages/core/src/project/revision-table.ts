@@ -106,7 +106,9 @@ function paragraph(
 }
 
 /** Column widths in twentieths of a point, filling a portrait A4 page's text width. */
-const WIDTHS = [600, 3700, 3700, 1100, 900, 1600] as const;
+// They sum to 10,760, inside A4's 10,772 between the 567-twip margins below: a fixed layout
+// does not shrink to the page, so a wider sum prints past its edge.
+const WIDTHS = [560, 3450, 3450, 1050, 850, 1400] as const;
 
 function cell(width: number, content: string): string {
   return `<w:tc><w:tcPr><w:tcW w:w="${width}" w:type="dxa"/></w:tcPr>${content}</w:tc>`;
