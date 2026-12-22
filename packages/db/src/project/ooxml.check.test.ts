@@ -35,7 +35,7 @@ import {
 } from '@cat-tool/core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { exportFile } from './export.js';
+import { exportFile, exportRevisionTable } from './export.js';
 import { insertFile } from './files.js';
 import { openProjectDb } from './index.js';
 import { createProject } from './project.js';
@@ -217,6 +217,43 @@ describe('differential OOXML validation of translated exports', () => {
   it('adds no validator finding the original did not already have, on every XLSX', () => {
     expect(xlsxNames.length).toBeGreaterThanOrEqual(2);
     const report = addedFindings(XLSX_FIXTURES, xlsxNames);
+    expect(report, shownOf(report)).toEqual([]);
+  }, 280_000);
+
+  // The bilingual revision table (issue #448, `v1-spec.md` §7.13) is written from nothing,
+  // so its bar is absolute: no finding at all, for a table of every DOCX fixture, translated
+  // with markup in the text so escaping is on the path.
+  it('finds nothing in a revision table, for every DOCX fixture', () => {
+    const tables: string[] = [];
+    for (const name of fixtureNames) {
+      const bytes = new Uint8Array(readFileSync(join(FIXTURES, name)));
+      const db = openProjectDb(join(work, `table-${name}.catdb`));
+      createProject(db, { name: 'p', srcLang: 'en', tgtLang: 'fr' });
+      const file = insertFile(db, name, assembleNamed(name, bytes, rulesFor('en')), {
+        actor: TEST_ACTOR,
+      });
+      for (const s of listSegments(db, file.id)) {
+        if (s.locked) continue;
+        setSegmentTarget(db, s.id, {
+          actor: TEST_ACTOR,
+          targetTokens: withoutHiddenTags(s.sourceTokens, s.formatTable).map((t) =>
+            t.t === 'text' ? { t: 'text', v: `\u00e9${t.v}&<` } : t,
+          ),
+          status: 'translated',
+          origin: 'tm_exact',
+        });
+      }
+      const table = join(work, `table-${name}`);
+      writeFileSync(table, exportRevisionTable(db, file.id, { actor: TEST_ACTOR }).bytes);
+      db.close();
+      tables.push(table);
+    }
+    const found = validate(tables);
+    const report = tables.flatMap((t, i) =>
+      (found.get(t) ?? []).map(
+        (f) => `${fixtureNames[i]}: ${f.id} in ${f.part} at ${f.path}: ${f.description}`,
+      ),
+    );
     expect(report, shownOf(report)).toEqual([]);
   }, 280_000);
 

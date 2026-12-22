@@ -10,6 +10,7 @@ import { useCallback, useState, type FormEvent } from 'react';
 import { api, ApiError } from './api.js';
 import { parseProjectKey } from './project-key.js';
 import { ProjectMemories } from './ProjectMemories.js';
+import { revisionTableName } from './revision.js';
 import { formatRoute } from './route.js';
 import { useSession } from './session-context.js';
 import { useAction } from './use-action.js';
@@ -191,6 +192,9 @@ export function ProjectFiles({ name }: { name: string }) {
                   {f.relPath}
                 </a>
                 <span className="muted">{f.segmentCount.toLocaleString()} segments</span>
+                {!foreign && (
+                  <RevisionTableButton project={name} fileId={f.id} relPath={f.relPath} />
+                )}
               </li>
             ))}
           </ul>
@@ -206,6 +210,52 @@ export function ProjectFiles({ name }: { name: string }) {
       </section>
       {!foreign && <ProjectMemories key={name} project={name} />}
     </div>
+  );
+}
+
+/**
+ * Downloads one file's bilingual revision table (issue #448, `v1-spec.md` §7.13), for a
+ * reviser who reads outside the editor. The owner's only: a grant cannot fetch it.
+ */
+function RevisionTableButton({
+  project,
+  fileId,
+  relPath,
+}: {
+  project: string;
+  fileId: number;
+  relPath: string;
+}) {
+  const action = useAction();
+  const download = async () => {
+    const blob = await action.run((token) =>
+      api.revisionTableBlob(token, project, fileId),
+    );
+    if (blob === null) return;
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = revisionTableName(relPath);
+    link.click();
+    URL.revokeObjectURL(url);
+  };
+  return (
+    <>
+      <button
+        type="button"
+        className="link"
+        disabled={action.busy}
+        aria-label={`Download the revision table of ${relPath}`}
+        onClick={() => void download()}
+      >
+        Revision table
+      </button>
+      {action.error && (
+        <span className="error" role="alert">
+          {action.error}
+        </span>
+      )}
+    </>
   );
 }
 

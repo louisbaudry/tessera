@@ -3,11 +3,14 @@
  * marked revised from the row cursor and from the open editor, the mark kept by the server
  * across a reload, a segment not confirmed refused, and an edit that drops the mark. The
  * rules themselves are tested in node and through the API; this holds the key, the badge,
- * the announcement and the progress line together.
+ * the announcement and the progress line together. The second test downloads the project's
+ * bilingual revision table (issue #448) from the project page.
  */
+import { readFileSync } from 'node:fs';
+
 import { expect, type Page, test } from '@playwright/test';
 
-import { EDITOR_SETTLE_MS, openEditor } from './editor.js';
+import { EDITOR_SETTLE_MS, openEditor, signIn } from './editor.js';
 
 const segmentRow = (page: Page, n: number) => page.getByRole('row').nth(n);
 
@@ -81,4 +84,22 @@ test('a reviser marks confirmed segments, and an edit takes the mark away', asyn
     segmentRow(page, 1).getByRole('img', { name: 'Translated' }),
   ).toBeVisible();
   await expect(page.locator('.progress')).toContainText('1 revised');
+});
+
+test("the owner downloads a file's revision table from the project page (#448)", async ({
+  page,
+}) => {
+  // The project the test above made and revised.
+  await signIn(page);
+  await page.goto('/#/p/e2e-revise');
+  const button = page.getByRole('button', {
+    name: 'Download the revision table of prose-short.docx',
+  });
+  await expect(button).toBeVisible();
+  const [download] = await Promise.all([page.waitForEvent('download'), button.click()]);
+  expect(download.suggestedFilename()).toBe('prose-short.revision.docx');
+  const path = await download.path();
+  const bytes = readFileSync(path);
+  // A Word package is a ZIP: its first bytes are the local file header's "PK\3\4".
+  expect([...bytes.subarray(0, 4)]).toEqual([0x50, 0x4b, 0x03, 0x04]);
 });

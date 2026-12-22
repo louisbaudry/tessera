@@ -1107,6 +1107,21 @@ export const api = {
         method: 'DELETE',
       },
     ),
+  /**
+   * A file's bilingual revision table as a `.docx` (issue #448), fetched with the bearer
+   * token a link cannot send. The server records the export and the download.
+   */
+  revisionTableBlob: async (
+    token: string,
+    name: string,
+    fileId: number,
+  ): Promise<Blob> => {
+    const res = await fetch(projectUrl(name, `/files/${fileId}/revision-table`), {
+      headers: { authorization: `Bearer ${token}` },
+    });
+    if (!res.ok) throw new ApiError(res.status, `${res.status} ${res.statusText}`);
+    return res.blob();
+  },
   /** The bytes, fetched with the bearer token a link or an iframe cannot send. */
   referenceFileBlob: async (token: string, name: string, id: number): Promise<Blob> => {
     const res = await fetch(projectUrl(name, `/reference-files/${id}/content`), {

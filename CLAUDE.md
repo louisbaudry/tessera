@@ -1220,7 +1220,9 @@ log, never translation data) and the storage volume, with `core` and
   `isRevised` (`core/model/revision.ts`, the one definition) is true only while that is still the
   segment's version and it is confirmed and unlocked, so any write makes it lapse and no write path
   clears it. Only a confirmed segment is marked, under the `revise` action, which a grant does not
-  hold; nothing gates on a mark.
+  hold; nothing gates on a mark. A file's bilingual revision table (issue #448, §7.13,
+  `revisionTableDocx`) is an export like any other: `manage`, logged as `project.exported` and
+  `file.downloaded`, hidden tags never shown, and read by people, never parsed back in.
 - **What a segment edit means is `db`'s** (`editSegmentTarget`,
   `v1-spec.md` §7.2): hidden tags carried, status and origin derived, a
   visible no-change written as nothing, a stale version refused, QA

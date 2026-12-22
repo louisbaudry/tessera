@@ -3,12 +3,13 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { assembleFile, rulesFor } from '@cat-tool/core';
+import { assembleFile, getPart, readDocx, rulesFor } from '@cat-tool/core';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { TEST_ACTOR } from '../audit/actor.fixture.js';
 import { listEvents, verifyAudit } from '../audit/events.js';
 import { TargetConflictError } from './edit-target.js';
+import { exportRevisionTable, ProjectExportError } from './export.js';
 import { insertFile } from './files.js';
 import { openProjectDb } from './index.js';
 import { createProject } from './project.js';
@@ -143,5 +144,58 @@ describe('withdrawRevision', () => {
       'segment.revised',
       'segment.revision_withdrawn',
     ]);
+  });
+});
+
+describe('exportRevisionTable (issue #448)', () => {
+  const rowsOf = (bytes: Uint8Array): string[] => {
+    const xml = new TextDecoder('utf-8', { ignoreBOM: true, fatal: true }).decode(
+      getPart(readDocx(bytes), 'word/document.xml')!,
+    );
+    return xml.split('<w:tr>').slice(2);
+  };
+
+  it("writes every segment in the grid's order, the revised one marked, and logs the export", () => {
+    const { db, fileId, segment } = setUp();
+    markRevised(db, segment.id, { actor: TEST_ACTOR });
+    const segments = listSegments(db, fileId);
+    const { bytes, sha256 } = exportRevisionTable(db, fileId, { actor: TEST_ACTOR });
+    const rows = rowsOf(bytes);
+    expect(rows).toHaveLength(segments.length);
+    const at = segments.findIndex((s) => s.id === segment.id);
+    expect(rows[at]).toContain(`>${at + 1}<`);
+    expect(rows[at]).toContain('>Texto<');
+    expect(rows[at]).toContain('>Yes<');
+    expect(rows.filter((r) => r.includes('>Yes<'))).toHaveLength(1);
+    const logged = listEvents(db, { subjectType: 'file', subjectId: String(fileId) }).at(
+      -1,
+    )!;
+    expect(logged.action).toBe('project.exported');
+    expect(JSON.parse(logged.detail!)).toEqual({ sha256, revisionTable: true });
+    expect(verifyAudit(db).brokenAt).toBeNull();
+  });
+
+  it('shows a lapsed mark as not revised', () => {
+    const { db, fileId, segment } = setUp();
+    markRevised(db, segment.id, { actor: TEST_ACTOR });
+    setSegmentTarget(db, segment.id, {
+      actor: TEST_ACTOR,
+      targetTokens: [{ t: 'text', v: 'Otro' }],
+      status: 'confirmed',
+      origin: null,
+    });
+    const rows = rowsOf(exportRevisionTable(db, fileId, { actor: TEST_ACTOR }).bytes);
+    expect(rows.some((r) => r.includes('>Otro<'))).toBe(true);
+    expect(rows.some((r) => r.includes('>Yes<'))).toBe(false);
+  });
+
+  it('refuses a missing file and logs nothing', () => {
+    const { db, fileId } = setUp();
+    const exports = () => listEvents(db, { subjectType: 'file' }).length;
+    const before = exports();
+    expect(() => exportRevisionTable(db, fileId + 99, { actor: TEST_ACTOR })).toThrow(
+      ProjectExportError,
+    );
+    expect(exports()).toBe(before);
   });
 });

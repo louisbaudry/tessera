@@ -56,3 +56,16 @@ export function nextUnrevised(
   }
   return null;
 }
+
+/**
+ * The name a file's revision table is saved under (issue #448): the file's own name, its
+ * folders and extension dropped, then `.revision.docx`. The server's `Content-Disposition`
+ * says the same; a download started from a blob cannot read it.
+ *
+ * @param relPath The file's path in the project.
+ * @returns The name to save under.
+ */
+export function revisionTableName(relPath: string): string {
+  const base = relPath.split(/[\\/]/).pop() || relPath;
+  return `${base.replace(/\.[^.]+$/, '') || base}.revision.docx`;
+}
