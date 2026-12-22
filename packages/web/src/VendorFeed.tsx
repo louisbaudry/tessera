@@ -10,6 +10,7 @@ import { api, type FeedJob } from './api.js';
 import { Capacity } from './Capacity.js';
 import { DeadlineChip } from './DeadlineChip.js';
 import { byUrgency, FEED_GROUPS, formatDeadline, STATUS_LABEL } from './jobs.js';
+import { projectKey } from './project-key.js';
 import { formatRoute } from './route.js';
 import { useLoad } from './use-load.js';
 
@@ -29,7 +30,11 @@ function FeedBody() {
   if (feed.state === 'loading') return <p className="muted">Loading your jobs{'…'}</p>;
   if (feed.state === 'error') return <p className="error">{feed.message}</p>;
 
-  const total = FEED_GROUPS.reduce((n, g) => n + feed.data[g.key].length, 0);
+  // The projects a reviser grant opens (issue #447): no job stands for them, so they are a
+  // section of their own, after the jobs.
+  const revising = feed.data.revising ?? [];
+  const total =
+    FEED_GROUPS.reduce((n, g) => n + feed.data[g.key].length, 0) + revising.length;
   if (total === 0) {
     return (
       <div className="page jobs">
@@ -64,6 +69,27 @@ function FeedBody() {
           </section>
         );
       })}
+      {revising.length > 0 && (
+        <section className="list" aria-label="Projects to revise">
+          <h2>
+            Projects to revise <span className="muted">{revising.length}</span>
+          </h2>
+          <ul>
+            {revising.map((r) => (
+              <li key={`${r.tenantId}/${r.project}`}>
+                <a
+                  href={formatRoute({
+                    screen: 'project',
+                    project: projectKey(r.project, r.tenantId),
+                  })}
+                >
+                  {r.project}
+                </a>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
     </div>
   );
 }

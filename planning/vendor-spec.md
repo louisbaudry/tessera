@@ -169,8 +169,10 @@ epic in this repo (QA engine, smart glossary, portal):
 - ~~Exact `project_authorization.scope` values~~ — decided in backlog `#45`,
   see the implementation note after this list: `assigned_translator` is
   the only scope in v1, a reviewer/proofreader scope is Ring 1. The segment revision
-  step is built for the tenant's staff (issue #171, `v1-spec.md` §7.12); a reviser scope
-  on a grant is #447.
+  step is built for the tenant's staff (issue #171, `v1-spec.md` §7.12), and `reviser` is
+  the second scope (issue #447): read, edit and revise, given by the tenant's staff from the
+  project page, refused to the project's translator, never swapped with
+  `assigned_translator` by a later grant.
 - ~~Whether `vendor-server` is its own deployable service or a route module
   mounted into `@cat-tool/server`~~ — decided in backlog `#48`: routes on
   `@cat-tool/server`, see the §4 implementation note (#48) below.
@@ -401,8 +403,8 @@ offered -----------------------
 - `in_progress`: vendor is working in the segment editor. This is where
   the running payable total (decision 10) is live.
 - `delivered`: vendor has finished; payable amount locks (decision 10).
-- `reviewed`: terminal. PM (or a reviewer scope, per §3's open question)
-  has signed off. What "reviewed" requires — QA gate, PM read, both — is
+- `reviewed`: terminal. The PM has signed off (a reviser on a grant, issue #447, marks
+  segments revised and never moves an assignment). What "reviewed" requires — QA gate, PM read, both — is
   not yet decided; the QA engine's `isBlocking` (`core/model/qa.ts`) is
   the likely dependency, same "one definition of must-not-ship" rule
   the CLI's `qa` command already follows.

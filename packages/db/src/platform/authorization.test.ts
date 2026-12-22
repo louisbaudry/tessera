@@ -98,7 +98,7 @@ describe('account.role', () => {
 
     const migrated = openPlatformDb(path);
     expect(getAccountByEmail(migrated, 'old@example.com')?.role).toBe('owner');
-    expect(migrated.pragma('user_version', { simple: true })).toBe(18);
+    expect(migrated.pragma('user_version', { simple: true })).toBe(19);
     migrated.close();
     // the migration took a backup first, as every migration does
     expect(
@@ -154,6 +154,26 @@ describe('grantProjectAuthorization', () => {
     expect(listAuthorizationsOn(db, ref())).toHaveLength(1);
   });
 
+  it('never turns one scope into the other: a translator is not made a reviser, nor back (issue #447)', () => {
+    const grant = (scope: 'assigned_translator' | 'reviser', accountId = vendor.id) =>
+      grantProjectAuthorization(db, {
+        accountId,
+        project: ref(),
+        scope,
+        actor: TEST_ACTOR,
+      });
+    grant('assigned_translator');
+    expect(() => grant('reviser')).toThrow(/already holds assigned_translator/);
+    expect(scopeOf(db, vendor.id, ref())).toBe('assigned_translator');
+    grant('reviser', other.id);
+    expect(() => grant('assigned_translator', other.id)).toThrow(/already holds reviser/);
+    expect(scopeOf(db, other.id, ref())).toBe('reviser');
+    expect(events().map((e) => e.action)).toEqual([
+      'authorization.granted',
+      'authorization.granted',
+    ]);
+  });
+
   it('refuses staff of the tenant, an unknown account, an unknown tenant and an unknown scope, recording nothing', () => {
     const base = {
       project: ref(),
@@ -198,6 +218,8 @@ describe('grantProjectAuthorization', () => {
     // staff of another tenant may be granted: it is not theirs
     expect(() => insert(other.id, 'assigned_translator')).not.toThrow();
     expect(() => insert(vendor.id, 'reviewer')).toThrow(/CHECK/);
+    // the scope issue #447 added (platform v19)
+    expect(() => insert(vendor.id, 'reviser', tenantOf(other))).not.toThrow();
     expect(() => insert(vendor.id, 'assigned_translator', 999)).toThrow(/FOREIGN KEY/);
   });
 });

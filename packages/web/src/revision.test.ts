@@ -4,8 +4,10 @@ import { describe, expect, it } from 'vitest';
 import {
   markVersions,
   nextUnrevised,
+  reviserChoices,
   revisedIds,
   revisionTableName,
+  vendorLabel,
 } from './revision.js';
 
 const seg = (id: number, over: Partial<Segment> = {}): Segment => ({
@@ -59,5 +61,23 @@ describe('revisionTableName (issue #448)', () => {
     expect(revisionTableName('docs\\ui.en.xliff')).toBe('ui.en.revision.docx');
     expect(revisionTableName('README')).toBe('README.revision.docx');
     expect(revisionTableName('.hidden')).toBe('.hidden.revision.docx');
+  });
+});
+
+describe('reviserChoices (issue #447)', () => {
+  it('offers the roster vendors not already revising, by name, and names one without a name', () => {
+    const roster = [
+      { accountId: 7, displayName: 'Zoe' },
+      { accountId: 3, displayName: null },
+      { accountId: 5, displayName: 'Ana' },
+      { accountId: 9, displayName: '  ' },
+    ];
+    expect(reviserChoices(roster, [5])).toEqual([
+      { accountId: 3, label: 'Vendor #3' },
+      { accountId: 9, label: 'Vendor #9' },
+      { accountId: 7, label: 'Zoe' },
+    ]);
+    expect(reviserChoices(roster, [3, 5, 7, 9])).toEqual([]);
+    expect(vendorLabel(4, undefined)).toBe('Vendor #4');
   });
 });

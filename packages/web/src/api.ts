@@ -140,6 +140,8 @@ export interface VendorFeed {
   readonly claimable: readonly FeedJob[];
   readonly active: readonly FeedJob[];
   readonly delivered: readonly FeedJob[];
+  /** The projects a reviser grant opens to this vendor (issue #447); no job stands for them. */
+  readonly revising?: readonly { readonly tenantId: number; readonly project: string }[];
 }
 
 /** What locked at delivery (vendor-spec decision 10): the amount, and the lines it is made of. */
@@ -340,6 +342,16 @@ export interface ProjectDetail {
   readonly name: string;
   readonly project: Project;
   readonly files: readonly FileSummary[];
+  /** Whether this session may mark segments revised: staff, or a reviser on a grant (#447). */
+  readonly canRevise?: boolean;
+}
+
+/** A reviser of a project (issue #447): a roster vendor given the `reviser` scope on it. */
+export interface ProjectReviser {
+  readonly accountId: number;
+  /** The roster's name for them, if it has one. */
+  readonly displayName: string | null;
+  readonly grantedAt: string;
 }
 
 /** A revision mark as stored: the segment and the version it was given at (§7.12). */
@@ -1006,6 +1018,18 @@ export const api = {
     call<ProjectSummary[]>('/api/projects', token, { signal }),
   project: (token: string, name: string, signal?: AbortSignal) =>
     call<ProjectDetail>(projectUrl(name), token, { signal }),
+  /** The project's revisers (issue #447): staff only. */
+  revisers: (token: string, name: string, signal?: AbortSignal) =>
+    call<{ revisers: ProjectReviser[] }>(projectUrl(name, '/revisers'), token, {
+      signal,
+    }),
+  /** Gives (`true`) or withdraws (`false`) a roster vendor's reviser scope on the project. */
+  setReviser: (token: string, name: string, accountId: number, on: boolean) =>
+    call<{ revisers: ProjectReviser[] }>(
+      projectUrl(name, `/revisers/${accountId}`),
+      token,
+      { method: on ? 'PUT' : 'DELETE' },
+    ),
   /** A new project; `writeTm` is the memory it confirms into, created if new. */
   createProject: (
     token: string,

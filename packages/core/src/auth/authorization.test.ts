@@ -20,6 +20,13 @@ describe('scopeAllows', () => {
     expect(scopeAllows('assigned_translator', 'revise')).toBe(false);
   });
 
+  it('lets a reviser read, edit and revise, and never manage (issue #447)', () => {
+    expect(scopeAllows('reviser', 'read')).toBe(true);
+    expect(scopeAllows('reviser', 'edit')).toBe(true);
+    expect(scopeAllows('reviser', 'revise')).toBe(true);
+    expect(scopeAllows('reviser', 'manage')).toBe(false);
+  });
+
   it('answers for every scope and every action', () => {
     for (const scope of PROJECT_SCOPES) {
       for (const action of PROJECT_ACTIONS) {

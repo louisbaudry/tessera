@@ -2168,6 +2168,7 @@ describe('a vendor’s feed across owners (#52a)', () => {
       'claimable',
       'delivered',
       'needsResponse',
+      'revising', // the projects a reviser grant opens (issue #447)
     ]);
 
     // answering one of them moves it between groups, whichever owner it is
@@ -2191,6 +2192,7 @@ describe('a vendor’s feed across owners (#52a)', () => {
       claimable: [],
       active: [],
       delivered: [],
+      revising: [],
     });
     // an index row for an owner with no roster file, and one whose roster does not list the account
     const dave2 = newOwner('dave2');
@@ -2858,5 +2860,168 @@ describe('a vendor’s time off (issue #156)', () => {
     );
     expect((await setTimeOffAs(a, { timeOff: [] })).statusCode).toBe(404);
     expect((await setTimeOffAs(b, { timeOff: [] }, 'abc')).statusCode).toBe(404);
+  });
+});
+
+describe('a reviser on a grant (issue #447)', () => {
+  const T = () => tenantOf(config, alice).id;
+  const revisers = (token: string, method: 'GET' | 'PUT' | 'DELETE', who = '', q = '') =>
+    app.inject({
+      method,
+      url: `/api/projects/job/revisers${who === '' ? '' : `/${who}`}${q}`,
+      headers: as(token),
+    });
+
+  it("is given by the project's staff to a roster vendor, who opens, revises and lists it, until it is withdrawn", async () => {
+    // A project with a memory to confirm into, so a segment can be confirmed and revised.
+    const a = await login('alice');
+    const made = await app.inject({
+      method: 'POST',
+      url: '/api/projects',
+      headers: as(a),
+      payload: { name: 'job', srcLang: 'en', tgtLang: 'de', writeTm: 'mem' },
+    });
+    expect(made.statusCode, made.body).toBe(201);
+    const form = new FormData();
+    form.append('file', new Blob([readFileSync(FIXTURE)]), 'form-minimal.docx');
+    await app.inject({
+      method: 'POST',
+      url: '/api/projects/job/files',
+      headers: as(a),
+      payload: form,
+    });
+    const given = await revisers(a, 'PUT', String(carol.id));
+    expect(given.statusCode, given.body).toBe(200);
+    expect(given.json()).toEqual({
+      revisers: [
+        { accountId: carol.id, displayName: null, grantedAt: expect.any(String) },
+      ],
+    });
+    expect((await revisers(a, 'GET')).json()).toEqual(given.json());
+
+    const c = await login('carol');
+    const q = `?tenant=${T()}`;
+    const detail = await app.inject({
+      method: 'GET',
+      url: `/api/projects/job${q}`,
+      headers: as(c),
+    });
+    expect(detail.statusCode, detail.body).toBe(200);
+    expect((detail.json() as { canRevise: boolean }).canRevise).toBe(true);
+    // the owner's own view says the same; a translator's grant says no (below)
+    const own = await app.inject({
+      method: 'GET',
+      url: '/api/projects/job',
+      headers: as(a),
+    });
+    expect((own.json() as { canRevise: boolean }).canRevise).toBe(true);
+
+    // the owner confirms a segment, and the reviser marks it revised
+    const segs = await app.inject({
+      method: 'GET',
+      url: `/api/projects/job/files/1/segments${q}`,
+      headers: as(c),
+    });
+    const segment = (
+      segs.json() as { segments: Array<{ id: number; locked: boolean }> }
+    ).segments.find((s) => !s.locked)!;
+    await app.inject({
+      method: 'PUT',
+      url: `/api/projects/job/segments/${segment.id}`,
+      headers: as(a),
+      payload: { targetTokens: [{ t: 'text', v: 'Ein Zieltext' }] },
+    });
+    const confirmed = await app.inject({
+      method: 'POST',
+      url: `/api/projects/job/segments/${segment.id}/confirm`,
+      headers: as(a),
+      payload: {},
+    });
+    expect(confirmed.statusCode, confirmed.body).toBe(200);
+    const marked = await app.inject({
+      method: 'POST',
+      url: `/api/projects/job/segments/${segment.id}/revision${q}`,
+      headers: as(c),
+      payload: {},
+    });
+    expect(marked.statusCode, marked.body).toBe(200);
+    expect(marked.json()).toMatchObject({ revised: true, changed: true });
+
+    // a reviser manages nothing: not the revisers, not an export
+    expect((await revisers(c, 'GET', '', q)).statusCode).toBe(403);
+    expect((await revisers(c, 'PUT', String(bob.id), q)).statusCode).toBe(403);
+
+    // the feed lists the project beside the jobs
+    const feed = await app.inject({
+      method: 'GET',
+      url: '/api/vendor/feed',
+      headers: as(c),
+    });
+    expect((feed.json() as { revising: unknown }).revising).toEqual([
+      { tenantId: T(), project: 'job' },
+    ]);
+
+    const withdrawn = await revisers(a, 'DELETE', String(carol.id));
+    expect(withdrawn.statusCode, withdrawn.body).toBe(200);
+    expect(withdrawn.json()).toEqual({ revisers: [] });
+    expect((await revisers(a, 'DELETE', String(carol.id))).statusCode).toBe(404);
+    expect(
+      (await app.inject({ method: 'GET', url: `/api/projects/job${q}`, headers: as(c) }))
+        .statusCode,
+    ).toBe(404);
+    const after = await app.inject({
+      method: 'GET',
+      url: '/api/vendor/feed',
+      headers: as(c),
+    });
+    expect((after.json() as { revising: unknown }).revising).toEqual([]);
+  });
+
+  it("refuses an account off the roster, the job's translator, and a reviser's accept", async () => {
+    const a = await aliceWithProject();
+    for (const who of [String(dave.id), String(alice.id), 'abc', '0']) {
+      const res = await revisers(a, 'PUT', who);
+      expect(res.statusCode, `${who} ${res.body}`).toBe(404);
+    }
+    // bob is offered the job: its translator-to-be does not revise it
+    const offered = await post(a, offerBody());
+    expect(offered.statusCode, offered.body).toBe(201);
+    const refused = await revisers(a, 'PUT', String(bob.id));
+    expect(refused.statusCode).toBe(409);
+    expect(refused.json()).toEqual({
+      error:
+        'this vendor has a job on the project: the translator does not revise their own work',
+    });
+
+    // carol revises it, and is then offered it: the offer stands, her accept does not
+    expect((await revisers(a, 'PUT', String(carol.id))).statusCode).toBe(200);
+    const second = await post(a, offerBody({ vendors: [carol.id] }));
+    expect(second.statusCode, second.body).toBe(201);
+    const id = (second.json() as { assignment: { id: number } }).assignment.id;
+    const c = await login('carol');
+    const accept = await act(c, id, 'accept');
+    expect(accept.statusCode, accept.body).toBe(409);
+    expect((accept.json() as { error: string }).error).toMatch(/you revise this project/);
+    const job = await get(c, id, T());
+    expect((job.json() as { assignment: { status: string } }).assignment.status).toBe(
+      'offered',
+    );
+  });
+
+  it("is not a translator's to see or give, and a translator on a grant cannot revise", async () => {
+    const a = await aliceWithProject();
+    const offered = await post(a, offerBody());
+    const id = (offered.json() as { assignment: { id: number } }).assignment.id;
+    const b = await login('bob');
+    expect((await act(b, id, 'accept')).statusCode).toBe(200);
+    const q = `?tenant=${T()}`;
+    expect((await revisers(b, 'GET', '', q)).statusCode).toBe(403);
+    expect((await revisers(b, 'PUT', String(carol.id), q)).statusCode).toBe(403);
+    const detail = await app.inject({
+      method: 'GET',
+      url: `/api/projects/job${q}`,
+      headers: as(b),
+    });
+    expect((detail.json() as { canRevise: boolean }).canRevise).toBe(false);
   });
 });

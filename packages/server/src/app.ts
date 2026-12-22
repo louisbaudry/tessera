@@ -39,6 +39,7 @@ import {
   primarySubtag,
   rulesFor,
   scopeAllows,
+  type ProjectScope,
   tenantLabelOfHost,
   tenantRoleAllows,
   GlossarySessionError,
@@ -112,6 +113,12 @@ import {
   recordProjectChange,
   revokeAllProjectAuthorizations,
   rosterNamesProject,
+  AuthorizationError,
+  getVendorByAccount,
+  grantReviser,
+  listRevisers,
+  ReviserError,
+  revokeReviser,
   scopeOf,
   reinstateQaIssue,
   removeTmRef,
@@ -651,6 +658,8 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     project: Project;
     path: string;
     tenant: Tenant;
+    /** What a grant gives the session on another tenant's project; null on its own tenant's. */
+    scope: ProjectScope | null;
   } | null {
     const me = sessionAccount(req);
     const missing = () => {
@@ -659,6 +668,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     };
     const asked = (req.query as { tenant?: unknown } | undefined)?.tenant;
     let projectTenant: Tenant;
+    let granted: ProjectScope | null = null;
     const own = ownTenant(req);
     const id =
       typeof asked === 'string' && /^[1-9]\d{0,14}$/.test(asked) ? Number(asked) : 0;
@@ -684,6 +694,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
           .send({ error: 'your access to this project does not allow that' });
         return null;
       }
+      granted = scope;
       projectTenant = found;
     }
     let path: string;
@@ -704,7 +715,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
       void reply.code(500).send({ error: `project "${name}" has no identity row` });
       return null;
     }
-    return { db, project, path, tenant: projectTenant };
+    return { db, project, path, tenant: projectTenant, scope: granted };
   }
 
   /**
@@ -852,6 +863,9 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
         name: req.params.name,
         project,
         files: listFileSummaries(db),
+        // Whether this session may mark segments revised (issue #447): the tenant's staff, or
+        // a reviser on a grant. The editor offers the command from it; the routes still decide.
+        canRevise: opened.scope === null || scopeAllows(opened.scope, 'revise'),
       };
     } finally {
       db.close();
@@ -1191,6 +1205,84 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
       db.close();
     }
   });
+
+  // A project's revisers (issue #447, v1-spec.md §7.12): vendors of the tenant's roster given
+  // the `reviser` scope on this project by its staff (`work`), with their roster name. A plain
+  // grant, as Louis chose: no offer, no pay. `manage` on the project, so never through a grant.
+  const reviserList = (tenant: Tenant, name: string) => {
+    const roster = openRoster(config.storageRoot, tenant);
+    try {
+      return listRevisers(platform, { tenantId: tenant.id, name }).map((r) => ({
+        accountId: r.accountId,
+        displayName: roster
+          ? (getVendorByAccount(roster, r.accountId)?.displayName ?? null)
+          : null,
+        grantedAt: r.grantedAt,
+      }));
+    } finally {
+      roster?.close();
+    }
+  };
+  app.get<{ Params: { name: string } }>(
+    '/api/projects/:name/revisers',
+    async (req, reply) => {
+      const opened = openProject(req, reply, req.params.name, 'manage');
+      if (!opened) return reply;
+      opened.db.close();
+      const tenant = tenantFor(req, 'work');
+      if (!tenant) return reply.code(404).send({ error: 'no such project' });
+      return { revisers: reviserList(tenant, req.params.name) };
+    },
+  );
+  for (const method of ['PUT', 'DELETE'] as const) {
+    app.route<{ Params: { name: string; accountId: string } }>({
+      method,
+      url: '/api/projects/:name/revisers/:accountId',
+      handler: async (req, reply) => {
+        const opened = openProject(req, reply, req.params.name, 'manage');
+        if (!opened) return reply;
+        opened.db.close();
+        const tenant = tenantFor(req, 'work');
+        if (!tenant) return reply.code(404).send({ error: 'no such project' });
+        const accountId = /^[1-9]\d{0,14}$/.test(req.params.accountId)
+          ? Number(req.params.accountId)
+          : 0;
+        const noVendor = () =>
+          reply.code(404).send({ error: 'no such vendor on the roster' });
+        if (accountId === 0) return noVendor();
+        const options = {
+          tenantId: tenant.id,
+          accountId,
+          projectName: req.params.name,
+          actor: sessionActor(req),
+        };
+        if (method === 'DELETE') {
+          if (!revokeReviser(platform, options)) {
+            return reply.code(404).send({ error: 'that account is not a reviser here' });
+          }
+          return { revisers: reviserList(tenant, req.params.name) };
+        }
+        const roster = openRoster(config.storageRoot, tenant);
+        if (!roster) return noVendor();
+        try {
+          grantReviser(roster, platform, options);
+        } catch (err) {
+          if (err instanceof ReviserError) {
+            return err.code === 'not_on_roster'
+              ? noVendor()
+              : reply.code(409).send({ error: err.message });
+          }
+          if (err instanceof AuthorizationError) {
+            return reply.code(409).send({ error: err.message });
+          }
+          throw err;
+        } finally {
+          roster.close();
+        }
+        return { revisers: reviserList(tenant, req.params.name) };
+      },
+    });
+  }
 
   // A second person's mark on a confirmed segment, given or taken back (issue #171,
   // v1-spec.md §7.12): `markRevised`/`withdrawRevision` with the session's actor, over the

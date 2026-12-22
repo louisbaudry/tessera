@@ -1219,8 +1219,12 @@ log, never translation data) and the storage volume, with `core` and
   `db/project/revisions.ts`). `segment_revision` holds the segment's `updated_at` at marking, and
   `isRevised` (`core/model/revision.ts`, the one definition) is true only while that is still the
   segment's version and it is confirmed and unlocked, so any write makes it lapse and no write path
-  clears it. Only a confirmed segment is marked, under the `revise` action, which a grant does not
-  hold; nothing gates on a mark. A file's bilingual revision table (issue #448, §7.13,
+  clears it. Only a confirmed segment is marked, under the `revise` action, which the
+  `reviser` scope holds and `assigned_translator` does not (issue #447); nothing gates on a mark.
+  **A grant never replaces one scope by the other** (`grantProjectAuthorization` refuses it): the
+  project's translator is refused the reviser scope (`translatesProject`), and its reviser is
+  refused a job on it at accept and skipped by the reconcile, so one person never revises their
+  own translation through a grant. A file's bilingual revision table (issue #448, §7.13,
   `revisionTableDocx`) is an export like any other: `manage`, logged as `project.exported` and
   `file.downloaded`, hidden tags never shown, and read by people, never parsed back in.
 - **What a segment edit means is `db`'s** (`editSegmentTarget`,

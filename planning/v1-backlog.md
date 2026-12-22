@@ -4872,6 +4872,21 @@ rest of that range:
   escaped (each test seen to fail with the rule broken), the row numbers and revised marks through the database, the
   route as owner and as a grantee (403), and a browser download (`e2e/revision.spec.ts`). Not verified here: the
   validator run (no .NET in the session; CI runs it), and the file opened in Word.
+- **Issue #447 · ~~A reviser on a grant~~ · DONE — `db/vendor/revisers.ts`, `core/auth/authorization.ts` (`reviser`), `web/src/ProjectRevisers.tsx`**
+  (2026-12-22; `v1-spec.md` §7.12.) Louis chose TypeScript and a plain grant from the project page over a paid
+  revision job, which stays a card to file if wanted. `reviser` is the second project scope (read, edit, revise),
+  platform v19 widening its CHECK; the tenant's staff give and withdraw it to a roster vendor, logged as every grant
+  is, and the vendor's feed lists the projects they revise. What it taught: `grantProjectAuthorization` used to
+  replace a different scope silently, harmless while there was one scope and a hole with two (accepting a job would
+  have turned the project's reviser into its translator, and the reconcile would have done it on its own), so a
+  grant now refuses to replace a scope, the accept route refuses a reviser the job, and the reconcile skips the pair
+  with a reason. The rule that a translator does not revise their own work is read from the roster: any job of the
+  vendor's on the project they did not decline. The feed reads the grants, not the roster index, which a test
+  showed can be short when the roster file is written by another path. Verified: the scope table, the refusal to
+  swap scopes and to grant the translator (each seen to fail with its rule removed), the routes as owner, reviser
+  and translator, the feed, and `e2e/reviser.spec.ts` (made a reviser from the project page, opened from the feed,
+  the revise key answered by the server, withdrawn). Not verified: a vendor on two tenants' rosters revising both,
+  beyond the host filter the feed shares with the rest.
 
 ### Epic 14 — Tenancy (spec'd 2026-10-23, not started)
 

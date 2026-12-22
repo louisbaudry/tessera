@@ -940,6 +940,40 @@ const v18: Migration = {
   },
 };
 
+/**
+ * A reviser on a grant (issue #447, `v1-spec.md` §7.12): `project_authorization.scope` gains
+ * `reviser`, which the tenant's staff give a vendor engaged to revise a translation. The CHECK is
+ * a frozen literal (backlog #64), so the table is rebuilt with every row, its index and its
+ * trigger exactly as v9 wrote them. No audit action is new: the grant and its withdrawal are the
+ * `authorization.granted` / `.revoked` events every grant already writes.
+ */
+const v19: Migration = {
+  version: 19,
+  description: 'a reviser scope on a project grant (issue #447)',
+  up(db) {
+    rebuildTable(
+      db,
+      'project_authorization',
+      `CREATE TABLE project_authorization (
+        id           INTEGER PRIMARY KEY,
+        account_id   INTEGER NOT NULL REFERENCES account(id),
+        tenant_id    INTEGER NOT NULL REFERENCES tenant(id),
+        project_name TEXT NOT NULL,
+        scope        TEXT NOT NULL CHECK (scope IN ('assigned_translator', 'reviser')),
+        granted_at   TEXT NOT NULL,
+        UNIQUE (account_id, tenant_id, project_name)
+      );
+      CREATE INDEX project_authorization_project
+        ON project_authorization(tenant_id, project_name);
+      CREATE TRIGGER project_authorization_not_staff
+      BEFORE INSERT ON project_authorization
+      WHEN EXISTS (SELECT 1 FROM tenant_membership
+                   WHERE tenant_id = NEW.tenant_id AND account_id = NEW.account_id)
+      BEGIN SELECT RAISE(ABORT, 'staff of a tenant already have its projects'); END;`,
+    );
+  },
+};
+
 export const PLATFORM_MIGRATIONS: readonly Migration[] = [
   v1,
   v2,
@@ -959,4 +993,5 @@ export const PLATFORM_MIGRATIONS: readonly Migration[] = [
   v16,
   v17,
   v18,
+  v19,
 ];

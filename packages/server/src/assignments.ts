@@ -98,6 +98,8 @@ import {
   startAssignment,
   startJob,
   revokeProjectAuthorization,
+  scopeOf,
+  listAuthorizationsFor,
   setCapacity,
   setTimeOff,
   setVendorRate,
@@ -642,7 +644,18 @@ export function registerAssignmentRoutes(
     for (const list of Object.values(groups)) {
       list.sort((a, b) => b.offeredAt.localeCompare(a.offeredAt) || b.id - a.id);
     }
-    return groups;
+    // The projects this vendor was made a reviser of (issue #447): no job stands for them, so
+    // they are listed beside the jobs. The grants are the access, read as `openProject` reads
+    // them, not through the roster index, which a failed step can leave short; on a tenant's
+    // host, that tenant's alone (D14).
+    const revising = listAuthorizationsFor(platform, me.id)
+      .filter(
+        (g) =>
+          g.scope === 'reviser' &&
+          (!req.hostTenant || g.project.tenantId === req.hostTenant.id),
+      )
+      .map((g) => ({ tenantId: g.project.tenantId, project: g.project.name }));
+    return { ...groups, revising };
   });
 
   // A vendor's capacity on every roster that lists them (backlog #54, decision 8): one row
@@ -1852,6 +1865,28 @@ export function registerAssignmentRoutes(
       try {
         const vendor = getVendorByAccount(roster, me.id);
         if (!vendor) return noSuch(reply);
+        // The project's reviser does not take the job of translating it (issue #447): a
+        // translator's grant never replaces a reviser's, so the accept would leave them with
+        // a job and no way into it. Asked only of a job this vendor may see, so the answer
+        // says nothing about anyone else's.
+        if (verb === 'claim' || verb === 'accept') {
+          const job = getAssignment(roster, id);
+          const visible =
+            job !== null &&
+            (job.vendorId === vendor.id ||
+              (job.status === 'pool_open' &&
+                isPoolMemberOpen(roster, id, vendor.id, clock())));
+          if (
+            visible &&
+            scopeOf(platform, me.id, { tenantId: tenant.id, name: job.projectName }) ===
+              'reviser'
+          ) {
+            return reply.code(409).send({
+              error:
+                'you revise this project: a reviser does not translate it. Ask the project manager to withdraw your reviser access first',
+            });
+          }
+        }
         const assignment = move(
           roster,
           {
