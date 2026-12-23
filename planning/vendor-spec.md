@@ -1541,3 +1541,26 @@ read-side filter by creation date would have to be repeated in every route that 
 project (seven today), so the next route would forget it. The cost is that a name once given to a job
 is not reused; an owner picks another, and a name no job was on is free as before. Another tenant's
 roster blocks nothing, since slugs are per tenant.
+
+**#449 note (2026-12-23): revision errors in the record, counted and scored.** Louis chose on 2026-12-23
+counts plus a weighted score, in TypeScript. This is the one place the #123 rule "a record, not a score"
+gives way, and only so far: the record gains **one** score, the revision errors', always printed after
+the counts, the points and the words it is made of; every other line stays a count with its sample. What
+a revision error is and how it is recorded is `v1-spec.md` §7.14. For the record:
+
+- **Counted at the PM's sign-off, frozen in the roster.** `reviewAssignment` counts the project's errors
+  recorded after the job's first delivery and up to the sign-off and writes them, by category and
+  severity, in the sign-off's own transaction (`assignment_revision_count`, `assignment_revision_error`,
+  `.ctv` v16, immutable by trigger). The project's errors can be withdrawn later; the job's count cannot,
+  so the record never changes under a signed-off job. A job with no count row (not signed off, or before
+  v16) is outside the sample; one with a count row and no errors is in it with none.
+- **The score is read, never stored.** `revisionScore` weighs the summed counts by the tenant's current
+  weights over the frozen words of the counted jobs, per 1,000 words; `scoreRecord` adds it and whether
+  it meets the pass mark to each record the server sends. Changing the weights rereads every vendor
+  under the new rule, which is the point: one rule for all at any moment.
+- **The weights and the pass mark are the tenant's** (`error_scoring_setting`, absence-based, defaults
+  1, 5 and 10 with no pass mark, Tessera's choice from no standard). An admin sets them (`scoring`); the
+  change is `vendor.error_scoring_changed`. A pass mark is shown beside the score and gates nothing.
+- **Advisory, as the rest of the record.** Nothing sorts, filters or excludes a vendor by the score; the
+  Roster says beside it that one reviser's reading of one job is a small sample and that the weights are
+  the tenant's.

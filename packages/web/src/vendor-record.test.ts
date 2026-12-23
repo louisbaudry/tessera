@@ -1,4 +1,5 @@
-import type { VendorRecord } from '@cat-tool/vendor-core';
+import { emptyErrorCounts, type ErrorCounts } from '@cat-tool/core/model';
+import type { ScoredRecord, VendorRecord } from '@cat-tool/vendor-core';
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -8,6 +9,8 @@ import {
   pairLabel,
   qaLabel,
   reworkLabel,
+  revisionCategories,
+  revisionLabel,
   unpairedLabel,
   unspecifiedLabel,
 } from './vendor-record.js';
@@ -24,6 +27,9 @@ const record = (over: Partial<VendorRecord> = {}): VendorRecord => ({
   declineReasons: { no_capacity: 0, rate: 0, subject: 0, language_pair: 0, other: 0 },
   reworked: 0,
   reworkRounds: 0,
+  revisionJobs: 0,
+  revisionWords: 0,
+  revisionErrors: emptyErrorCounts(),
   ...over,
 });
 
@@ -163,5 +169,60 @@ describe('reworkLabel (issue #427)', () => {
     expect(reworkLabel(record({ delivered: 1, reworked: 1, reworkRounds: 3 }))).toBe(
       'Sent back 1 of 1 delivery (3 rounds)',
     );
+  });
+});
+
+describe('revisionLabel (issue #449)', () => {
+  const errors = (cells: Record<string, Record<string, number>>): ErrorCounts => {
+    const base = emptyErrorCounts() as Record<string, Record<string, number>>;
+    for (const [c, row] of Object.entries(cells)) Object.assign(base[c]!, row);
+    return base as ErrorCounts;
+  };
+  const scored = (over: Partial<ScoredRecord> = {}): ScoredRecord => ({
+    ...record({ delivered: 1 }),
+    revisionPoints: 0,
+    revisionScore: null,
+    meetsPassMark: null,
+    ...over,
+  });
+
+  it('says nothing before a delivery, and that nothing was counted before a sign-off', () => {
+    expect(revisionLabel(scored({ delivered: 0 }), null)).toBeNull();
+    expect(revisionLabel(scored(), null)).toBe(
+      'No revision count from a signed-off job yet',
+    );
+  });
+
+  it('gives the errors, the words and the jobs before the points and the score', () => {
+    const r = scored({
+      revisionJobs: 1,
+      revisionWords: 2000,
+      revisionErrors: errors({ accuracy: { major: 1 }, style: { minor: 2 } }),
+      revisionPoints: 7,
+      revisionScore: 3.5,
+    });
+    expect(revisionLabel(r, null)).toBe(
+      '3 revision errors (1 major, 2 minor) in 2,000 words over 1 job signed off: 7 points, 3.5 per 1,000 words',
+    );
+    expect(revisionCategories(r)).toBe('Accuracy 1, Style 2');
+  });
+
+  it('names the pass mark only when the tenant set one', () => {
+    const r = scored({
+      revisionJobs: 2,
+      revisionWords: 1000,
+      revisionPoints: 0,
+      revisionScore: 0,
+    });
+    expect(revisionLabel({ ...r, meetsPassMark: true }, 5)).toBe(
+      'No revision error in 1,000 words over 2 jobs signed off: 0 points, 0 per 1,000 words, within the pass mark of 5',
+    );
+    expect(
+      revisionLabel(
+        { ...r, revisionScore: 6.25, revisionPoints: 6, meetsPassMark: false },
+        5,
+      ),
+    ).toMatch(/6\.25 per 1,000 words, above the pass mark of 5$/);
+    expect(revisionCategories(r)).toBeNull();
   });
 });

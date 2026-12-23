@@ -4,12 +4,23 @@
  * delivered came in by the deadline, and (issue #197) how many blocking QA findings
  * their deliveries carried for the words they were paid for, overall and per language
  * pair, and (issue #423) per specialty and with the reasons given for each decline.
- * Counts, each with its sample size, and deliberately never one score: a rate
- * without its denominator, or a number that ranks people, is what this must not
- * become. Pure: rows in, counts out. Which assignments a vendor holds, when their
+ * Counts, each with its sample size. The one score is the revision error score (issue
+ * #449, Louis's decision of 2026-12-23): the errors a reviser found, weighed by severity,
+ * per thousand words, always shown beside the counts and the sample it is over and never
+ * used to sort, filter or exclude anyone. A rate without its denominator, or a number that
+ * ranks people, is what this must not become. Pure: rows in, counts out. Which assignments a vendor holds, when their
  * `delivered` event happened and what was counted at delivery is `db`'s.
  */
-import { primarySubtag } from '@cat-tool/core/model';
+import {
+  addErrorCounts,
+  emptyErrorCounts,
+  errorPoints,
+  errorScore,
+  meetsPassMark,
+  primarySubtag,
+  type ErrorCounts,
+  type ErrorWeights,
+} from '@cat-tool/core/model';
 
 import { normalizeSpecialty } from './profile.js';
 import {
@@ -47,6 +58,12 @@ export interface RecordRow {
   readonly declineReason: DeclineReason | null;
   /** How many times the PM sent the delivered job back (issue #427): its rework rounds. */
   readonly reworkRounds: number;
+  /**
+   * The revision errors counted when the PM signed the job off (issue #449), or null when
+   * none were counted: not signed off yet, signed off before `.ctv` v16, or its project
+   * unreadable. Null is outside the sample, never a clean job.
+   */
+  readonly revisionErrors: ErrorCounts | null;
 }
 
 /** A language pair as the record groups by it: primary subtags, as frozen at offer. */
@@ -92,6 +109,15 @@ export interface VendorRecord {
   readonly reworked: number;
   /** The rework rounds of those jobs, summed: one job sent back twice is two. */
   readonly reworkRounds: number;
+  /**
+   * Signed-off jobs with revision errors counted and an analysis of more than zero words:
+   * the sample the next two figures, and the error score, are over (issue #449).
+   */
+  readonly revisionJobs: number;
+  /** Of `revisionJobs`, the words of their frozen analyses, summed. */
+  readonly revisionWords: number;
+  /** Of `revisionJobs`, their errors by category and severity, summed. */
+  readonly revisionErrors: ErrorCounts;
 }
 
 /** A vendor's record in one language pair. */
@@ -152,6 +178,9 @@ export function vendorRecord(rows: readonly RecordRow[]): VendorRecord {
   let qaWords = 0;
   let reworked = 0;
   let reworkRounds = 0;
+  let revisionJobs = 0;
+  let revisionWords = 0;
+  let revisionErrors = emptyErrorCounts();
   const declineReasons = Object.fromEntries(DECLINE_REASONS.map((r) => [r, 0])) as Record<
     DeclineReason,
     number
@@ -181,6 +210,11 @@ export function vendorRecord(rows: readonly RecordRow[]): VendorRecord {
       qaBlocking += row.blockingQa;
       qaWords += row.words;
     }
+    if (row.revisionErrors !== null && row.words !== null && row.words > 0) {
+      revisionJobs += 1;
+      revisionWords += row.words;
+      revisionErrors = addErrorCounts(revisionErrors, row.revisionErrors);
+    }
     const due = instant(row.deadline);
     const at = instant(row.deliveredAt);
     if (due === null || at === null) continue;
@@ -199,6 +233,9 @@ export function vendorRecord(rows: readonly RecordRow[]): VendorRecord {
     declineReasons,
     reworked,
     reworkRounds,
+    revisionJobs,
+    revisionWords,
+    revisionErrors,
   };
 }
 
@@ -314,4 +351,65 @@ export function vendorRecordInPair(
 export function blockingPerThousandWords(record: VendorRecord): number | null {
   if (record.qaJobs === 0 || record.qaWords === 0) return null;
   return (record.qaBlocking * 1000) / record.qaWords;
+}
+
+/** A record's revision error score under a tenant's weights (issue #449). */
+export interface RevisionScore {
+  /** The penalty points of the record's revision errors. */
+  readonly points: number;
+  /** Points per thousand words over the revision sample, or null for an empty one. */
+  readonly score: number | null;
+}
+
+/**
+ * The revision error score of a record: its errors weighed by severity (`errorPoints`),
+ * per thousand of the words revised (`errorScore`). Computed when read, under the weights in
+ * force, never stored: every vendor is read under one rule. A screen shows it beside the
+ * counts, the points and `revisionJobs` and `revisionWords`, never alone, and nothing sorts,
+ * filters or excludes a vendor by it.
+ *
+ * @param record The vendor's record (overall, in a pair or a specialty).
+ * @param weights The tenant's weights.
+ * @returns The points, and the score or null.
+ */
+export function revisionScore(
+  record: VendorRecord,
+  weights: ErrorWeights,
+): RevisionScore {
+  const points = errorPoints(record.revisionErrors, weights);
+  return {
+    points,
+    score: record.revisionJobs === 0 ? null : errorScore(points, record.revisionWords),
+  };
+}
+
+/** A record with its revision score beside it, as a screen is sent it (issue #449). */
+export interface ScoredRecord extends VendorRecord {
+  /** The penalty points of `revisionErrors` under the tenant's weights. */
+  readonly revisionPoints: number;
+  /** Points per thousand of `revisionWords`, or null for an empty sample. */
+  readonly revisionScore: number | null;
+  /** Whether the score is within the tenant's pass mark; null without a score or a mark. */
+  readonly meetsPassMark: boolean | null;
+}
+
+/**
+ * A record with its revision score and the pass mark's answer beside it, so a screen
+ * shows them and computes nothing.
+ *
+ * @param record The record.
+ * @param scoring The tenant's weights and pass mark (null for none).
+ * @returns The record and its score.
+ */
+export function scoreRecord(
+  record: VendorRecord,
+  scoring: { readonly weights: ErrorWeights; readonly passMark: number | null },
+): ScoredRecord {
+  const { points, score } = revisionScore(record, scoring.weights);
+  return {
+    ...record,
+    revisionPoints: points,
+    revisionScore: score,
+    meetsPassMark: meetsPassMark(score, scoring.passMark),
+  };
 }

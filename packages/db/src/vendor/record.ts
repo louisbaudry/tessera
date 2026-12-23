@@ -2,7 +2,8 @@
  * Each vendor's record on one roster (`planning/vendor-spec.md`, its #123 and #197
  * notes): a count over the assignments, their `delivered` events, the pair and the
  * analysis frozen at offer, the QA count fixed at delivery, and (issue #423) the
- * specialty named at offer and the reason given for a decline, read when asked and
+ * specialty named at offer and the reason given for a decline, and (issue #449) the
+ * revision errors frozen at sign-off, read when asked and
  * never stored, so it cannot disagree with the history it summarises. The counting
  * rules are `vendor-core`'s `vendorRecord`, `vendorRecordByPair` and
  * `vendorRecordBySpecialty`; this only
@@ -20,7 +21,10 @@ import {
 } from '@cat-tool/vendor-core';
 import type { Database } from 'better-sqlite3';
 
+import { revisionErrorsByAssignment } from './revision-errors.js';
+
 interface Row {
+  assignmentId: number;
   vendorId: number;
   status: RecordRow['status'];
   deadline: string | null;
@@ -44,7 +48,7 @@ interface Row {
 export function vendorRecordRows(db: Database): Map<number, RecordRow[]> {
   const rows = db
     .prepare(
-      `SELECT a.vendor_id AS vendorId, a.status AS status, a.deadline AS deadline,
+      `SELECT a.id AS assignmentId, a.vendor_id AS vendorId, a.status AS status, a.deadline AS deadline,
               (SELECT MIN(e.at) FROM assignment_event e
                 WHERE e.assignment_id = a.id AND e.to_status = 'delivered') AS deliveredAt,
               a.src_lang AS srcLang, a.tgt_lang AS tgtLang,
@@ -62,11 +66,14 @@ export function vendorRecordRows(db: Database): Map<number, RecordRow[]> {
         WHERE a.vendor_id IS NOT NULL`,
     )
     .all() as Row[];
+  // The revision errors frozen at sign-off (issue #449): one more query, not one per job.
+  const errors = revisionErrorsByAssignment(db);
   const byVendor = new Map<number, RecordRow[]>();
-  for (const { vendorId, srcLang, tgtLang, ...rest } of rows) {
+  for (const { assignmentId, vendorId, srcLang, tgtLang, ...rest } of rows) {
     const row: RecordRow = {
       ...rest,
       pair: srcLang !== null && tgtLang !== null ? { src: srcLang, tgt: tgtLang } : null,
+      revisionErrors: errors.get(assignmentId) ?? null,
     };
     const held = byVendor.get(vendorId);
     if (held) held.push(row);

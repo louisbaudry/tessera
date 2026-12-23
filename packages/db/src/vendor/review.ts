@@ -10,9 +10,11 @@ import { isBlocking, type AuditActor } from '@cat-tool/core';
 import type Database from 'better-sqlite3';
 
 import { listQaIssues } from '../project/qa-issues.js';
+import { countRevisionErrors } from '../project/revision-errors.js';
 import { assertQaCurrent } from '../project/qa-mode.js';
 import { getAssignment, moveAssignment, type Assignment } from './assignments.js';
 import { VendorError } from './error.js';
+import { freezeRevisionErrors } from './revision-errors.js';
 
 /** The project still has a blocking QA issue: a route's 409. */
 export class ReviewBlockedError extends VendorError {
@@ -48,12 +50,18 @@ export interface ReviewOptions {
  * `delivered → reviewed`, as the PM, if the project has no blocking issue.
  * An assignment that is not `delivered` is the machine's error (409), not the
  * gate's: the gate speaks only about a job that could otherwise be closed.
+ *
+ * The sign-off freezes the job's revision errors (issue #449) in its own transaction: the
+ * project's errors recorded after the job's first delivery and up to now, the time a
+ * reviser had the delivered work. Errors found before the first delivery were found in
+ * work not yet handed in, so they are not the job's.
  */
 export function reviewAssignment(
   roster: Database.Database,
   project: Database.Database,
   options: ReviewOptions,
 ): Assignment {
+  const now = options.now ?? new Date();
   const before = getAssignment(roster, options.assignmentId);
   if (before?.status === 'delivered') {
     const blocking = countBlockingQa(project);
@@ -71,6 +79,22 @@ export function reviewAssignment(
     by: 'pm',
     actor: options.actor,
     note: options.note ?? null,
-    now: options.now,
+    now,
+    afterMove: (tx, moved, at) => {
+      const firstDelivery = (
+        tx
+          .prepare(
+            `SELECT MIN(at) AS at FROM assignment_event
+              WHERE assignment_id = ? AND to_status = 'delivered'`,
+          )
+          .get(moved.id) as { at: string | null }
+      ).at;
+      freezeRevisionErrors(
+        tx,
+        moved.id,
+        countRevisionErrors(project, { after: firstDelivery, until: at }),
+        at,
+      );
+    },
   });
 }

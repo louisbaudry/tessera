@@ -55,6 +55,8 @@ import {
   type ProjectAction,
   type SegmenterRules,
   type TenantAction,
+  DEFAULT_ERROR_WEIGHTS,
+  ERROR_SEVERITIES,
 } from '@cat-tool/core';
 import {
   acceptExceptionProposal,
@@ -70,6 +72,10 @@ import {
   deleteAccountSession,
   confirmEditedSegment,
   listFileRevisions,
+  listFileRevisionErrors,
+  recordRevisionError,
+  RevisionErrorInput,
+  withdrawRevisionError,
   markRevised,
   RevisionError,
   withdrawRevision,
@@ -145,6 +151,9 @@ import {
   type Tenant,
   type TenantMembership,
   type TmSummary,
+  getErrorScoring,
+  setErrorScoring,
+  VendorError,
 } from '@cat-tool/db';
 import multipart from '@fastify/multipart';
 import fastifyStatic from '@fastify/static';
@@ -176,7 +185,7 @@ import {
 } from './connector-oauth.js';
 import { CONNECTOR_RATE_LIMIT, MCP_PATH, registerConnectorRoutes } from './connector.js';
 import { FixedWindowLimiter } from './rate-limit.js';
-import { openRoster } from './roster.js';
+import { openOrCreateRoster, openRoster } from './roster.js';
 import { registerQaModeRoutes } from './qa-mode.js';
 import { registerReplaceRoutes } from './replace.js';
 import { registerSuggestionRoutes } from './suggestions.js';
@@ -970,11 +979,14 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
           return reply.code(404).send({ error: `no file #${req.params.fileId}` });
         }
         // The revision marks beside the segments (issue #171, §7.12): the page asks
-        // `isRevised` of each, so its own edit drops a badge without asking here.
+        // `isRevised` of each, so its own edit drops a badge without asking here. The
+        // errors a reviser recorded ride along (issue #449), notes included: whoever reads
+        // the project reads what was found in it, the translator on a grant too.
         return {
           file,
           segments: listSegments(db, fileId),
           revisions: listFileRevisions(db, fileId),
+          revisionErrors: listFileRevisionErrors(db, fileId),
         };
       } finally {
         db.close();
@@ -1332,6 +1344,68 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
       },
     });
   }
+
+  // An error a reviser found in a segment, recorded or taken back (issue #449, v1-spec.md
+  // §7.14): `recordRevisionError`/`withdrawRevisionError` with the session's actor, under the
+  // same `revise` action as the mark, so the project's translator on a grant cannot record
+  // errors against their own work. The error is named by its row, which no rerun replaces.
+  app.post<{
+    Params: { name: string; segmentId: string };
+    Body: { category?: unknown; severity?: unknown; note?: unknown };
+  }>('/api/projects/:name/segments/:segmentId/errors', async (req, reply) => {
+    const opened = openProject(req, reply, req.params.name, 'revise');
+    if (!opened) return reply;
+    const { db } = opened;
+    try {
+      const id = Number(req.params.segmentId);
+      if (!Number.isInteger(id) || !getSegment(db, id)) {
+        return reply.code(404).send({ error: `no segment #${req.params.segmentId}` });
+      }
+      const body = req.body ?? {};
+      if (typeof body !== 'object' || Array.isArray(body)) {
+        return reply.code(400).send({ error: 'the body must be a JSON object' });
+      }
+      try {
+        const recorded = recordRevisionError(db, id, {
+          category: body.category,
+          severity: body.severity,
+          note: body.note,
+          actor: sessionActor(req),
+        });
+        return reply.code(201).send({ revisionError: recorded });
+      } catch (err) {
+        if (err instanceof RevisionErrorInput) {
+          return reply.code(err.locked ? 409 : 400).send({ error: err.message });
+        }
+        throw err;
+      }
+    } finally {
+      db.close();
+    }
+  });
+
+  app.delete<{ Params: { name: string; errorId: string } }>(
+    '/api/projects/:name/revision-errors/:errorId',
+    async (req, reply) => {
+      const opened = openProject(req, reply, req.params.name, 'revise');
+      if (!opened) return reply;
+      const { db } = opened;
+      try {
+        const id = Number(req.params.errorId);
+        const withdrawn = Number.isInteger(id)
+          ? withdrawRevisionError(db, id, { actor: sessionActor(req) })
+          : null;
+        if (!withdrawn) {
+          return reply
+            .code(404)
+            .send({ error: `no revision error #${req.params.errorId}` });
+        }
+        return { withdrawn };
+      } finally {
+        db.close();
+      }
+    },
+  );
 
   // A finding set aside, or counted again (backlog #33, spec §6.4):
   // `dismissQaIssue`/`reinstateQaIssue` with the session's actor, so the
@@ -2739,6 +2813,70 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
       req.membership !== null && tenantRoleAllows(req.membership.role, 'margins'),
     ...(options.webhooks?.now ? { now: options.webhooks.now } : {}),
   });
+
+  // --- the revision error score's weights and pass mark (issue #449) -------
+  // One policy for every vendor of the tenant: any staff member reads it (the score is on
+  // the roster screen a pm uses), only an admin sets it (`scoring`). A vendor reads the
+  // defaults an empty roster gives and may set nothing. Each change is logged in the roster.
+  app.get('/api/error-scoring', async (req) => {
+    const tenant = tenantFor(req, 'work');
+    const roster = tenant ? openRoster(config.storageRoot, tenant) : null;
+    try {
+      return {
+        scoring: roster
+          ? getErrorScoring(roster)
+          : { weights: DEFAULT_ERROR_WEIGHTS, passMark: null },
+      };
+    } finally {
+      roster?.close();
+    }
+  });
+
+  app.put<{ Body: { weights?: unknown; passMark?: unknown } | undefined }>(
+    '/api/error-scoring',
+    async (req, reply) => {
+      const tenant = tenantFor(req, 'scoring');
+      if (!tenant) {
+        return reply
+          .code(403)
+          .send({ error: 'only a tenant’s admin sets its error scoring' });
+      }
+      const { weights, passMark } = req.body ?? {};
+      const w = weights as Record<string, unknown> | null | undefined;
+      if (
+        typeof w !== 'object' ||
+        w === null ||
+        Array.isArray(w) ||
+        !ERROR_SEVERITIES.every((sev) => typeof w[sev] === 'number')
+      ) {
+        return reply
+          .code(400)
+          .send({ error: 'weights must give a number for minor, major and critical' });
+      }
+      if (passMark !== null && typeof passMark !== 'number') {
+        return reply.code(400).send({ error: 'passMark must be a number or null' });
+      }
+      const roster = openOrCreateRoster(config.storageRoot, tenant);
+      try {
+        const scoring = setErrorScoring(roster, {
+          weights: {
+            minor: w.minor as number,
+            major: w.major as number,
+            critical: w.critical as number,
+          },
+          passMark,
+          actor: sessionActor(req),
+        });
+        return { scoring };
+      } catch (err) {
+        if (err instanceof VendorError)
+          return reply.code(400).send({ error: err.message });
+        throw err;
+      } finally {
+        roster.close();
+      }
+    },
+  );
 
   // --- signed webhooks for the vendor events (backlog #125) ---------------
   // The queue is in each tenant's roster, written with the event it reports; this

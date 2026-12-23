@@ -517,7 +517,9 @@ describe('the migration', () => {
       .run();
     old.close();
     const migrated = openVendorFile(v1);
-    expect(migrated.pragma('user_version', { simple: true })).toBe(15);
+    expect(migrated.pragma('user_version', { simple: true })).toBe(
+      VENDOR_MIGRATIONS.length,
+    );
     expect(listVendors(migrated)).toHaveLength(1);
     expect(migrated.prepare('SELECT COUNT(*) AS n FROM assignment').get()).toEqual({
       n: 0,

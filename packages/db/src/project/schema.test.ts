@@ -52,6 +52,7 @@ describe('openProjectDb', () => {
       'qa_rule_setting',
       'qa_untranslated_allowlist',
       'reference_file',
+      'revision_error',
       'segment',
       'segment_revision',
       'tm_ref',

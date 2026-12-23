@@ -5,9 +5,11 @@
  * and the link is shown once, in the response that created it, because only its hash
  * is kept. A lost link is replaced by inviting the address again.
  */
+import type { VendorRecord } from '@cat-tool/vendor-core';
 import { useCallback, useState, type FormEvent } from 'react';
 
-import { api, type InvitationView, type RosterEntry } from './api.js';
+import { api, type ErrorScoring, type InvitationView, type RosterEntry } from './api.js';
+import { ErrorScoringForm } from './ErrorScoringForm.js';
 import { formatDeadline } from './jobs.js';
 import {
   canWithdraw,
@@ -25,7 +27,10 @@ import {
   pairLabel,
   qaLabel,
   reworkLabel,
+  revisionCategories,
+  revisionLabel,
   RECORD_CAVEAT,
+  SCORE_CAVEAT,
   unpairedLabel,
   unspecifiedLabel,
 } from './vendor-record.js';
@@ -48,6 +53,7 @@ export function Vendors({ canManageWebhooks }: { canManageWebhooks: boolean }) {
       {fresh && <FreshLink email={fresh.email} link={fresh.link} />}
       <Invitations key={`i${version}`} onChanged={() => setVersion((v) => v + 1)} />
       <Roster key={`r${version}`} />
+      {canManageWebhooks && <ErrorScoringForm onSaved={() => setVersion((v) => v + 1)} />}
       {canManageWebhooks && <Webhooks />}
     </div>
   );
@@ -226,7 +232,7 @@ function InvitationLine({
  * (issue #423), on time, the jobs sent back for rework when any were (issue #427), and
  * the QA count when there is one.
  */
-function recordLine(record: RosterEntry['record']): string {
+function recordLine(record: VendorRecord): string {
   const qa = qaLabel(record);
   const declines = declinesLabel(record);
   const rework = reworkLabel(record);
@@ -239,12 +245,37 @@ function recordLine(record: RosterEntry['record']): string {
   ].join(' \u00b7 ');
 }
 
+/**
+ * The revision errors and their score (issue #449), on a line of their own under the
+ * counts: the score is read after what it is made of, never alone, and orders nothing.
+ */
+function RevisionLine({
+  record,
+  passMark,
+}: {
+  record: RosterEntry['record'];
+  passMark: number | null;
+}) {
+  // An older server sends no score: say nothing rather than a score of nothing.
+  if (record.revisionJobs === undefined) return null;
+  const label = revisionLabel(record, passMark);
+  if (label === null) return null;
+  const categories = revisionCategories(record);
+  return (
+    <span className="record-revision">
+      {label}
+      {categories && <> ({categories})</>}
+    </span>
+  );
+}
+
 function Roster() {
   const roster = useLoad(
     useCallback((token, signal) => api.rosterVendors(token, signal), []),
   );
   if (roster.state !== 'done') return null;
   const { vendors } = roster.data;
+  const scoring: ErrorScoring | undefined = roster.data.scoring;
   return (
     <section className="list" aria-label="Your vendors">
       <h2>
@@ -259,6 +290,7 @@ function Roster() {
               <span>{v.displayName ?? `Vendor #${v.accountId}`}</span>
               <span className="muted record">
                 {recordLine(v.record)}
+                <RevisionLine record={v.record} passMark={scoring?.passMark ?? null} />
                 {v.recordByPair.pairs.length > 0 && (
                   <details className="record-pairs">
                     <summary>By language pair</summary>
@@ -295,6 +327,7 @@ function Roster() {
         </ul>
       )}
       {vendors.length > 0 && <p className="muted">{RECORD_CAVEAT}</p>}
+      {vendors.length > 0 && <p className="muted">{SCORE_CAVEAT}</p>}
     </section>
   );
 }

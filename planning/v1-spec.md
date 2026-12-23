@@ -2483,8 +2483,8 @@ sentence in its target where it has one and in its source, greyed, where it does
 A second person reads a confirmed segment against its source and marks it revised, or changes it
 first. Revision is ISO 17100's word for this step (`GLOSSARY.md`), kept apart from an assignment's
 `reviewed` state, which is a PM's sign-off on a whole job. Louis decided on 2026-12-20: TypeScript,
-and this step alone. The bilingual export (#448) and error scoring (#449) are cards of their own, and
-so was a reviser on a grant (#447, below). What it is:
+and this step alone. The bilingual export (#448, §7.13) and error scoring (#449, §7.14) were cards of their own,
+and so was a reviser on a grant (#447, below). What it is:
 
 - **A revision mark is a segment's version, never a status.** `segment_revision` (project v27) holds
   at most one row per segment: the segment's `updated_at` when it was marked, and when. A segment is
@@ -2535,9 +2535,9 @@ so was a reviser on a grant (#447, below). What it is:
   commands; a reviser on a grant gets both.
 - **Nothing gates on it.** Export, delivery and the assignment's `reviewed` state (`vendor-spec.md`
   §4) do not ask for marks; making one a gate is a decision for later.
-- **Not built:** error categories or a score (#449), and a paid revision job (an assignment kind
-  with its own pay tier). The bilingual revision table (#448) is §7.13. Nothing here makes a tenant ISO 17100 conformant; it
-  records that a second reading happened and who did it.
+- **Not built:** a paid revision job (an assignment kind with its own pay tier). The bilingual
+  revision table (#448) is §7.13, and error categories and their score (#449) §7.14. Nothing here
+  makes a tenant ISO 17100 conformant; it records that a second reading happened and who did it.
 
 ### 7.13 The bilingual revision table (`@cat-tool/core`, `@cat-tool/db`, `@cat-tool/server`, `@cat-tool/web`; issue #448)
 
@@ -2565,6 +2565,64 @@ it on 2026-12-21, in TypeScript; the card fixes it as an export only.
 - **Not built:** reading a reviser's changes back in (a table is not a round trip: a merge needs
   the segment ids, a stale-version rule and a decision on who the edit's actor is), and an XLIFF
   form (an XLIFF file already exports as XLIFF).
+
+### 7.14 Revision errors and their score (`@cat-tool/core`, `@cat-tool/db`, `@cat-tool/vendor-core`, `@cat-tool/server`, `@cat-tool/web`; issue #449)
+
+A reviser says not only that a segment was read (§7.12) but what was wrong with it: an error of a
+category and a severity, with an optional note. At the PM's sign-off the job's errors are counted
+into the vendor's record, where they are read as counts and as one weighted score. Louis decided on
+2026-12-23: TypeScript, and counts plus a weighted score. The idea of an error typology with
+severities and a penalty per thousand words is MQM's and ISO 5060's (kind A in `prior-art.md`, an
+idea only); **neither text has been read here**, so the categories, their wording and the default
+weights are Tessera's own, and nothing may call this MQM or ISO 5060 conformant.
+
+- **Six categories and three severities, in our words** (`core/model/revision-error.ts`, the one
+  definition): `accuracy` (the target says something the source does not), `terminology`,
+  `language` (grammar, spelling, punctuation), `style`, `locale` (a date, number or format wrong for
+  the target locale) and `markup` (a tag or formatting lost or broken); `minor`, `major`, `critical`.
+  Each list is a frozen literal in its migration, tied to the constant by `db/check-lists.test.ts`.
+- **An error is a row beside the segment, never a status of it.** `revision_error` (project v28):
+  the segment, the category, the severity, a note of at most 500 characters, the segment's version
+  the reviser read, and when. It outlives later edits (what was read is what was wrong); a merge
+  that removes its segment removes it (a cascade). Withdrawing deletes the row. Recording writes
+  `segment.error_recorded` (detail: the error's id, category, severity and version) and withdrawing
+  `segment.error_withdrawn` (id, category, severity), in the row's transaction; **the note is never
+  in the audit detail**, since it can quote the client's text. A locked segment is refused (a 409).
+- **Who may record: whoever may revise** (the `revise` action, §7.12), so the project's translator
+  on a grant cannot. Whoever reads the project sees the errors, notes included, in the editor.
+- **Frozen at sign-off, into the roster.** `reviewAssignment` counts the project's errors recorded
+  after the job's first delivery and up to the sign-off, by category and severity, and writes them in
+  its own transaction to `assignment_revision_count` and `assignment_revision_error` (`.ctv` v16,
+  immutable by trigger). A job signed off with nothing recorded has a count row and no error rows: it
+  is in the sample with no error. A job never signed off, or signed off before v16, has no count row
+  and is **outside the sample, never clean**. The window is a project's, not a file's or a person's:
+  two jobs on one project in the same window would each count the other's errors; one job per
+  project is the case today.
+- **The score is points per 1,000 words, read under the tenant's current weights, never stored.**
+  Points are each error weighed by its severity (`errorPoints`), the words are the frozen analysis of
+  the jobs in the sample (`revisionWords`), and the score is `points × 1000 / words` (`errorScore`),
+  null with no words. `scoreRecord` (`vendor-core/src/record.ts`) adds the points, the score and
+  whether it meets the pass mark to every record the server sends (overall, by pair, by specialty and
+  in eligibility), so the screen never computes it. Nothing sorts, filters or excludes a vendor by it.
+- **The weights and the pass mark are the tenant's setting** (`error_scoring_setting`, `.ctv` v16,
+  absence-based): no row is the defaults, minor 1, major 5, critical 10, and no pass mark. Those
+  defaults are Tessera's choice, from no standard. A weight is a whole number from 0 to 100 and they
+  never decrease with severity; a pass mark is a number from 0 to 1,000, read as "at most this many
+  points per 1,000 words" (`errorScoringProblem`). Setting them is `scoring`, a tenant action an
+  admin alone holds, logged as `vendor.error_scoring_changed` with the values before and after; any
+  staff member reads them, and a vendor reads the defaults.
+- **Routes:** `POST /api/projects/:name/segments/:id/errors` and `DELETE
+  /api/projects/:name/revision-errors/:id` (`revise`); the segment list returns the file's errors
+  (`revisionErrors`); `GET` and `PUT /api/error-scoring`; `GET /api/vendors` sends the scoring beside
+  the records.
+- **The screens:** the editor's "Revision errors" panel lists the file's errors by segment, each a
+  jump, and for whoever may revise records one on the segment in hand (the open one, else the row
+  under the cursor) and withdraws one. The Vendors screen prints the revision line after the other
+  counts: the errors by severity, the words and the jobs, then the points and the score, and the pass
+  mark only when one is set; an admin sets the weights there.
+- **Not built:** errors in the bilingual revision table (§7.13), a severity or category per tenant,
+  a reviser's own record, and any gate on the score. A score is one reviser's reading of one job: the
+  screen says so beside it.
 
 ## 8. Risks
 

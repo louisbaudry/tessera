@@ -12,7 +12,12 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { hashPassword, segmentWords, type AuditActor } from '@cat-tool/core';
+import {
+  emptyErrorCounts,
+  hashPassword,
+  segmentWords,
+  type AuditActor,
+} from '@cat-tool/core';
 import {
   addRosterMembership,
   addVendor,
@@ -1310,7 +1315,7 @@ describe('the owner’s roster', () => {
     expect((await vendorsOf(await login('dave'))).json()).toEqual({ vendors: [] });
   });
 
-  it('shows each vendor’s record as counts with their sample, and never a score', async () => {
+  it('shows each vendor’s record as counts with their sample, and the revision score beside them', async () => {
     const a = await aliceWithProject();
     const b = await login('bob');
     // Three offers to bob: one delivered by its deadline, one past it, one declined.
@@ -1344,6 +1349,13 @@ describe('the owner’s roster', () => {
       // Neither delivery was sent back (issue #427).
       reworked: 0,
       reworkRounds: 0,
+      // Neither job was signed off, so no revision errors were counted (issue #449).
+      revisionJobs: 0,
+      revisionWords: 0,
+      revisionErrors: emptyErrorCounts(),
+      revisionPoints: 0,
+      revisionScore: null,
+      meetsPassMark: null,
     });
     // A vendor nobody has offered anything has the empty record, not a missing one.
     expect(vendors.find((v) => v.accountId === carol.id)!.record).toEqual({
@@ -1358,8 +1370,13 @@ describe('the owner’s roster', () => {
       declineReasons: { no_capacity: 0, rate: 0, subject: 0, language_pair: 0, other: 0 },
       reworked: 0,
       reworkRounds: 0,
+      revisionJobs: 0,
+      revisionWords: 0,
+      revisionErrors: emptyErrorCounts(),
+      revisionPoints: 0,
+      revisionScore: null,
+      meetsPassMark: null,
     });
-    for (const v of vendors) expect(Object.keys(v.record)).not.toContain('score');
   });
 
   it('adds a vendor account, with languages and specialties, once', async () => {
@@ -1613,6 +1630,205 @@ describe('reconciling grants with the roster', () => {
       (await app.inject({ method: 'POST', url: '/api/assignments/reconcile' }))
         .statusCode,
     ).toBe(401);
+  });
+});
+
+describe('revision errors and their score (issue #449)', () => {
+  type Scored = {
+    revisionJobs: number;
+    revisionWords: number;
+    revisionErrors: Record<string, Record<string, number>>;
+    revisionPoints: number;
+    revisionScore: number | null;
+    meetsPassMark: boolean | null;
+  };
+  const bobRecord = async (a: string) =>
+    (await app.inject({ method: 'GET', url: '/api/vendors', headers: as(a) }))
+      .json<{ vendors: Array<{ accountId: number; record: Scored }> }>()
+      .vendors.find((v) => v.accountId === bob.id)!.record;
+  const firstSegment = async (token: string, q = '') => {
+    const res = await app.inject({
+      method: 'GET',
+      url: `/api/projects/job/files/1/segments${q}`,
+      headers: as(token),
+    });
+    return (
+      res.json() as { segments: Array<{ id: number; locked: boolean }> }
+    ).segments.find((x) => !x.locked)!.id;
+  };
+  const recordError = (token: string, segmentId: number, body: unknown, q = '') =>
+    app.inject({
+      method: 'POST',
+      url: `/api/projects/job/segments/${segmentId}/errors${q}`,
+      headers: as(token),
+      payload: body as Record<string, unknown>,
+    });
+  const scoring = (token: string, body?: unknown) =>
+    app.inject({
+      method: body === undefined ? 'GET' : 'PUT',
+      url: '/api/error-scoring',
+      headers: as(token),
+      ...(body === undefined ? {} : { payload: body as Record<string, unknown> }),
+    });
+
+  it('records errors on the delivered job, freezes them at sign-off and scores the vendor', async () => {
+    const a = await aliceWithProject();
+    expect((await post(a, offerBody())).statusCode).toBe(201);
+    await deliveredByBob();
+    const segmentId = await firstSegment(a);
+
+    const one = await recordError(a, segmentId, {
+      category: 'accuracy',
+      severity: 'major',
+      note: 'the date is wrong',
+    });
+    expect(one.statusCode, one.body).toBe(201);
+    expect(one.json()).toMatchObject({
+      revisionError: {
+        segmentId,
+        category: 'accuracy',
+        severity: 'major',
+        note: 'the date is wrong',
+      },
+    });
+    expect(
+      (await recordError(a, segmentId, { category: 'style', severity: 'minor' }))
+        .statusCode,
+    ).toBe(201);
+    const withdrawn = await recordError(a, segmentId, {
+      category: 'markup',
+      severity: 'critical',
+    });
+    const withdrawnId = (withdrawn.json() as { revisionError: { id: number } })
+      .revisionError.id;
+    const del = await app.inject({
+      method: 'DELETE',
+      url: `/api/projects/job/revision-errors/${withdrawnId}`,
+      headers: as(a),
+    });
+    expect(del.statusCode, del.body).toBe(200);
+    expect(
+      (
+        await app.inject({
+          method: 'DELETE',
+          url: `/api/projects/job/revision-errors/${withdrawnId}`,
+          headers: as(a),
+        })
+      ).statusCode,
+    ).toBe(404);
+
+    // The segment list carries them, for the editor.
+    const listed = await app.inject({
+      method: 'GET',
+      url: '/api/projects/job/files/1/segments',
+      headers: as(a),
+    });
+    expect(
+      (
+        listed.json() as { revisionErrors: Array<{ category: string }> }
+      ).revisionErrors.map((e) => e.category),
+    ).toEqual(['accuracy', 'style']);
+
+    // Nothing is in the record until the PM signs the job off.
+    expect(await bobRecord(a)).toMatchObject({ revisionJobs: 0, revisionScore: null });
+    expect((await review(a, 1)).statusCode).toBe(200);
+    const words = analysedWords(await get(a, 1));
+    const record = await bobRecord(a);
+    expect(record).toMatchObject({
+      revisionJobs: 1,
+      revisionWords: words,
+      revisionPoints: 6,
+      revisionScore: (6 * 1000) / words,
+      meetsPassMark: null,
+    });
+    expect(record.revisionErrors.accuracy).toEqual({ minor: 0, major: 1, critical: 0 });
+
+    // The admin's weights and pass mark read every vendor under one rule.
+    const set = await scoring(a, {
+      weights: { minor: 2, major: 10, critical: 20 },
+      passMark: 1,
+    });
+    expect(set.statusCode, set.body).toBe(200);
+    expect((await scoring(a)).json()).toEqual({
+      scoring: { weights: { minor: 2, major: 10, critical: 20 }, passMark: 1 },
+    });
+    expect(await bobRecord(a)).toMatchObject({
+      revisionPoints: 12,
+      revisionScore: (12 * 1000) / words,
+      meetsPassMark: (12 * 1000) / words <= 1,
+    });
+  });
+
+  it('refuses a bad error, and refuses the translator on a grant', async () => {
+    const a = await aliceWithProject();
+    expect((await post(a, offerBody())).statusCode).toBe(201);
+    const b = await login('bob');
+    expect((await act(b, 1, 'accept')).statusCode).toBe(200);
+    const segmentId = await firstSegment(a);
+    expect(
+      (await recordError(a, segmentId, { category: 'typo', severity: 'minor' }))
+        .statusCode,
+    ).toBe(400);
+    expect(
+      (await recordError(a, segmentId, { category: 'style', severity: 'huge' }))
+        .statusCode,
+    ).toBe(400);
+    expect(
+      (await recordError(a, 999_999, { category: 'style', severity: 'minor' }))
+        .statusCode,
+    ).toBe(404);
+    const q = `?tenant=${tenantOf(config, alice).id}`;
+    const translator = await recordError(
+      b,
+      segmentId,
+      { category: 'style', severity: 'minor' },
+      q,
+    );
+    expect(translator.statusCode, translator.body).toBe(403);
+  });
+
+  it('lets only an admin set the scoring, and checks what is sent', async () => {
+    const a = await login('alice');
+    expect((await scoring(a)).json()).toEqual({
+      scoring: { weights: { minor: 1, major: 5, critical: 10 }, passMark: null },
+    });
+    expect(
+      (
+        await scoring(a, {
+          weights: { minor: 5, major: 1, critical: 10 },
+          passMark: null,
+        })
+      ).statusCode,
+    ).toBe(400);
+    expect((await scoring(a, { weights: { minor: 1 }, passMark: null })).statusCode).toBe(
+      400,
+    );
+    expect(
+      (await scoring(a, { weights: { minor: 1, major: 5, critical: 10 }, passMark: 'x' }))
+        .statusCode,
+    ).toBe(400);
+
+    const platform = openPlatformDb(config.dbPath);
+    createAccount(platform, {
+      email: 'erin@example.com',
+      passwordHash: hashPassword('erin-pw'),
+      actor: SETUP,
+      joinTenant: { tenantId: tenantOf(config, alice).id, role: 'pm' },
+    });
+    platform.close();
+    const e = await login('erin');
+    expect((await scoring(e)).statusCode).toBe(200);
+    expect(
+      (await scoring(e, { weights: { minor: 1, major: 5, critical: 10 }, passMark: 3 }))
+        .statusCode,
+    ).toBe(403);
+    // A vendor reads the defaults an empty roster gives, and sets nothing.
+    const b = await login('bob');
+    expect((await scoring(b)).json()).toMatchObject({ scoring: { passMark: null } });
+    expect(
+      (await scoring(b, { weights: { minor: 1, major: 5, critical: 10 }, passMark: 3 }))
+        .statusCode,
+    ).toBe(403);
   });
 });
 

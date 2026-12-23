@@ -4888,6 +4888,24 @@ rest of that range:
   the revise key answered by the server, withdrawn). Not verified: a vendor on two tenants' rosters revising both,
   beyond the host filter the feed shares with the rest.
 
+- **Issue #449 · ~~Error categories and severities in revision, rolled up per vendor~~ · DONE — `core/model/revision-error.ts`, `db/project/revision-errors.ts`, `db/vendor/revision-errors.ts`, `web/src/RevisionErrorsPanel.tsx`**
+  (2026-12-23; `v1-spec.md` §7.14, `vendor-spec.md` #449 note.) Louis chose TypeScript and counts plus a weighted
+  score. A reviser records an error of one of six categories and three severities on a segment (project v28,
+  `revision_error`, audited without its note); the PM's sign-off counts the job's errors into the roster (`.ctv`
+  v16, frozen by trigger); the record shows them as counts and as points per 1,000 words under the tenant's weights,
+  which an admin sets (`scoring`, a new tenant action). The idea is MQM's and ISO 5060's, neither read, so the
+  typology and the default weights 1, 5 and 10 are Tessera's and are said to be. What it taught: the vendor record's
+  rule "never a score" was a decision, not a law, and it changed in one place with its reason, so the record now holds
+  exactly one score printed after what it is made of; the score is read under today's weights rather than stored, so
+  a change of weights rereads every vendor under one rule; and the count window is the project's (first delivery to
+  sign-off), which holds while a project has one job and would count a second job's errors twice. Verified: the
+  rules on weights, the score and the pass mark, the audit details (no note) and the chain, the freeze and its
+  window (seen to fail with the window removed), the routes as owner, as the translator on a grant (403), as a pm
+  (403 on the scoring) and as a vendor, the record through `/api/vendors` before and after a change of weights, and
+  `e2e/revision-errors.spec.ts` (recorded, kept across a reload and withdrawn from the panel; the admin's form).
+  Not verified: errors in the bilingual revision table (not built), and how a reviser reads the panel in a screen
+  reader.
+
 ### Epic 14 — Tenancy (spec'd 2026-10-23, not started)
 
 Design in `planning/tenant-spec.md` (issue #290, decisions D1 to D11). Louis's

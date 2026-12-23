@@ -21,6 +21,7 @@ export * from './pretranslate.js';
 export * from './confirm.js';
 export * from './confirm-target.js';
 export * from './revisions.js';
+export * from './revision-errors.js';
 export * from './restructure.js';
 export * from './glossary-refs.js';
 export * from './qa-settings.js';

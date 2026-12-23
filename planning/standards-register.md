@@ -49,7 +49,7 @@ and the clauses it meets go in the clause map (§5). Louis decided on
 | **ISO 18587:2017**, full post-editing of MT output | Full post-editing to a quality comparable to human translation; post-editor competences; the client agrees to MT use. | Draft engine off until the client consents per engine (`client_engine_consent`); a draft is a suggestion a person accepts (`acceptDraftSuggestion`), never a target; the accepted origin `mt_draft` is stored on the segment. | Per-job record must say whether MT drafts were used, so the tenant knows which standard the job falls under (#335). See §3 for the tension with the invisible engine. |
 | **ISO 20771:2020**, legal translation | ISO 17100's process with stricter translator competences for legal work, confidentiality and records. | As ISO 17100. | Covered by the same two cards plus a `legal` specialty, which is free text today. |
 | **ISO 11669:2024**, translation projects (general guidance) | Agree a structured specification per project (audience, purpose, terminology, style, deliverables) before work starts. Guidance, not certifiable. _Edition year unconfirmed._ | Project holds a language pair, client number, glossary and memory refs; no structured brief. | #148 (versioned style guide) is the nearest card; a structured project brief belongs with it when it is specified, not in a card of its own yet. |
-| **ISO 5060:2024**, evaluation of translation output | An error typology with severities and a scoring method for judging a translation. | QA rules (`core/qa/rules.ts`) are checks, not an evaluation; no error-typed scoring. | Scoring half of #171. |
+| **ISO 5060:2024**, evaluation of translation output | An error typology with severities and a scoring method for judging a translation. | QA rules (`core/qa/rules.ts`) are checks, not an evaluation. A reviser records revision errors of six categories and three severities in our own words, counted at sign-off and scored per 1,000 words under the tenant's weights (`v1-spec.md` §7.14, #449). The standard has not been read: the typology and the default weights are Tessera's, not the standard's, and nothing here claims conformance. | Built as an idea only (#449); a clause map waits for the text. |
 
 ## 2. Format and code standards (conformance the software has)
 
@@ -93,8 +93,8 @@ Filed 2026-11-02 as `Idea:` issues:
   and roster, never stored as a second copy.
 - #336, v1: TBX (ISO 30042) import and export for `.ctg`.
 
-The ISO 17100 revision step is built per segment (#171); the ISO 5060
-scoring is #449; #193 WCAG / ISO/IEC 40500. #327 (ISO 4217 in the portal) is built.
+The ISO 17100 revision step is built per segment (#171); error categories
+and a score in the spirit of ISO 5060 are built, unread and unclaimed (#449); #193 WCAG / ISO/IEC 40500. #327 (ISO 4217 in the portal) is built.
 
 ## 5. The clause map: how a spec is shown to meet a standard
 

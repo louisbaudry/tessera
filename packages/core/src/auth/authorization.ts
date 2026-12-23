@@ -30,7 +30,8 @@ export type TenantRole = (typeof TENANT_ROLES)[number];
  * client consents to, where webhooks go, and who may read the tenant's own audit log
  * (backlog #211): a log names every staff member's acts, so it is an admin's. `margins` is the
  * client's price on a project and the margin report (issue #154): what the tenant earns on a job is
- * the business's own figure, so an admin's too.
+ * the business's own figure, so an admin's too. `scoring` is the weights and the pass mark the
+ * vendors' revision error score is read under (issue #449): one policy for every vendor, an admin's.
  */
 export const TENANT_ACTIONS = [
   'work',
@@ -39,12 +40,13 @@ export const TENANT_ACTIONS = [
   'webhooks',
   'audit',
   'margins',
+  'scoring',
 ] as const;
 export type TenantAction = (typeof TENANT_ACTIONS)[number];
 
 /** A `Record` over the role union, so a new role fails typecheck until it says what it may do. */
 const TENANT_PERMITTED: Readonly<Record<TenantRole, readonly TenantAction[]>> = {
-  admin: ['work', 'staff', 'consent', 'webhooks', 'audit', 'margins'],
+  admin: ['work', 'staff', 'consent', 'webhooks', 'audit', 'margins', 'scoring'],
   pm: ['work'],
 };
 

@@ -231,6 +231,16 @@ const V27_AUDIT_ACTIONS = [
   'segment.revision_withdrawn',
 ] as const satisfies readonly ProjectAuditAction[];
 
+/**
+ * `audit_event.action` since v28: v27's list, and `segment.error_recorded` and
+ * `segment.error_withdrawn` (issue #449, `v1-spec.md` §7.14).
+ */
+const V28_AUDIT_ACTIONS = [
+  ...V27_AUDIT_ACTIONS,
+  'segment.error_recorded',
+  'segment.error_withdrawn',
+] as const satisfies readonly ProjectAuditAction[];
+
 const v1: Migration = {
   version: 1,
   description: 'initial project schema (v1-spec.md §4.1)',
@@ -892,6 +902,37 @@ const v27: Migration = {
 };
 
 /**
+ * v28 (issue #449, `v1-spec.md` §7.14): `revision_error`, what a reviser found wrong in a
+ * segment, as one of six categories and three severities, with an optional note. A row is
+ * evidence beside the segment, never a change of it: it holds the segment's version the
+ * reviser read and outlives later edits (the error was the translator's, whoever fixed it).
+ * Withdrawing one deletes the row; the log keeps both acts (`audit_event`, widened here). A
+ * merge that deletes a segment deletes its errors, as it does its mark. The lists are
+ * literals, as every migration's are (backlog #64).
+ */
+const v28: Migration = {
+  version: 28,
+  description:
+    'revision_error, and audit_event widened with segment.error_recorded and segment.error_withdrawn (issue #449)',
+  up: (db) => {
+    db.exec(`
+      CREATE TABLE revision_error (
+        id          INTEGER PRIMARY KEY,
+        segment_id  INTEGER NOT NULL REFERENCES segment(id) ON DELETE CASCADE,
+        category    TEXT    NOT NULL CHECK (category IN ('accuracy', 'terminology', 'language', 'style', 'locale', 'markup')),
+        severity    TEXT    NOT NULL CHECK (severity IN ('minor', 'major', 'critical')),
+        note        TEXT    CHECK (note IS NULL OR (length(note) BETWEEN 1 AND 500)),
+        version     TEXT    NOT NULL,
+        recorded_at TEXT    NOT NULL
+      );
+      CREATE INDEX revision_error_segment ON revision_error(segment_id);
+      CREATE INDEX revision_error_recorded ON revision_error(recorded_at);
+    `);
+    rebuildTable(db, 'audit_event', auditEventDdl(V28_AUDIT_ACTIONS));
+  },
+};
+
+/**
  * `origin` has no CHECK constraint: it is a deliberately open string
  * (`v1-spec.md` §4.3) so a future match kind — `tm_fuzzy_85`, `tm_ice` —
  * is just a new value, never a migration.
@@ -924,4 +965,5 @@ export const PROJECT_MIGRATIONS: readonly Migration[] = [
   v25,
   v26,
   v27,
+  v28,
 ];
