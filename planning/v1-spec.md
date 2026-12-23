@@ -2584,7 +2584,9 @@ weights are Tessera's own, and nothing may call this MQM or ISO 5060 conformant.
 - **An error is a row beside the segment, never a status of it.** `revision_error` (project v28):
   the segment, the category, the severity, a note of at most 500 characters, the segment's version
   the reviser read, and when. It outlives later edits (what was read is what was wrong); a merge
-  that removes its segment removes it (a cascade). Withdrawing deletes the row. Recording writes
+  that removes its segment removes it (a cascade). Withdrawing deletes the row, and the id is
+  `AUTOINCREMENT`, so a withdrawn id is never given to a new error and a stale withdrawal deletes
+  nothing. Recording writes
   `segment.error_recorded` (detail: the error's id, category, severity and version) and withdrawing
   `segment.error_withdrawn` (id, category, severity), in the row's transaction; **the note is never
   in the audit detail**, since it can quote the client's text. A locked segment is refused (a 409).

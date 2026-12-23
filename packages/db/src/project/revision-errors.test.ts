@@ -170,6 +170,26 @@ describe('revision errors (issue #449)', () => {
     });
   });
 
+  it('never gives a withdrawn error’s id to a new one, so a stale withdrawal deletes nothing', () => {
+    // A second reviser's panel can still hold the id of an error another withdrew; if the
+    // next error took that id, withdrawing the stale one would delete it (PR 453 review).
+    const { db, fileId, segment } = setUp();
+    const first = recordRevisionError(db, segment.id, {
+      category: 'style',
+      severity: 'minor',
+      actor: TEST_ACTOR,
+    });
+    expect(withdrawRevisionError(db, first.id, { actor: TEST_ACTOR })).not.toBeNull();
+    const next = recordRevisionError(db, segment.id, {
+      category: 'accuracy',
+      severity: 'major',
+      actor: TEST_ACTOR,
+    });
+    expect(next.id).not.toBe(first.id);
+    expect(withdrawRevisionError(db, first.id, { actor: TEST_ACTOR })).toBeNull();
+    expect(listFileRevisionErrors(db, fileId).map((e) => e.id)).toEqual([next.id]);
+  });
+
   it('counts the errors recorded in a window, by category and severity', () => {
     const { db, segment } = setUp();
     const at = (iso: string, category: string, severity: string) =>

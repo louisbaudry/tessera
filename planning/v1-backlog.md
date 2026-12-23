@@ -4898,7 +4898,9 @@ rest of that range:
   rule "never a score" was a decision, not a law, and it changed in one place with its reason, so the record now holds
   exactly one score printed after what it is made of; the score is read under today's weights rather than stored, so
   a change of weights rereads every vendor under one rule; and the count window is the project's (first delivery to
-  sign-off), which holds while a project has one job and would count a second job's errors twice. Verified: the
+  sign-off), which holds while a project has one job and would count a second job's errors twice. The review caught that a plain rowid id gives the next error the id
+of the newest one just withdrawn, so a second reviser's stale withdrawal would delete it: the id is `AUTOINCREMENT`,
+the first in any file this product writes (`sqlite_sequence` appears beside the tables). Verified: the
   rules on weights, the score and the pass mark, the audit details (no note) and the chain, the freeze and its
   window (seen to fail with the window removed), the routes as owner, as the translator on a grant (403), as a pm
   (403 on the scoring) and as a vendor, the record through `/api/vendors` before and after a change of weights, and

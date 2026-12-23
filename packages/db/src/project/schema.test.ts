@@ -55,6 +55,8 @@ describe('openProjectDb', () => {
       'revision_error',
       'segment',
       'segment_revision',
+      // SQLite's own, for `revision_error`'s AUTOINCREMENT id (v28): a withdrawn id is never reused.
+      'sqlite_sequence',
       'tm_ref',
     ]);
     db.close();

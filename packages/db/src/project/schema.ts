@@ -907,8 +907,10 @@ const v27: Migration = {
  * evidence beside the segment, never a change of it: it holds the segment's version the
  * reviser read and outlives later edits (the error was the translator's, whoever fixed it).
  * Withdrawing one deletes the row; the log keeps both acts (`audit_event`, widened here). A
- * merge that deletes a segment deletes its errors, as it does its mark. The lists are
- * literals, as every migration's are (backlog #64).
+ * merge that deletes a segment deletes its errors, as it does its mark. The id is
+ * `AUTOINCREMENT`: a withdrawal is addressed by id, and a plain rowid would give the next
+ * error the id of a newest one just withdrawn, so a second reviser's stale withdrawal would
+ * delete it (PR 453 review). The lists are literals, as every migration's are (backlog #64).
  */
 const v28: Migration = {
   version: 28,
@@ -917,7 +919,7 @@ const v28: Migration = {
   up: (db) => {
     db.exec(`
       CREATE TABLE revision_error (
-        id          INTEGER PRIMARY KEY,
+        id          INTEGER PRIMARY KEY AUTOINCREMENT,
         segment_id  INTEGER NOT NULL REFERENCES segment(id) ON DELETE CASCADE,
         category    TEXT    NOT NULL CHECK (category IN ('accuracy', 'terminology', 'language', 'style', 'locale', 'markup')),
         severity    TEXT    NOT NULL CHECK (severity IN ('minor', 'major', 'critical')),
