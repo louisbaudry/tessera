@@ -761,6 +761,61 @@ const V15_STATEMENT_EVENT_KINDS = [
   'withdrawn',
 ] as const satisfies readonly StatementEventKind[];
 
+/** `audit_event.action` since v16: v12's list, and `vendor.error_scoring_changed` (issue #449). */
+const V16_AUDIT_ACTIONS = [
+  ...V12_AUDIT_ACTIONS,
+  'vendor.error_scoring_changed',
+] as const satisfies readonly VendorAuditAction[];
+
+/**
+ * v16 (issue #449, vendor-spec.md's #449 note): a job's revision errors, counted when the PM
+ * signs it off and immutable by trigger, as the QA count at delivery is. A job signed off
+ * with no error has its `assignment_revision_count` row and no cell; a job whose errors
+ * could not be counted (signed off before v16, or its project unreadable) has neither, so
+ * it is outside the sample, never clean. `error_scoring_setting` is the tenant's weights and
+ * pass mark, **absence-based**: no row is the defaults and no pass mark. The score is never
+ * stored: it is read from the counts under the weights in force, so every vendor is read
+ * under one rule. The lists are literals (backlog #64).
+ */
+const v16: Migration = {
+  version: 16,
+  description:
+    'revision errors counted at sign-off, and the error scoring setting (issue #449)',
+  up: (db) => {
+    db.exec(`
+      CREATE TABLE assignment_revision_count (
+        assignment_id INTEGER PRIMARY KEY REFERENCES assignment(id),
+        counted_at    TEXT    NOT NULL
+      );
+      CREATE TABLE assignment_revision_error (
+        assignment_id INTEGER NOT NULL REFERENCES assignment_revision_count(assignment_id),
+        category      TEXT    NOT NULL CHECK (category IN ('accuracy', 'terminology', 'language', 'style', 'locale', 'markup')),
+        severity      TEXT    NOT NULL CHECK (severity IN ('minor', 'major', 'critical')),
+        count         INTEGER NOT NULL CHECK (count > 0),
+        PRIMARY KEY (assignment_id, category, severity)
+      ) WITHOUT ROWID;
+      CREATE TRIGGER assignment_revision_count_no_update BEFORE UPDATE ON assignment_revision_count
+      BEGIN SELECT RAISE(ABORT, 'revision errors are fixed at sign-off'); END;
+      CREATE TRIGGER assignment_revision_count_no_delete BEFORE DELETE ON assignment_revision_count
+      BEGIN SELECT RAISE(ABORT, 'revision errors are fixed at sign-off'); END;
+      CREATE TRIGGER assignment_revision_error_no_update BEFORE UPDATE ON assignment_revision_error
+      BEGIN SELECT RAISE(ABORT, 'revision errors are fixed at sign-off'); END;
+      CREATE TRIGGER assignment_revision_error_no_delete BEFORE DELETE ON assignment_revision_error
+      BEGIN SELECT RAISE(ABORT, 'revision errors are fixed at sign-off'); END;
+
+      CREATE TABLE error_scoring_setting (
+        id              INTEGER PRIMARY KEY CHECK (id = 1),
+        minor_weight    INTEGER NOT NULL CHECK (minor_weight BETWEEN 0 AND 100),
+        major_weight    INTEGER NOT NULL CHECK (major_weight BETWEEN 0 AND 100),
+        critical_weight INTEGER NOT NULL CHECK (critical_weight BETWEEN 0 AND 100),
+        pass_mark       REAL    CHECK (pass_mark IS NULL OR pass_mark BETWEEN 0 AND 1000),
+        CHECK (minor_weight <= major_weight AND major_weight <= critical_weight)
+      );
+    `);
+    rebuildTable(db, 'audit_event', auditEventDdl(V16_AUDIT_ACTIONS));
+  },
+};
+
 /**
  * v15 (issue #158, vendor-spec.md's #158 note): a statement of a vendor's locked payables for a
  * period, which the vendor confirms or disputes. The statement and its lines are fixed when issued
@@ -858,4 +913,5 @@ export const VENDOR_MIGRATIONS: readonly Migration[] = [
   v13,
   v14,
   v15,
+  v16,
 ];

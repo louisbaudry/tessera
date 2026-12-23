@@ -67,7 +67,14 @@ describe('tenantRoleAllows (planning/tenant-spec.md D5)', () => {
 
   it('lets a pm do the work and nothing that governs the tenant', () => {
     expect(tenantRoleAllows('pm', 'work')).toBe(true);
-    for (const action of ['staff', 'consent', 'webhooks', 'audit', 'margins'] as const) {
+    for (const action of [
+      'staff',
+      'consent',
+      'webhooks',
+      'audit',
+      'margins',
+      'scoring',
+    ] as const) {
       expect(tenantRoleAllows('pm', action), action).toBe(false);
     }
   });
@@ -80,6 +87,7 @@ describe('tenantRoleAllows (planning/tenant-spec.md D5)', () => {
       'webhooks',
       'audit',
       'margins',
+      'scoring',
     ]);
   });
 });

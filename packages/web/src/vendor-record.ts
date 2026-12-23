@@ -1,21 +1,30 @@
 /**
  * What the roster says about a vendor's record (backlog #123; `vendor-spec.md`, its
  * #123 and #197 notes): the counts in words, each with the number it is out of. Never a
- * percentage on its own and never one figure for the person: a rate without its
- * sample is what this screen must not show, and nothing here ranks anyone. The
- * counting is `vendor-core`'s; this is only how a count reads.
+ * percentage on its own: a rate without its sample is what this screen must not show,
+ * and nothing here ranks anyone. The one score, the revision errors' (issue #449), is
+ * printed only after the counts, the points and the words it is over. The counting and
+ * the score are `vendor-core`'s, sent by the server; this is only how a count reads.
  */
+import { totalErrors } from '@cat-tool/core/model';
 import {
   blockingPerThousandWords,
   DECLINE_REASONS,
   type DeclineReason,
   type RecordPair,
+  type ScoredRecord,
   type VendorRecord,
 } from '@cat-tool/vendor-core';
+
+import { categoryBreakdown, severityBreakdown } from './revision-errors.js';
 
 /** Said once beside the figures: they inform a person's choice, they never make it. */
 export const RECORD_CAVEAT =
   'Counted from each job’s history. Small numbers say little, and a hard file, a tight deadline, a QA finding the source already carried or a busy month is not a bad vendor. Nothing here ranks or excludes anyone.';
+
+/** Said once beside the revision score (issue #449): what it is made of, and what it is not. */
+export const SCORE_CAVEAT =
+  'The revision score is the errors revisers recorded on signed-off jobs, weighed by severity, per 1,000 words. One reviser’s reading of one job is a small sample, and the weights are your tenant’s choice, not a standard.';
 
 const plural = (n: number, one: string, many: string): string =>
   `${n.toLocaleString()} ${n === 1 ? one : many}`;
@@ -118,4 +127,43 @@ export function reworkLabel(record: VendorRecord): string | null {
 export function unspecifiedLabel(unspecified: number): string | null {
   if (unspecified === 0) return null;
   return `${plural(unspecified, 'offer', 'offers')} answered with no specialty named, in the totals only`;
+}
+
+const decimal = (n: number): string =>
+  n.toLocaleString(undefined, { maximumFractionDigits: 2 });
+
+/**
+ * "3 revision errors (1 major, 2 minor) in 2,000 words over 1 job signed off: 7 points,
+ * 3.5 per 1,000 words, within the pass mark of 5", or null when nothing was delivered.
+ * The score comes last, after everything it is made of (issue #449); the pass mark is
+ * named only when the tenant set one.
+ *
+ * @param record The record with its score, as the server sends it.
+ * @param passMark The tenant's pass mark, or null.
+ * @returns The sentence, or null.
+ */
+export function revisionLabel(
+  record: ScoredRecord,
+  passMark: number | null,
+): string | null {
+  if (record.delivered === 0) return null;
+  if (record.revisionJobs === 0 || record.revisionScore === null) {
+    return 'No revision count from a signed-off job yet';
+  }
+  const total = totalErrors(record.revisionErrors);
+  const errors =
+    total === 0
+      ? 'No revision error'
+      : `${plural(total, 'revision error', 'revision errors')} (${severityBreakdown(record.revisionErrors)})`;
+  const base =
+    `${errors} in ${plural(record.revisionWords, 'word', 'words')} over ` +
+    `${plural(record.revisionJobs, 'job', 'jobs')} signed off: ` +
+    `${plural(record.revisionPoints, 'point', 'points')}, ${decimal(record.revisionScore)} per 1,000 words`;
+  if (record.meetsPassMark === null || passMark === null) return base;
+  return `${base}, ${record.meetsPassMark ? 'within' : 'above'} the pass mark of ${decimal(passMark)}`;
+}
+
+/** "Accuracy 1, Style 2", or null for no error: where the points came from. */
+export function revisionCategories(record: ScoredRecord): string | null {
+  return record.revisionJobs === 0 ? null : categoryBreakdown(record.revisionErrors);
 }

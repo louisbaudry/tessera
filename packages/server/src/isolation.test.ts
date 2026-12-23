@@ -492,6 +492,7 @@ const ROUTES: Record<string, Entry> = {
   'GET /api/margins': { kind: 'list' },
   'GET /api/webhooks': { kind: 'list' },
   'GET /api/webhooks/reminders': { kind: 'list' },
+  'GET /api/error-scoring': { kind: 'list' },
   'GET /api/vendors': { kind: 'list' },
   'GET /api/vendors/eligibility': { kind: 'list' },
   'GET /api/vendors/estimates': { kind: 'list' },
@@ -563,6 +564,15 @@ const ROUTES: Record<string, Entry> = {
       method: 'POST',
       url: '/api/webhooks',
       body: { url: 'https://hooks.example.com/a' },
+    },
+  },
+  'PUT /api/error-scoring': {
+    kind: 'own',
+    why: 'sets the caller’s tenant’s error scoring',
+    req: {
+      method: 'PUT',
+      url: '/api/error-scoring',
+      body: { weights: { minor: 1, major: 4, critical: 9 }, passMark: null },
     },
   },
   'PUT /api/webhooks/reminders': {

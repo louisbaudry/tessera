@@ -7,8 +7,15 @@ import {
   vendorRecordBySpecialty,
   vendorRecordInPair,
   vendorRecordInSpecialty,
+  revisionScore,
+  scoreRecord,
   type RecordRow,
 } from './record.js';
+import {
+  DEFAULT_ERROR_WEIGHTS,
+  emptyErrorCounts,
+  type ErrorCounts,
+} from '@cat-tool/core/model';
 
 const row = (over: Partial<RecordRow> = {}): RecordRow => ({
   status: 'offered',
@@ -20,6 +27,7 @@ const row = (over: Partial<RecordRow> = {}): RecordRow => ({
   specialty: null,
   declineReason: null,
   reworkRounds: 0,
+  revisionErrors: null,
   ...over,
 });
 
@@ -37,6 +45,9 @@ describe('vendorRecord', () => {
       declineReasons: { no_capacity: 0, rate: 0, subject: 0, language_pair: 0, other: 0 },
       reworked: 0,
       reworkRounds: 0,
+      revisionJobs: 0,
+      revisionWords: 0,
+      revisionErrors: emptyErrorCounts(),
     });
   });
 
@@ -317,5 +328,97 @@ describe('rework rounds (issue #427)', () => {
       reworked: 1,
       reworkRounds: 1,
     });
+  });
+});
+
+const errors = (cells: Record<string, Record<string, number>>): ErrorCounts => {
+  const base = emptyErrorCounts() as Record<string, Record<string, number>>;
+  for (const [c, row] of Object.entries(cells)) Object.assign(base[c]!, row);
+  return base as ErrorCounts;
+};
+
+describe('revision errors in the record (issue #449)', () => {
+  const signedOff = (over: Partial<RecordRow>) =>
+    row({ status: 'reviewed', deliveredAt: '2026-03-01T00:00:00Z', ...over });
+
+  it('sums the errors and the words of the signed-off jobs that were counted', () => {
+    const r = vendorRecord([
+      signedOff({ words: 1000, revisionErrors: errors({ accuracy: { major: 1 } }) }),
+      signedOff({
+        words: 3000,
+        revisionErrors: errors({ style: { minor: 2 }, markup: { critical: 1 } }),
+      }),
+      // A job signed off with no error is in the sample, clean.
+      signedOff({ words: 1000, revisionErrors: emptyErrorCounts() }),
+      // Not counted (before v16, or not signed off): outside the sample, never clean.
+      signedOff({ words: 5000, revisionErrors: null }),
+      row({ status: 'delivered', deliveredAt: '2026-03-01T00:00:00Z', words: 800 }),
+      // No words to score over.
+      signedOff({ words: 0, revisionErrors: errors({ accuracy: { critical: 4 } }) }),
+    ]);
+    expect(r.revisionJobs).toBe(3);
+    expect(r.revisionWords).toBe(5000);
+    expect(r.revisionErrors.accuracy).toEqual({ minor: 0, major: 1, critical: 0 });
+    expect(r.revisionErrors.style.minor).toBe(2);
+    expect(r.revisionErrors.markup.critical).toBe(1);
+  });
+
+  it('scores the points per thousand words revised under the weights given', () => {
+    const r = vendorRecord([
+      signedOff({
+        words: 2000,
+        revisionErrors: errors({ accuracy: { major: 1 }, style: { minor: 2 } }),
+      }),
+    ]);
+    expect(revisionScore(r, DEFAULT_ERROR_WEIGHTS)).toEqual({ points: 7, score: 3.5 });
+    expect(revisionScore(r, { minor: 0, major: 10, critical: 20 })).toEqual({
+      points: 10,
+      score: 5,
+    });
+    expect(revisionScore(vendorRecord([]), DEFAULT_ERROR_WEIGHTS)).toEqual({
+      points: 0,
+      score: null,
+    });
+  });
+
+  it("sends the score and the pass mark's answer beside the counts", () => {
+    const r = vendorRecord([
+      signedOff({ words: 1000, revisionErrors: errors({ accuracy: { major: 2 } }) }),
+    ]);
+    expect(
+      scoreRecord(r, { weights: DEFAULT_ERROR_WEIGHTS, passMark: 10 }),
+    ).toMatchObject({
+      revisionJobs: 1,
+      revisionPoints: 10,
+      revisionScore: 10,
+      meetsPassMark: true,
+    });
+    expect(
+      scoreRecord(r, { weights: DEFAULT_ERROR_WEIGHTS, passMark: 9 }).meetsPassMark,
+    ).toBe(false);
+    expect(
+      scoreRecord(r, { weights: DEFAULT_ERROR_WEIGHTS, passMark: null }).meetsPassMark,
+    ).toBeNull();
+    expect(
+      scoreRecord(vendorRecord([]), { weights: DEFAULT_ERROR_WEIGHTS, passMark: 9 }),
+    ).toMatchObject({ revisionScore: null, meetsPassMark: null });
+  });
+
+  it('splits by pair like every other count', () => {
+    const byPair = vendorRecordByPair([
+      signedOff({
+        pair: { src: 'en', tgt: 'de' },
+        words: 1000,
+        revisionErrors: errors({ language: { minor: 1 } }),
+      }),
+      signedOff({
+        pair: { src: 'en', tgt: 'fr' },
+        words: 1000,
+        revisionErrors: emptyErrorCounts(),
+      }),
+    ]);
+    expect(byPair.pairs.map((p) => p.record.revisionErrors.language.minor)).toEqual([
+      1, 0,
+    ]);
   });
 });

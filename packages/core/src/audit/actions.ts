@@ -12,6 +12,7 @@
 import type { ProjectScope, TenantRole } from '../auth/authorization.js';
 import type { SsoFailure, SsoProvider } from '../auth/sso.js';
 import type { QaRule } from '../model/qa.js';
+import type { ErrorCategory, ErrorSeverity } from '../model/revision-error.js';
 import type { Origin, SegmentStatus } from '../model/segment.js';
 import type { Token } from '../model/token.js';
 
@@ -38,6 +39,8 @@ export const PROJECT_AUDIT_ACTIONS = [
   'reference.removed',
   'segment.revised',
   'segment.revision_withdrawn',
+  'segment.error_recorded',
+  'segment.error_withdrawn',
 ] as const;
 
 export const PLATFORM_AUDIT_ACTIONS = [
@@ -105,6 +108,7 @@ export const VENDOR_AUDIT_ACTIONS = [
   'client_pool.overridden',
   'webhook.events_changed',
   'webhook.redelivered',
+  'vendor.error_scoring_changed',
 ] as const;
 
 export type ProjectAuditAction = (typeof PROJECT_AUDIT_ACTIONS)[number];
@@ -121,6 +125,14 @@ export type JsonValue =
   | string
   | readonly JsonValue[]
   | { readonly [key: string]: JsonValue };
+
+/** A tenant's error scoring as an audit detail records it (issue #449). */
+export interface ErrorScoringDetail {
+  readonly minor: number;
+  readonly major: number;
+  readonly critical: number;
+  readonly pass_mark: number | null;
+}
 
 /**
  * Where an AI-produced draft came from (spec §4). The prompt itself is
@@ -280,6 +292,23 @@ export interface AuditDetail {
   'segment.revised': { readonly version: string };
   /** A revision mark taken back; the row is gone, this is the trace. */
   'segment.revision_withdrawn': null;
+  /**
+   * A reviser recorded an error in a segment (issue #449, `v1-spec.md` §7.14). Subject: the
+   * segment. `error` is the `revision_error` row; the version is the segment's `updated_at`
+   * the reviser read. Never the reviser's note, which may quote the client's text.
+   */
+  'segment.error_recorded': {
+    readonly error: number;
+    readonly category: ErrorCategory;
+    readonly severity: ErrorSeverity;
+    readonly version: string;
+  };
+  /** A recorded error taken back; the row is gone, this is the trace. */
+  'segment.error_withdrawn': {
+    readonly error: number;
+    readonly category: ErrorCategory;
+    readonly severity: ErrorSeverity;
+  };
   /** A unit tombstoned in one of the project's memories (`v1-spec.md` §6.1c). */
   'tm.unit_retired': {
     readonly tm_ref: number;
@@ -504,6 +533,14 @@ export interface AuditDetail {
   'webhook.deleted': { readonly host: string };
   /** The owner's deadline-reminder lead in hours, before and after (backlog #125, issue #155). */
   'webhook.reminder_changed': { readonly from: number; readonly to: number };
+  /**
+   * The weights and the pass mark the revision error score is read under, before and after
+   * (issue #449). A null pass mark is none set.
+   */
+  'vendor.error_scoring_changed': {
+    readonly from: ErrorScoringDetail;
+    readonly to: ErrorScoringDetail;
+  };
   /**
    * A portal client's vendor pool changed (backlog #130, issue #156): which
    * roster entries (their vendor ids, never names) joined it and which left.

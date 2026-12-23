@@ -25,6 +25,7 @@ import {
   plainText,
   utcCalendarDate,
   type AuditActor,
+  DEFAULT_ERROR_WEIGHTS,
 } from '@cat-tool/core';
 import {
   AssignmentAccessError,
@@ -78,6 +79,7 @@ import {
   setClientPool,
   listVendors,
   vendorRecordRows,
+  getErrorScoring,
   previewSource,
   type openPlatformDb,
   openProjectDb,
@@ -135,7 +137,9 @@ import {
   vendorRecordBySpecialty,
   vendorRecordInPair,
   vendorRecordInSpecialty,
+  scoreRecord,
   type PaymentStatus,
+  type VendorRecord,
   type RateTier,
   type TierWords,
 } from '@cat-tool/vendor-core';
@@ -1469,21 +1473,38 @@ export function registerAssignmentRoutes(
     if (!roster) return { vendors: [] };
     try {
       const rows = vendorRecordRows(roster);
+      // The revision error score rides beside each record, under the tenant's weights and
+      // pass mark (issue #449), so the screen computes nothing.
+      const scoring = getErrorScoring(roster);
+      const scored = (r: VendorRecord) => scoreRecord(r, scoring);
       return {
+        scoring,
         vendors: listVendors(roster).map((v) => {
           const p = getProfile(roster, v.id)!;
           const held = rows.get(v.id) ?? [];
+          const byPair = vendorRecordByPair(held);
+          const bySpecialty = vendorRecordBySpecialty(held);
           return {
             accountId: p.accountId,
             displayName: p.displayName,
             languages: p.languages,
             specialties: p.specialties,
-            // Counts with their sample sizes, never a score (vendor-spec.md, #123 and
-            // #197 notes); per pair as frozen at offer, with what no pair covers.
-            record: vendorRecord(held),
-            recordByPair: vendorRecordByPair(held),
+            // Counts with their sample sizes (vendor-spec.md, #123 and #197 notes), and the
+            // one score, the revision errors' (#449 note); per pair as frozen at offer, with
+            // what no pair covers.
+            record: scored(vendorRecord(held)),
+            recordByPair: {
+              ...byPair,
+              pairs: byPair.pairs.map((g) => ({ ...g, record: scored(g.record) })),
+            },
             // And per specialty named at offer (issue #423).
-            recordBySpecialty: vendorRecordBySpecialty(held),
+            recordBySpecialty: {
+              ...bySpecialty,
+              specialties: bySpecialty.specialties.map((g) => ({
+                ...g,
+                record: scored(g.record),
+              })),
+            },
           };
         }),
       };
@@ -1529,16 +1550,25 @@ export function registerAssignmentRoutes(
         ? assessRoster(roster, { ...pair, specialty, window }, { portalClientId })
         : [];
       const rows = roster ? vendorRecordRows(roster) : new Map();
+      const scoring = roster
+        ? getErrorScoring(roster)
+        : { weights: DEFAULT_ERROR_WEIGHTS, passMark: null };
       roster?.close();
       const view = (f: (typeof fits)[number]) => ({
         accountId: f.accountId,
         displayName: f.displayName,
         // Their record in this project's pair (issue #197): advice beside the fit, which
         // filters and sorts nothing (vendor-spec.md, the #123 and #197 notes).
-        pairRecord: vendorRecordInPair(rows.get(f.vendorId) ?? [], pair),
+        pairRecord: scoreRecord(
+          vendorRecordInPair(rows.get(f.vendorId) ?? [], pair),
+          scoring,
+        ),
         // In the specialty the owner typed, when they typed one (issue #423); null otherwise.
         specialtyRecord: named
-          ? vendorRecordInSpecialty(rows.get(f.vendorId) ?? [], named)
+          ? scoreRecord(
+              vendorRecordInSpecialty(rows.get(f.vendorId) ?? [], named),
+              scoring,
+            )
           : null,
       });
       return {

@@ -62,6 +62,7 @@ export * from './statements.js';
 export * from './feed.js';
 export * from './review.js';
 export * from './rework.js';
+export * from './revision-errors.js';
 export * from './delivery.js';
 export * from './reconcile.js';
 export * from './payments.js';

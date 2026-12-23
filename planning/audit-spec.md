@@ -230,6 +230,7 @@ their `*_by` columns have always been free text; writers pass the
 | `project.exported` | file | `{ sha256 }` of the DOCX produced — what exactly was delivered; `revisionTable: true` when it was the file's bilingual revision table instead (issue #448, `v1-spec.md` §7.13) |
 | `project.setting_changed` | project | `{ key, from, to }` — QA switches, AI opt-out, TM/glossary refs |
 | `segment.revised` / `segment.revision_withdrawn` | segment | `{ version }` / — — a second person's revision mark given at that version, or taken back (issue #171, `v1-spec.md` §7.12) |
+| `segment.error_recorded` / `segment.error_withdrawn` | segment | `{ error, category, severity, version }` / `{ error, category, severity }` — a revision error recorded on a segment at that version, or withdrawn; never its note, which can quote the text (issue #449, `v1-spec.md` §7.14) |
 | `qa.dismissed` / `qa.reinstated` | segment | `{ rule }` — a finding set aside, or counted again (backlog #33, `v1-spec.md` §7.6) |
 | `draft.purged` | project | `{ engine, count, reason }` — unaccepted engine suggestions deleted on a withdrawn consent (backlog #137, `translation-engine-spec.md` D15) |
 | `ai.requested` | segment | §4 |
@@ -253,7 +254,8 @@ hashed, so erasure could not reach it.
 
 `vendors.ctv` (backlog #46, `vendor-spec.md` §5): `vendor.added`,
 `vendor.profile_changed` and `vendor.rate_set`, with the shared table and
-a required actor like the others. A detail never carries a name or an
+a required actor like the others; since `.ctv` v16 also `vendor.error_scoring_changed`
+(`{ from, to }`, each the weights and the pass mark, issue #449). A detail never carries a name or an
 address: it is hashed, so erasure could not reach it.
 
 `portal.sqlite`: `auth.login` / `auth.login_failed` for admins,

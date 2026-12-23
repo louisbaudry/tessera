@@ -6,6 +6,9 @@ import type {
   AccountRole,
   AiUsageUnit,
   ConcordanceSide,
+  ErrorCategory,
+  ErrorSeverity,
+  ErrorWeights,
   FileKind,
   Project,
   QaIssue,
@@ -28,8 +31,8 @@ import type {
   StatementStatus,
   DeclineReason,
   RecordByPair,
+  ScoredRecord,
   RecordBySpecialty,
-  VendorRecord,
   WebhookEventType,
   WebhookFilterableEvent,
 } from '@cat-tool/vendor-core';
@@ -289,9 +292,12 @@ export interface RosterVendor {
   readonly displayName: string;
 }
 
-/** A roster entry with the vendor's record: counts with their sample sizes, never a score (#123). */
+/**
+ * A roster entry with the vendor's record: counts with their sample sizes (#123), and the
+ * revision error score beside its counts (#449), computed by the server.
+ */
 export interface RosterEntry extends RosterVendor {
-  readonly record: VendorRecord;
+  readonly record: ScoredRecord;
   /** The same record per language pair frozen at offer, and what no pair covers (issue #197). */
   readonly recordByPair: RecordByPair;
   /** The same record per specialty named at offer, and what named none (issue #423). */
@@ -360,11 +366,31 @@ export interface RevisionMark {
   readonly version: string;
 }
 
+/** An error a reviser recorded in a segment (issue #449, §7.14). */
+export interface RevisionErrorView {
+  readonly id: number;
+  readonly segmentId: number;
+  readonly category: ErrorCategory;
+  readonly severity: ErrorSeverity;
+  readonly note: string | null;
+  /** The segment's version the reviser read. */
+  readonly version: string;
+  readonly recordedAt: string;
+}
+
+/** A tenant's error scoring: the weights by severity and a pass mark, or none (issue #449). */
+export interface ErrorScoring {
+  readonly weights: ErrorWeights;
+  readonly passMark: number | null;
+}
+
 export interface FileSegments {
   readonly file: FileSummary;
   readonly segments: readonly Segment[];
   /** Every stored mark, lapsed ones too: the page asks `isRevised` of each (issue #171). */
   readonly revisions: readonly RevisionMark[];
+  /** The errors revisers recorded on the file's segments (issue #449); an older server sends none. */
+  readonly revisionErrors?: readonly RevisionErrorView[];
 }
 
 /** Writes still on their way, which signing out waits for (`settled`). */
@@ -710,7 +736,18 @@ export const api = {
     ),
   /** The owner's roster, for the pay run's vendor filter (backlog #113). */
   rosterVendors: (token: string, signal?: AbortSignal) =>
-    call<{ vendors: RosterEntry[] }>('/api/vendors', token, { signal }),
+    call<{ vendors: RosterEntry[]; scoring?: ErrorScoring }>('/api/vendors', token, {
+      signal,
+    }),
+  /** The tenant's error scoring (issue #449): any staff member reads it. */
+  errorScoring: (token: string, signal?: AbortSignal) =>
+    call<{ scoring: ErrorScoring }>('/api/error-scoring', token, { signal }),
+  /** Sets the tenant's error scoring: an admin's alone. */
+  setErrorScoring: (token: string, scoring: ErrorScoring) =>
+    call<{ scoring: ErrorScoring }>('/api/error-scoring', token, {
+      method: 'PUT',
+      body: scoring,
+    }),
   /** The owner's webhook endpoints with their delivery counts; never the secret (backlog #125). */
   webhooks: (token: string, signal?: AbortSignal) =>
     call<{ webhooks: WebhookView[] }>('/api/webhooks', token, { signal }),
@@ -1299,6 +1336,25 @@ export const api = {
     void write.catch(() => undefined).finally(() => writes.delete(write));
     return write;
   },
+  /** Records an error a reviser found in a segment (issue #449). */
+  recordRevisionError: (
+    token: string,
+    name: string,
+    segmentId: number,
+    body: { category: ErrorCategory; severity: ErrorSeverity; note: string | null },
+  ) =>
+    call<{ revisionError: RevisionErrorView }>(
+      projectUrl(name, `/segments/${segmentId}/errors`),
+      token,
+      { method: 'POST', body },
+    ),
+  /** Takes a recorded error back (issue #449). */
+  withdrawRevisionError: (token: string, name: string, errorId: number) =>
+    call<{ withdrawn: RevisionErrorView }>(
+      projectUrl(name, `/revision-errors/${errorId}`),
+      token,
+      { method: 'DELETE' },
+    ),
   /**
    * Every draft suggestion the project holds, as segment and tokens (backlog #138,
    * D34). Nothing says where a draft came from, because nothing the translator

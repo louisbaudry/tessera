@@ -11,7 +11,12 @@
  * or refused to a screen reader (issue #391, `announce.ts`).
  */
 import type { FormatEntry, QaIssue, Segment, SegmentStatus, Token } from '@cat-tool/core';
-import { isBlankTarget, withoutHiddenTags } from '@cat-tool/core/model';
+import {
+  isBlankTarget,
+  withoutHiddenTags,
+  type ErrorCategory,
+  type ErrorSeverity,
+} from '@cat-tool/core/model';
 import {
   defaultRangeExtractor,
   useVirtualizer,
@@ -35,6 +40,7 @@ import {
   type FileSegments,
   type ProjectDetail,
   type Restructured,
+  type RevisionErrorView,
 } from './api.js';
 import {
   originBadge,
@@ -90,6 +96,7 @@ import {
 import { withIssue } from './qa-panel.js';
 import { QaModeBar } from './QaModeBar.js';
 import { QaPanel } from './QaPanel.js';
+import { RevisionErrorsPanel } from './RevisionErrorsPanel.js';
 import { ReadingView } from './ReadingView.js';
 import { afterEdit, LIVE_QA, type QaModeView } from './qa-mode.js';
 import { createPageHide, createSaveQueue } from './save-queue.js';
@@ -236,6 +243,14 @@ function SegmentGrid({
     [segments, revisionMarks],
   );
   const positions = useMemo(() => new Map(segments.map((s, i) => [s.id, i])), [segments]);
+  // The errors revisers recorded on the file (issue #449, §7.14), and the panel that lists
+  // them. Not kept between visits: it is opened to revise, not as a working layout.
+  const [revisionErrors, setRevisionErrors] = useState<readonly RevisionErrorView[]>(
+    () => file.revisionErrors ?? [],
+  );
+  const [errorsOpen, setErrorsOpen] = useState(false);
+  const [errorsBusy, setErrorsBusy] = useState(false);
+  const [errorsFailure, setErrorsFailure] = useState<string | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const filterRef = useRef<HTMLInputElement>(null);
   const [filter, setFilter] = useState<SegmentFilter>(NO_FILTER);
@@ -456,6 +471,13 @@ function SegmentGrid({
   // is open. Leaving a segment puts the cursor on it, so Esc then Enter returns to it and the
   // arrows carry on from there.
   const [cursorId, setCursorId] = useState<number | null>(null);
+  // The segment an error would be recorded on: the open one, else the row under the
+  // cursor, kept when focus moves into the panel's form (which closes the editor).
+  const [errorTarget, setErrorTarget] = useState<number | null>(null);
+  useEffect(() => {
+    const inHand = activeId ?? cursorId;
+    if (inHand !== null) setErrorTarget(inHand);
+  }, [activeId, cursorId]);
   // The cursor's row takes real keyboard focus, which is what tells a screen reader where
   // the cursor is: the rows' own role cannot point at a row (`aria-activedescendant` is not
   // supported on a `rowgroup`). The row may not be in the page yet when the cursor moves to
@@ -807,6 +829,51 @@ function SegmentGrid({
   // opens it, as a click on its target would; a locked one is only shown.
   // A segment the filter hides is shown by clearing the filter first;
   // the jump then happens once it is on the list (`pendingJump`).
+  // Recording and withdrawing a revision error (issue #449): a plain request each, not the
+  // save queue's, since an error is evidence beside the segment and never a change of it.
+  const errorWrite = useCallback(
+    async <T,>(
+      write: (bearer: string, name: string) => Promise<T>,
+    ): Promise<T | null> => {
+      setErrorsBusy(true);
+      setErrorsFailure(null);
+      try {
+        const { token: bearer, project: name } = session.current;
+        return await write(bearer, name);
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 401) session.current.signOut();
+        else setErrorsFailure(err instanceof Error ? err.message : String(err));
+        return null;
+      } finally {
+        setErrorsBusy(false);
+      }
+    },
+    [],
+  );
+  const recordError = useCallback(
+    async (
+      segmentId: number,
+      body: { category: ErrorCategory; severity: ErrorSeverity; note: string | null },
+    ): Promise<boolean> => {
+      const answer = await errorWrite((bearer, name) =>
+        api.recordRevisionError(bearer, name, segmentId, body),
+      );
+      if (!answer) return false;
+      setRevisionErrors((all) => [...all, answer.revisionError]);
+      return true;
+    },
+    [errorWrite],
+  );
+  const withdrawError = useCallback(
+    async (error: RevisionErrorView) => {
+      const answer = await errorWrite((bearer, name) =>
+        api.withdrawRevisionError(bearer, name, error.id),
+      );
+      if (answer) setRevisionErrors((all) => all.filter((e) => e.id !== error.id));
+    },
+    [errorWrite],
+  );
+
   const pendingJump = useRef<number | null>(null);
   const jumpTo = useCallback(
     (segmentId: number) => {
@@ -975,6 +1042,12 @@ function SegmentGrid({
         title: 'Toggle QA panel',
         keywords: 'quality',
         run: () => toggle(qaOpen, setQaOpen, saveQaPanel),
+      },
+      {
+        id: 'toggle-errors',
+        title: 'Toggle revision errors',
+        keywords: 'revision error category severity score',
+        run: () => setErrorsOpen((open) => !open),
       },
       {
         id: 'toggle-reading',
@@ -1198,6 +1271,14 @@ function SegmentGrid({
           <label className="toggle">
             <input
               type="checkbox"
+              checked={errorsOpen}
+              onChange={(e) => setErrorsOpen(e.target.checked)}
+            />{' '}
+            Revision errors
+          </label>
+          <label className="toggle">
+            <input
+              type="checkbox"
               checked={readingOpen}
               onChange={(e) => setReadingOpen(e.target.checked)}
             />{' '}
@@ -1339,6 +1420,19 @@ function SegmentGrid({
             srcLang={detail.project.srcLang}
             tgtLang={detail.project.tgtLang}
             onJump={jumpTo}
+          />
+        )}
+        {errorsOpen && (
+          <RevisionErrorsPanel
+            errors={revisionErrors}
+            positions={positions}
+            target={errorTarget}
+            canRevise={canRevise}
+            busy={errorsBusy}
+            failure={errorsFailure}
+            onJump={jumpTo}
+            onRecord={recordError}
+            onWithdraw={(e) => void withdrawError(e)}
           />
         )}
         {qaOpen && (

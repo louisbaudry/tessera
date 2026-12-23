@@ -633,11 +633,14 @@ Epic 9 (`planning/vendor-spec.md`): `vendor-core` is the headless domain
   absence-based allowlist (`client_pool_member`, `.ctv` v8): no rows is no
   restriction, and a wrong client id simply matches none. Both are inputs to the
   advisory eligibility read, not gates.
-- **A vendor's record is counts over the log, never a score** (backlog #123, issue #197,
+- **A vendor's record is counts over the log, and one score only** (backlog #123, issue #197,
   `vendor-core/src/record.ts`, `db/src/vendor/record.ts`): of the offers answered how
   many were accepted, of the deliveries with a deadline how many were on time, and the
   blocking QA findings at delivery over the words paid, each shown with its sample and
-  never a lone percentage or one merged number, overall, per language pair and per specialty
+  never a lone percentage or one merged number. The one score is the revision errors'
+  (issue #449, Louis 2026-12-23): counted at the PM's sign-off into `.ctv` v16, weighed by the
+  tenant's weights at read (`scoreRecord`, never stored), and printed after the counts it is made of;
+  don't add a second score or merge the lines into one, overall, per language pair and per specialty
   (issue #423), with the declines by reason. It is read
   when asked and never stored, so it cannot disagree with `assignment_event`, and it is
   advisory: nothing sorts, filters or excludes a vendor by it. Its two inputs that cannot be
@@ -1224,7 +1227,11 @@ log, never translation data) and the storage volume, with `core` and
   **A grant never replaces one scope by the other** (`grantProjectAuthorization` refuses it): the
   project's translator is refused the reviser scope (`translatesProject`), and its reviser is
   refused a job on it at accept and skipped by the reconcile, so one person never revises their
-  own translation through a grant. A file's bilingual revision table (issue #448, §7.13,
+  own translation through a grant. **A revision error is a row beside the segment, never a status**
+  (issue #449, §7.14, `db/project/revision-errors.ts`): a category and a severity from `core/model`'s
+  lists, recorded under `revise`, outliving later edits; its note is never in an audit detail. The
+  idea is MQM's and ISO 5060's, neither read, so the categories and the default weights (1, 5, 10)
+  are Tessera's and nothing may claim conformance. A file's bilingual revision table (issue #448, §7.13,
   `revisionTableDocx`) is an export like any other: `manage`, logged as `project.exported` and
   `file.downloaded`, hidden tags never shown, and read by people, never parsed back in.
 - **What a segment edit means is `db`'s** (`editSegmentTarget`,
@@ -1309,7 +1316,7 @@ or state library until a screen needs one. Three things to keep true:
 - **Logic worth testing is a `.ts` module, not a component.** The root
   vitest config runs `*.test.ts` in node; `route.ts`, `pieces.ts`,
   `gutter.ts`, `layout.ts` and the editor's `target-doc.ts`, `tags.ts`,
-  `tag-label.ts`, `save-queue.ts`, `drafts.ts`, `tm-order.ts`, `qa-panel.ts`, `filter.ts`, `glossary-panel.ts`, `payables.ts`, `resources.ts`, `stale-scan.ts`, `vendor-record.ts`, `webhooks.ts`, `staff.ts`, `commands.ts`, `add-term.ts`, `concordance.ts`, `find-replace.ts`, `shortcuts.ts`, `shortcut-settings.ts`, `qa-mode.ts`, `focus-trap.ts`, `grid-entry.ts`, `screen-access.ts`, `announce.ts`, `suggestions.ts`, `reading-view.ts`, `margins-view.ts`, `offer-view.ts`, `statements-view.ts` and `revision.ts` are pure and tested there. A
+  `tag-label.ts`, `save-queue.ts`, `drafts.ts`, `tm-order.ts`, `qa-panel.ts`, `filter.ts`, `glossary-panel.ts`, `payables.ts`, `resources.ts`, `stale-scan.ts`, `vendor-record.ts`, `webhooks.ts`, `staff.ts`, `commands.ts`, `add-term.ts`, `concordance.ts`, `find-replace.ts`, `shortcuts.ts`, `shortcut-settings.ts`, `qa-mode.ts`, `focus-trap.ts`, `grid-entry.ts`, `screen-access.ts`, `announce.ts`, `suggestions.ts`, `reading-view.ts`, `margins-view.ts`, `offer-view.ts`, `statements-view.ts`, `revision.ts` and `revision-errors.ts` are pure and tested there. A
   component holds rendering and nothing that needs a DOM to prove.
 - **The editor's keys are bindings, not literals** (issue #193, `web/src/shortcuts.ts`, `loadShortcuts`
   in `prefs.ts`). `Grid.tsx` resolves a key press through one listener (`resolveKey`) and
