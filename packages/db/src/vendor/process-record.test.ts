@@ -207,3 +207,57 @@ describe('a job’s process record (issue #335)', () => {
     expect(gone.steps).toHaveLength(4);
   });
 });
+
+describe('what the record counts as work (review of PR 454)', () => {
+  it('counts a status-only write as no edit', () => {
+    vi.setSystemTime(day(2));
+    const id = createDirectOffer(roster, {
+      projectName: 'p',
+      vendorId: vera,
+      actor: owner,
+      analysis: { no_match: 10 },
+      now: day(2),
+    }).id;
+    vi.setSystemTime(day(3));
+    setSegmentTarget(project, segments[0]!, {
+      actor: translator,
+      targetTokens: [{ t: 'text', v: 'Texto' }],
+      status: 'draft',
+      origin: null,
+    });
+    // The owner confirms Vera's text unchanged, as `confirmSegment` does: a status write.
+    write(segments[0]!, owner);
+    confirmed(segments[0]!, owner);
+    const r = processRecord(roster, project, id)!;
+    expect(r.work).toEqual([
+      { actor: 'account:1', label: 'Olga', edited: 0, confirmed: 1 },
+      { actor: 'account:10', label: 'Vera', edited: 1, confirmed: 0 },
+    ]);
+  });
+
+  it('ends a declined job’s window at its decline', () => {
+    vi.setSystemTime(day(2));
+    const id = createDirectOffer(roster, {
+      projectName: 'p',
+      vendorId: vera,
+      actor: owner,
+      analysis: { no_match: 10 },
+      now: day(2),
+    }).id;
+    vi.setSystemTime(day(3));
+    moveAssignment(roster, {
+      assignmentId: id,
+      vendorId: vera,
+      to: 'declined',
+      by: 'vendor',
+      actor: translator,
+      now: day(3),
+    });
+    vi.setSystemTime(day(4));
+    write(segments[0]!, owner); // a later job's work, not this one's
+    const r = processRecord(roster, project, id)!;
+    expect(r.window.until).toBe(day(3).toISOString());
+    expect(r.release).toBeNull();
+    expect(r.work).toEqual([]);
+  });
+});

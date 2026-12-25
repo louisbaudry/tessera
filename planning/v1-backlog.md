@@ -4918,6 +4918,10 @@ the first in any file this product writes (`sqlite_sequence` appears beside the 
   counted from `segment.target_set` events carrying the draft origin, never from today's origins, which an edit
   clears; a step's note is left out, because it is free text that can quote the client. The span is the project's,
   as #449's count is, so two jobs on one project at once would each see the other's work, and the record says so.
+  The review caught two miscounts: a declined job's window never closed, so a reposted job's work was counted in
+  it (the window now ends at either terminal state), and a confirm writes its status through the same
+  `segment.target_set` as an edit, so a confirmer was counted as an editor (an edit is now a write whose tokens
+  differ from the segment's previous state in the log).
   Verified: the read against a job with a draft, a revision, an error and a dismissal (the window seen to fail with
   the filter removed), an open job, a deleted project, the route as the owner, the job's vendor and a stranger, the
   isolation walk, the wording in node, and `e2e/process-record.spec.ts` (opened from the project screen and

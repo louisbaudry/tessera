@@ -8,12 +8,16 @@
  *
  * It holds no client text and no file name: counts, ids, actors and times only. A step's note
  * is left out for that reason (it is free text). The job's window is its offer to its sign-off
- * (or to now, while open), across the whole project, which holds while a project has one job
- * at a time, as the revision error count at sign-off does (#449).
+ * or its decline (or to now, while open), across the whole project, which holds while a project
+ * has one job at a time, as the revision error count at sign-off does (#449).
  */
 
 import { MT_DRAFT_ORIGIN, type ErrorCounts } from '@cat-tool/core';
-import type { AssignmentChannel, AssignmentStatus } from '@cat-tool/vendor-core';
+import {
+  isTerminal,
+  type AssignmentChannel,
+  type AssignmentStatus,
+} from '@cat-tool/vendor-core';
 import type Database from 'better-sqlite3';
 
 import { getAssignment, listAssignmentEvents } from './assignments.js';
@@ -59,7 +63,7 @@ export interface ProcessRecord {
   readonly steps: readonly ProcessStep[];
   /** The vendor who last accepted the job, or null while nobody has. */
   readonly translator: ProcessActor | null;
-  /** The span the project's log was read over: offer to sign-off, or to now (`until` null). */
+  /** The span the project's log was read over: offer to sign-off or decline, or to now (`until` null). */
   readonly window: { readonly from: string; readonly until: string | null };
   /** Who edited and confirmed segments during the job, by actor. */
   readonly work: readonly ProcessWork[];
@@ -127,7 +131,10 @@ export function processRecord(
   const accepted = lastTo(steps, 'accepted');
   const reviewed = lastTo(steps, 'reviewed');
   const from = assignment.createdAt;
-  const until = reviewed?.at ?? null;
+  // A job ends at its sign-off or at its decline (the two terminal states): a declined job
+  // left open would take in the work of the job reposted after it.
+  const ended = isTerminal(assignment.status) ? (steps[steps.length - 1] ?? null) : null;
+  const until = ended?.at ?? null;
   const delivery = roster
     .prepare('SELECT blocking FROM assignment_delivery_qa WHERE assignment_id = ?')
     .get(assignmentId) as { blocking: number } | undefined;
@@ -164,14 +171,31 @@ export function processRecord(
   // order. The label kept is the latest one the log holds for that actor in the window.
   const inWindow = `at > @from AND (@until IS NULL OR at <= @until)`;
   const params = { from, until };
+  // An edit is a target write that changed the tokens: a confirm writes the status through
+  // the same event with the text unchanged, and that is a confirmation, not an edit. The
+  // previous tokens are the segment's last state in the whole log, before the window too.
   const work = project
     .prepare(
-      `SELECT actor, MAX(actor_label) AS label,
-              COUNT(DISTINCT CASE WHEN action = 'segment.target_set' THEN subject_id END) AS edited,
-              COUNT(DISTINCT CASE WHEN action = 'segment.confirmed' THEN subject_id END) AS confirmed
-         FROM audit_event
-        WHERE action IN ('segment.target_set', 'segment.confirmed') AND ${inWindow}
-        GROUP BY actor`,
+      `WITH states AS (
+         SELECT at, actor, actor_label, action, subject_id,
+                json_extract(detail, '$.target_tokens') AS tokens,
+                LAG(json_extract(detail, '$.target_tokens'))
+                  OVER (PARTITION BY subject_id ORDER BY id) AS before
+           FROM audit_event
+          WHERE subject_type = 'segment'
+            AND action IN ('segment.baseline', 'segment.target_set')
+       ),
+       acts AS (
+         SELECT 'edit' AS kind, actor, actor_label, subject_id FROM states
+          WHERE action = 'segment.target_set' AND tokens IS NOT before AND ${inWindow}
+         UNION ALL
+         SELECT 'confirm', actor, actor_label, subject_id FROM audit_event
+          WHERE action = 'segment.confirmed' AND ${inWindow}
+       )
+       SELECT actor, MAX(actor_label) AS label,
+              COUNT(DISTINCT CASE WHEN kind = 'edit' THEN subject_id END) AS edited,
+              COUNT(DISTINCT CASE WHEN kind = 'confirm' THEN subject_id END) AS confirmed
+         FROM acts GROUP BY actor`,
     )
     .all(params) as ProcessWork[];
   const revisers = project

@@ -1575,12 +1575,13 @@ has not been read here, so the record lists facts, not clauses.
 - **What it holds** (`processRecord`, `db/vendor/process-record.ts`): the job (project, pair, specialty, channel,
   status, offer and deadline); its steps, each state change with who made it and when, never its note (a note is
   free text and can quote the client); the translator, the vendor who accepted; the work in the project during
-  the job, per person, as distinct segments edited and confirmed; the revision, per person, as segments marked
+  the job, per person, as distinct segments edited (a write that changed the text; a confirm that leaves it
+  unchanged is a confirmation, not an edit) and confirmed; the revision, per person, as segments marked
   revised, the segments revised now out of those confirmed, and the revision errors frozen at sign-off (#449);
   QA, as the blocking count frozen at delivery and the dismissals by rule during the job (release itself requires
   none blocking, `reviewAssignment`); machine drafts, as the segments whose accepted target was a draft and the
   engines and models that drafted them; and the release, the PM's sign-off with who and when.
-- **The job's window is its offer to its sign-off** (or to now, while open), across the whole project: the same
+- **The job's window is its offer to its sign-off or its decline** (or to now, while open), across the whole project: the same
   window and the same limit as #449 (two jobs on one project at once would each see the other's work), stated in
   the record. Nothing is read from a file or a segment's current origin, which an edit clears.
 - **Machine drafts are counted from the log, never from today's origins.** An accepted draft is a
