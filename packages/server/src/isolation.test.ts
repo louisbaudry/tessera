@@ -873,6 +873,7 @@ const ROUTES: Record<string, Entry> = {
   ),
   'GET /api/assignments/:id': assignmentEntry('GET', ''),
   'GET /api/assignments/:id/offer': assignmentEntry('GET', '/offer'),
+  'GET /api/assignments/:id/process-record': assignmentEntry('GET', '/process-record'),
   ...Object.fromEntries(
     assignmentVerbs.map((verb) => [
       `POST /api/assignments/:id/${verb}`,

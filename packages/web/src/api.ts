@@ -7,6 +7,7 @@ import type {
   AiUsageUnit,
   ConcordanceSide,
   ErrorCategory,
+  ErrorCounts,
   ErrorSeverity,
   ErrorWeights,
   FileKind,
@@ -131,6 +132,60 @@ export interface VendorJob {
   /** How many times the PM sent the job back for rework, and the latest round's note (issue #427). */
   readonly reworkRounds: number;
   readonly reworkNote: string | null;
+}
+
+/** Who did something in a job's process record, as the log kept them (issue #335). */
+export interface ProcessActor {
+  /** The `kind:id` actor. */
+  readonly actor: string;
+  readonly label: string | null;
+}
+
+/**
+ * The process one job went through (`GET /api/assignments/:id/process-record`, issue #335):
+ * read from the roster and the project's log when asked, never stored. Staff only.
+ */
+export interface ProcessRecord {
+  readonly assignmentId: number;
+  readonly projectName: string;
+  readonly pair: { readonly src: string; readonly tgt: string } | null;
+  readonly specialty: string | null;
+  readonly channel: AssignmentChannel;
+  readonly status: AssignmentStatus;
+  readonly offeredAt: string;
+  readonly deadline: string | null;
+  readonly steps: ReadonlyArray<
+    ProcessActor & {
+      readonly from: AssignmentStatus | null;
+      readonly to: AssignmentStatus;
+      readonly at: string;
+    }
+  >;
+  readonly translator: ProcessActor | null;
+  readonly window: { readonly from: string; readonly until: string | null };
+  readonly work: ReadonlyArray<
+    ProcessActor & { readonly edited: number; readonly confirmed: number }
+  >;
+  readonly revision: {
+    readonly revisers: ReadonlyArray<ProcessActor & { readonly marked: number }>;
+    readonly revisedNow: number;
+    readonly confirmedNow: number;
+    readonly errorsAtSignOff: ErrorCounts | null;
+  };
+  readonly qa: {
+    readonly blockingAtDelivery: number | null;
+    readonly dismissed: ReadonlyArray<{ readonly rule: string; readonly count: number }>;
+  };
+  readonly machineDrafts: {
+    readonly acceptedSegments: number;
+    readonly engines: ReadonlyArray<{ readonly engine: string; readonly model: string }>;
+  };
+  readonly release: (ProcessActor & { readonly at: string }) | null;
+}
+
+/** A job of the tenant's own, as staff list them (`GET /api/assignments`). */
+export interface OwnJob extends VendorJob {
+  readonly vendorAccountId: number | null;
 }
 
 /** One entry of the cross-tenant feed: the job and whose it is (a tenant id). */
@@ -1055,6 +1110,16 @@ export const api = {
     call<ProjectSummary[]>('/api/projects', token, { signal }),
   project: (token: string, name: string, signal?: AbortSignal) =>
     call<ProjectDetail>(projectUrl(name), token, { signal }),
+  /** The tenant's own jobs, newest first (staff only; a vendor's list is empty). */
+  ownJobs: (token: string, signal?: AbortSignal) =>
+    call<{ assignments: OwnJob[] }>('/api/assignments', token, { signal }),
+  /** One job's process record (issue #335): staff only. */
+  processRecord: (token: string, id: number, signal?: AbortSignal) =>
+    call<{ record: ProcessRecord; projectGone: boolean }>(
+      `/api/assignments/${id}/process-record`,
+      token,
+      { signal },
+    ),
   /** The project's revisers (issue #447): staff only. */
   revisers: (token: string, name: string, signal?: AbortSignal) =>
     call<{ revisers: ProjectReviser[] }>(projectUrl(name, '/revisers'), token, {

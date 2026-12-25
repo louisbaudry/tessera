@@ -72,3 +72,4 @@ export * from './deadlines.js';
 export * from './eligibility.js';
 export * from './client-pools.js';
 export * from './revisers.js';
+export * from './process-record.js';
