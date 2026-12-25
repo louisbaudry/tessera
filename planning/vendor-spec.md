@@ -1564,3 +1564,34 @@ a revision error is and how it is recorded is `v1-spec.md` §7.14. For the recor
 - **Advisory, as the rest of the record.** Nothing sorts, filters or excludes a vendor by the score; the
   Roster says beside it that one reviser's reading of one job is a small sample and that the weights are
   the tenant's.
+
+**#335 note (2026-12-25): a per-job process record, read from the logs.** Louis chose this card and TypeScript on
+2026-12-25. For one job, the process it went through, put together when asked from what is already recorded and
+never stored as a second copy: `assignment_event` in the roster, `audit_event` and the revision marks in the
+project, and the counts frozen at delivery and sign-off. It is the record a tenant shows an auditor that its
+process ran; **it proves nothing about Tessera and makes no ISO claim** (`standards-register.md` §0): ISO 17100
+has not been read here, so the record lists facts, not clauses.
+
+- **What it holds** (`processRecord`, `db/vendor/process-record.ts`): the job (project, pair, specialty, channel,
+  status, offer and deadline); its steps, each state change with who made it and when, never its note (a note is
+  free text and can quote the client); the translator, the vendor who accepted; the work in the project during
+  the job, per person, as distinct segments edited and confirmed; the revision, per person, as segments marked
+  revised, the segments revised now out of those confirmed, and the revision errors frozen at sign-off (#449);
+  QA, as the blocking count frozen at delivery and the dismissals by rule during the job (release itself requires
+  none blocking, `reviewAssignment`); machine drafts, as the segments whose accepted target was a draft and the
+  engines and models that drafted them; and the release, the PM's sign-off with who and when.
+- **The job's window is its offer to its sign-off** (or to now, while open), across the whole project: the same
+  window and the same limit as #449 (two jobs on one project at once would each see the other's work), stated in
+  the record. Nothing is read from a file or a segment's current origin, which an edit clears.
+- **Machine drafts are counted from the log, never from today's origins.** An accepted draft is a
+  `segment.target_set` whose state names the `mt_draft` origin, and its provenance names the engine and model.
+  The record says whether drafts were used and which engine; whether the job then falls under ISO 18587 rather
+  than ISO 17100 is the tenant's call, not the record's.
+- **Staff only.** `GET /api/assignments/:id/process-record` takes the tenant's `work` action (an admin or a pm),
+  never through a grant; a vendor or a stranger gets the same 404 as a missing job. The engine stays invisible to
+  whoever does the work (`translation-engine-spec.md` D3): the vendor never reaches this route. People are named
+  as the job's history already names them to staff: by the label the log kept (an account's address at the
+  time), else the actor.
+- **No client text and no file names.** Counts, ids, actors and times only, so the downloaded JSON can go to an
+  auditor without carrying the client's content; reading it is not logged, as reading a job is not.
+- **Not built:** a record across many jobs, a PDF, and the competence of each person (#334).

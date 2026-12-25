@@ -3241,3 +3241,90 @@ describe('a reviser on a grant (issue #447)', () => {
     expect((detail.json() as { canRevise: boolean }).canRevise).toBe(false);
   });
 });
+
+describe('a job’s process record (issue #335)', () => {
+  type Record335 = {
+    record: {
+      status: string;
+      translator: { actor: string } | null;
+      release: { actor: string } | null;
+      steps: Array<{ to: string; actor: string }>;
+      work: Array<{ actor: string; edited: number }>;
+      machineDrafts: { acceptedSegments: number };
+    };
+    projectGone: boolean;
+  };
+  const processRecord = (token: string, id: number, q = '') =>
+    app.inject({
+      method: 'GET',
+      url: `/api/assignments/${id}/process-record${q}`,
+      headers: as(token),
+    });
+
+  it('shows staff what the job went through, and nobody else anything', async () => {
+    const a = await aliceWithProject();
+    expect((await post(a, offerBody())).statusCode).toBe(201);
+    const b = await login('bob');
+    for (const verb of ['accept', 'start'])
+      expect((await act(b, 1, verb)).statusCode).toBe(200);
+    const tenant = tenantOf(config, alice).id;
+    const segments = await app.inject({
+      method: 'GET',
+      url: `/api/projects/job/files/1/segments?tenant=${tenant}`,
+      headers: as(b),
+    });
+    const segment = (
+      segments.json() as { segments: Array<{ id: number; locked: boolean }> }
+    ).segments.find((s) => !s.locked)!;
+    const edit = await app.inject({
+      method: 'PUT',
+      url: `/api/projects/job/segments/${segment.id}?tenant=${tenant}`,
+      headers: as(b),
+      payload: { targetTokens: [{ t: 'text', v: 'Ein Zieltext' }] },
+    });
+    expect(edit.statusCode, edit.body).toBe(200);
+    expect((await act(b, 1, 'deliver')).statusCode).toBe(200);
+    expect((await review(a, 1)).statusCode).toBe(200);
+
+    const res = await processRecord(a, 1);
+    expect(res.statusCode, res.body).toBe(200);
+    const { record, projectGone } = res.json() as Record335;
+    expect(projectGone).toBe(false);
+    expect(record).toMatchObject({
+      status: 'reviewed',
+      translator: { actor: `account:${bob.id}` },
+      release: { actor: `account:${alice.id}` },
+      work: [{ actor: `account:${bob.id}`, edited: 1 }],
+      machineDrafts: { acceptedSegments: 0 },
+    });
+    expect(record.steps.map((s) => s.to)).toEqual([
+      'offered',
+      'accepted',
+      'in_progress',
+      'delivered',
+      'reviewed',
+    ]);
+    // No text of the client's, and no file name.
+    expect(res.body).not.toMatch(/Ein Zieltext|form-minimal/);
+
+    // The vendor, even the job's own, and a stranger get a missing job's 404.
+    const missing = await processRecord(a, 99);
+    expect(missing.statusCode).toBe(404);
+    for (const token of [b, await login('dave')]) {
+      const refused = await processRecord(token, 1);
+      expect(refused.statusCode).toBe(404);
+      expect(refused.body).toBe(missing.body);
+      expect((await processRecord(token, 1, `?tenant=${tenant}`)).statusCode).toBe(404);
+    }
+
+    // A deleted project leaves what the roster knows.
+    expect(
+      (await app.inject({ method: 'DELETE', url: '/api/projects/job', headers: as(a) }))
+        .statusCode,
+    ).toBe(204);
+    const gone = (await processRecord(a, 1)).json() as Record335;
+    expect(gone.projectGone).toBe(true);
+    expect(gone.record.work).toEqual([]);
+    expect(gone.record.steps).toHaveLength(5);
+  });
+});

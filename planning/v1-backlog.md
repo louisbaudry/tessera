@@ -4907,6 +4907,22 @@ the first in any file this product writes (`sqlite_sequence` appears beside the 
   `e2e/revision-errors.spec.ts` (recorded, kept across a reload and withdrawn from the panel; the admin's form).
   Not verified: errors in the bilingual revision table (not built), and how a reviser reads the panel in a screen
   reader.
+- **Issue #335 · ~~A per-job process record an auditor can read~~ · DONE — `db/vendor/process-record.ts`, `GET /api/assignments/:id/process-record`, `web/src/ProjectJobs.tsx`**
+  (2026-12-25; `vendor-spec.md` #335 note, `standards-register.md` §1 and §3.) Louis chose TypeScript. For one job,
+  what it went through, read from the roster (its steps, the QA count frozen at delivery, the revision errors frozen
+  at sign-off) and the project's log over the job's span (who edited, confirmed and marked revised, the QA set aside,
+  the accepted machine drafts and their engine), never stored. Staff open it from a Jobs section on the project
+  screen and download it as JSON; a vendor and a stranger get the missing job's 404. What it taught: the facts an
+  auditor would ask for were all already written, because every write names its actor and the frozen counts exist
+  for the vendor record; what was missing was one read that puts them side by side. A job's machine drafts are
+  counted from `segment.target_set` events carrying the draft origin, never from today's origins, which an edit
+  clears; a step's note is left out, because it is free text that can quote the client. The span is the project's,
+  as #449's count is, so two jobs on one project at once would each see the other's work, and the record says so.
+  Verified: the read against a job with a draft, a revision, an error and a dismissal (the window seen to fail with
+  the filter removed), an open job, a deleted project, the route as the owner, the job's vendor and a stranger, the
+  isolation walk, the wording in node, and `e2e/process-record.spec.ts` (opened from the project screen and
+  downloaded). Not verified: that it is what an ISO 17100 auditor asks for (the standard is unread), a record across
+  many jobs, and a PDF.
 
 ### Epic 14 — Tenancy (spec'd 2026-10-23, not started)
 

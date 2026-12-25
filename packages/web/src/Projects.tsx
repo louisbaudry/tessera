@@ -10,6 +10,7 @@ import { useCallback, useState, type FormEvent } from 'react';
 import { api, ApiError } from './api.js';
 import { parseProjectKey } from './project-key.js';
 import { ProjectMemories } from './ProjectMemories.js';
+import { ProjectJobs } from './ProjectJobs.js';
 import { ProjectRevisers } from './ProjectRevisers.js';
 import { revisionTableName } from './revision.js';
 import { formatRoute } from './route.js';
@@ -211,6 +212,7 @@ export function ProjectFiles({ name }: { name: string }) {
       </section>
       {!foreign && <ProjectMemories key={name} project={name} />}
       {!foreign && <ProjectRevisers key={`revisers-${name}`} project={name} />}
+      {!foreign && <ProjectJobs key={`jobs-${name}`} project={name} />}
     </div>
   );
 }

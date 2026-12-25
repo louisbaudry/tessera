@@ -93,6 +93,7 @@ import {
   ReviewBlockedError,
   reconcileAssignmentGrants,
   reconcileMemberships,
+  processRecord,
   reviewAssignment,
   reworkAssignment,
   reworkSummaries,
@@ -969,6 +970,38 @@ export function registerAssignmentRoutes(
         return { assignment: ownerView(roster, reviewed) };
       } catch (err) {
         return mapError(err, reply);
+      } finally {
+        roster.close();
+      }
+    },
+  );
+
+  // A job's process record (issue #335, vendor-spec.md's #335 note): what the job went
+  // through, put together from the roster and the project's log when asked, never stored.
+  // Staff only (every staff role holds `work`): it opens the caller's own roster, so a
+  // vendor, who would read the engine in it, reaches nothing. A project that is gone
+  // leaves what the roster alone knows.
+  app.get<{ Params: { id: string } }>(
+    '/api/assignments/:id/process-record',
+    async (req, reply) => {
+      const tenant = deps.ownTenant(req);
+      const id = /^[1-9]\d{0,14}$/.test(req.params.id) ? Number(req.params.id) : 0;
+      if (id === 0 || !tenant) return noSuch(reply);
+      const roster = openRoster(tenant);
+      if (!roster) return noSuch(reply);
+      try {
+        const assignment = getAssignment(roster, id);
+        if (!assignment) return noSuch(reply);
+        const path = projectPath(storageRoot, tenant, assignment.projectName);
+        const project = existsSync(path) ? openProjectDb(path) : null;
+        try {
+          return {
+            record: processRecord(roster, project, id),
+            projectGone: project === null,
+          };
+        } finally {
+          project?.close();
+        }
       } finally {
         roster.close();
       }

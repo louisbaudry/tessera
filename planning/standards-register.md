@@ -45,8 +45,8 @@ and the clauses it meets go in the clause map (§5). Louis decided on
 
 | Standard | Asks of an LSP (summary) | Tessera today | Gap → card |
 | -------- | ------------------------ | ------------- | ---------- |
-| **ISO 17100:2015** (+ Amd 1:2017), translation services | Documented competences and qualifications for translators and revisers, with evidence kept; a translation process of translation, the translator's own check, **revision by a second person** (mandatory), then optional review and proofreading, then final verification and release; project records kept; confidentiality; client feedback handled. Raw machine output with post-editing is outside its scope. | Roster with language pairs and specialties (`.ctv`), assignment lifecycle ending in a PM's `reviewed` gated by blocking QA (`reviewAssignment`), audit log of every write with a named actor, tenant isolation and per-project grants. A revision mark per segment by the tenant's staff or a vendor given the `reviser` scope (`v1-spec.md` §7.12, #171, #447). No competence evidence, no per-job process record. | Reviser on a grant: built (`v1-spec.md` §7.12, #447). Bilingual revision table: built (`v1-spec.md` §7.13, #448). Competence records: #334. Per-job process record: #335. |
-| **ISO 18587:2017**, full post-editing of MT output | Full post-editing to a quality comparable to human translation; post-editor competences; the client agrees to MT use. | Draft engine off until the client consents per engine (`client_engine_consent`); a draft is a suggestion a person accepts (`acceptDraftSuggestion`), never a target; the accepted origin `mt_draft` is stored on the segment. | Per-job record must say whether MT drafts were used, so the tenant knows which standard the job falls under (#335). See §3 for the tension with the invisible engine. |
+| **ISO 17100:2015** (+ Amd 1:2017), translation services | Documented competences and qualifications for translators and revisers, with evidence kept; a translation process of translation, the translator's own check, **revision by a second person** (mandatory), then optional review and proofreading, then final verification and release; project records kept; confidentiality; client feedback handled. Raw machine output with post-editing is outside its scope. | Roster with language pairs and specialties (`.ctv`), assignment lifecycle ending in a PM's `reviewed` gated by blocking QA (`reviewAssignment`), audit log of every write with a named actor, tenant isolation and per-project grants. A revision mark per segment by the tenant's staff or a vendor given the `reviser` scope (`v1-spec.md` §7.12, #171, #447). A per-job process record read from the logs for staff (`processRecord`, vendor-spec.md's #335 note). No competence evidence. | Reviser on a grant: built (`v1-spec.md` §7.12, #447). Bilingual revision table: built (`v1-spec.md` §7.13, #448). Per-job process record: built (#335). Competence records: #334. |
+| **ISO 18587:2017**, full post-editing of MT output | Full post-editing to a quality comparable to human translation; post-editor competences; the client agrees to MT use. | Draft engine off until the client consents per engine (`client_engine_consent`); a draft is a suggestion a person accepts (`acceptDraftSuggestion`), never a target; the accepted origin `mt_draft` is stored on the segment. | The per-job process record says whether machine drafts were accepted in the job, and from which engine, to staff only (#335); which standard the job falls under is the tenant's call. See §3. |
 | **ISO 20771:2020**, legal translation | ISO 17100's process with stricter translator competences for legal work, confidentiality and records. | As ISO 17100. | Covered by the same two cards plus a `legal` specialty, which is free text today. |
 | **ISO 11669:2024**, translation projects (general guidance) | Agree a structured specification per project (audience, purpose, terminology, style, deliverables) before work starts. Guidance, not certifiable. _Edition year unconfirmed._ | Project holds a language pair, client number, glossary and memory refs; no structured brief. | #148 (versioned style guide) is the nearest card; a structured project brief belongs with it when it is specified, not in a card of its own yet. |
 | **ISO 5060:2024**, evaluation of translation output | An error typology with severities and a scoring method for judging a translation. | QA rules (`core/qa/rules.ts`) are checks, not an evaluation. A reviser records revision errors of six categories and three severities in our own words, counted at sign-off and scored per 1,000 words under the tenant's weights (`v1-spec.md` §7.14, #449). The standard has not been read: the typology and the default weights are Tessera's, not the standard's, and nothing here claims conformance. | Built as an idea only (#449); a clause map waits for the text. |
@@ -77,9 +77,9 @@ certified LSP needs two things from that design:
   per engine, and fails closed.
 - **The LSP must know which jobs used MT**, because those are post-editing
   jobs (ISO 18587), not ISO 17100 translation. Met by the data
-  (`mt_draft` origin, `ai.requested` events), not yet by any record a PM or
-  auditor can read per job. The process-record card closes it **for the
-  tenant's staff only**: the translator still sees no engine. Nothing in this
+  (`mt_draft` origin, `ai.requested` events) and, since #335, by the per-job
+  process record, which counts the accepted drafts and names their engine
+  **for the tenant's staff only**: the translator still sees no engine. Nothing in this
   register changes D3.
 
 ## 4. Gap cards filed
@@ -93,7 +93,7 @@ Filed 2026-11-02 as `Idea:` issues:
   and roster, never stored as a second copy.
 - #336, v1: TBX (ISO 30042) import and export for `.ctg`.
 
-The ISO 17100 revision step is built per segment (#171); error categories
+The ISO 17100 revision step is built per segment (#171); the per-job process record is built (#335), without a claim that it is the record ISO 17100 asks for, which nobody here has read; error categories
 and a score in the spirit of ISO 5060 are built, unread and unclaimed (#449); #193 WCAG / ISO/IEC 40500. #327 (ISO 4217 in the portal) is built.
 
 ## 5. The clause map: how a spec is shown to meet a standard
