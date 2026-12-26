@@ -31,6 +31,7 @@ import type {
   RateTier,
   StatementStatus,
   DeclineReason,
+  CompetenceRole,
   RecordByPair,
   ScoredRecord,
   RecordBySpecialty,
@@ -145,6 +146,25 @@ export interface ProcessActor {
  * The process one job went through (`GET /api/assignments/:id/process-record`, issue #335):
  * read from the roster and the project's log when asked, never stored. Staff only.
  */
+/** What a person types for a competence record (issue #334). */
+export interface CompetenceDraft {
+  readonly role: CompetenceRole;
+  readonly src: string;
+  readonly tgt: string;
+  readonly specialty: string | null;
+  readonly qualification: string;
+  readonly evidenceRef: string;
+  readonly validUntil: string | null;
+}
+
+/** A competence record as the server sends it. */
+export interface CompetenceView extends CompetenceDraft {
+  readonly id: number;
+  readonly recordedBy: string;
+  readonly recordedAt: string;
+  readonly withdrawn: { readonly by: string; readonly at: string } | null;
+}
+
 export interface ProcessRecord {
   readonly assignmentId: number;
   readonly projectName: string;
@@ -1119,6 +1139,28 @@ export const api = {
       `/api/assignments/${id}/process-record`,
       token,
       { signal },
+    ),
+  /** A vendor's competence records, withdrawn ones included (issue #334): staff only. */
+  competences: (token: string, accountId: number, signal?: AbortSignal) =>
+    call<{ competences: CompetenceView[] }>(
+      `/api/vendors/${accountId}/competences`,
+      token,
+      {
+        signal,
+      },
+    ),
+  /** Keeps a competence record: a row, never an edit. */
+  recordCompetence: (token: string, accountId: number, record: CompetenceDraft) =>
+    call<{ competence: CompetenceView }>(`/api/vendors/${accountId}/competences`, token, {
+      method: 'POST',
+      body: record,
+    }),
+  /** Withdraws a record by a row beside it. */
+  withdrawCompetence: (token: string, accountId: number, id: number) =>
+    call<{ competence: CompetenceView }>(
+      `/api/vendors/${accountId}/competences/${id}/withdraw`,
+      token,
+      { method: 'POST' },
     ),
   /** The project's revisers (issue #447): staff only. */
   revisers: (token: string, name: string, signal?: AbortSignal) =>

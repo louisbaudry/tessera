@@ -105,8 +105,12 @@ import {
   listAuthorizationsFor,
   setCapacity,
   setTimeOff,
+  recordCompetence,
   setVendorRate,
   vendorRateHistory,
+  withdrawCompetence,
+  listCompetences,
+  type CompetenceRecord,
   vendorFeed,
   vendorRateCardAt,
   VendorError,
@@ -124,6 +128,7 @@ import {
   deadlineState,
   DECLINE_REASONS,
   isCapacityStatus,
+  isCompetenceRole,
   isDeclineReason,
   normalizeSpecialty,
   offerEstimate,
@@ -1891,6 +1896,126 @@ export function registerAssignmentRoutes(
       roster.close();
     }
   });
+
+  // A vendor's competence records (issue #334, vendor-spec.md's #334 note), withdrawn ones
+  // included, oldest first: the evidence the tenant keeps, in its own words. Staff only, as
+  // the rates are; nothing reads them to filter or gate.
+  const competenceView = (c: CompetenceRecord) => ({
+    id: c.id,
+    role: c.role,
+    src: c.pair.src,
+    tgt: c.pair.tgt,
+    specialty: c.specialty,
+    qualification: c.qualification,
+    evidenceRef: c.evidenceRef,
+    validUntil: c.validUntil,
+    recordedBy: c.recordedBy,
+    recordedAt: c.recordedAt,
+    withdrawn: c.withdrawn,
+  });
+
+  app.get<{ Params: { accountId: string } }>(
+    '/api/vendors/:accountId/competences',
+    async (req, reply) => {
+      const accountId = accountParam(req.params.accountId);
+      if (accountId === 0) return reply.code(404).send({ error: 'no such vendor' });
+      const roster = ownRoster(req);
+      if (!roster) return reply.code(404).send({ error: 'no such vendor' });
+      try {
+        const vendor = getVendorByAccount(roster, accountId);
+        if (!vendor) return reply.code(404).send({ error: 'no such vendor' });
+        return { competences: listCompetences(roster, vendor.id).map(competenceView) };
+      } finally {
+        roster.close();
+      }
+    },
+  );
+
+  // Keeps a record. A refusal is a 400 saying why (`competenceProblem`, the pair's rules).
+  app.post<{
+    Params: { accountId: string };
+    Body: {
+      role?: unknown;
+      src?: unknown;
+      tgt?: unknown;
+      specialty?: unknown;
+      qualification?: unknown;
+      evidenceRef?: unknown;
+      validUntil?: unknown;
+    };
+  }>('/api/vendors/:accountId/competences', async (req, reply) => {
+    const accountId = accountParam(req.params.accountId);
+    if (accountId === 0) return reply.code(404).send({ error: 'no such vendor' });
+    const roster = ownRoster(req);
+    if (!roster) return reply.code(404).send({ error: 'no such vendor' });
+    try {
+      const vendor = getVendorByAccount(roster, accountId);
+      if (!vendor) return reply.code(404).send({ error: 'no such vendor' });
+      const { role, src, tgt, specialty, qualification, evidenceRef, validUntil } =
+        req.body ?? {};
+      if (
+        !isCompetenceRole(role) ||
+        typeof src !== 'string' ||
+        typeof tgt !== 'string' ||
+        typeof qualification !== 'string' ||
+        typeof evidenceRef !== 'string' ||
+        (specialty !== undefined &&
+          specialty !== null &&
+          typeof specialty !== 'string') ||
+        (validUntil !== undefined &&
+          validUntil !== null &&
+          typeof validUntil !== 'string')
+      ) {
+        return reply.code(400).send({
+          error:
+            'a competence record needs a role (translator or reviser), src, tgt, qualification and evidenceRef (text), and may name a specialty and validUntil',
+        });
+      }
+      const kept = recordCompetence(roster, {
+        vendorId: vendor.id,
+        role,
+        pair: { src, tgt },
+        specialty: (specialty as string | null | undefined) ?? null,
+        qualification,
+        evidenceRef,
+        validUntil: (validUntil as string | null | undefined) || null,
+        actor: deps.sessionActor(req),
+      });
+      return reply.code(201).send({ competence: competenceView(kept) });
+    } catch (err) {
+      return mapError(err, reply);
+    } finally {
+      roster.close();
+    }
+  });
+
+  // Withdraws a record: a row beside it, never an edit. Another vendor's record, or one
+  // already withdrawn, is a 400 from the repository.
+  app.post<{ Params: { accountId: string; id: string } }>(
+    '/api/vendors/:accountId/competences/:id/withdraw',
+    async (req, reply) => {
+      const accountId = accountParam(req.params.accountId);
+      const id = /^[1-9]\d{0,14}$/.test(req.params.id) ? Number(req.params.id) : 0;
+      if (accountId === 0 || id === 0)
+        return reply.code(404).send({ error: 'no such vendor' });
+      const roster = ownRoster(req);
+      if (!roster) return reply.code(404).send({ error: 'no such vendor' });
+      try {
+        const vendor = getVendorByAccount(roster, accountId);
+        if (!vendor) return reply.code(404).send({ error: 'no such vendor' });
+        const withdrawn = withdrawCompetence(roster, {
+          vendorId: vendor.id,
+          competenceId: id,
+          actor: deps.sessionActor(req),
+        });
+        return { competence: competenceView(withdrawn) };
+      } catch (err) {
+        return mapError(err, reply);
+      } finally {
+        roster.close();
+      }
+    },
+  );
 
   /** A vendor's answer: claim, accept or decline, on the roster `?owner=` names. */
   function vendorMove(

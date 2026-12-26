@@ -694,6 +694,13 @@ Epic 9 (`planning/vendor-spec.md`): `vendor-core` is the headless domain
   `audit_event` over the job's span, staff only (a vendor's 404 is a stranger's). Machine drafts are counted from
   `segment.target_set` events with the draft origin, never from today's origins; no note, no client text, no file
   name. It states what was recorded and claims no ISO 17100 conformance; don't store it or add a second copy.
+- **A competence record is the tenant's evidence, in its own words, and names no ISO route** (issue #334,
+  `db/vendor/competences.ts`, `vendor-core/src/competence.ts`, `.ctv` v17): a role (translator or reviser, apart), a
+  pair, the qualification as the tenant writes it and where the evidence is filed, never the document. A row, never
+  an edit, withdrawn by a row beside it (both immutable by trigger); `competenceState` is the one definition of
+  current, lapsed and withdrawn. The text stays out of the audit detail (id, role and pair only). Staff only, through
+  the rates' routes, and advice: nothing filters, offers or grants on it. Don't add the standard's routes until
+  someone has read ISO 17100.
 - **A margin is a typed price less the locked pay, and nothing is converted** (issue #154,
   `vendor-core/src/margin.ts`, `server/src/margins.ts`). The client price is an admin's setting on the
   project (`client_price_setting`, project v26), never read from `portal.sqlite`; a pay in another currency
@@ -1321,7 +1328,7 @@ or state library until a screen needs one. Three things to keep true:
 - **Logic worth testing is a `.ts` module, not a component.** The root
   vitest config runs `*.test.ts` in node; `route.ts`, `pieces.ts`,
   `gutter.ts`, `layout.ts` and the editor's `target-doc.ts`, `tags.ts`,
-  `tag-label.ts`, `save-queue.ts`, `drafts.ts`, `tm-order.ts`, `qa-panel.ts`, `filter.ts`, `glossary-panel.ts`, `payables.ts`, `resources.ts`, `stale-scan.ts`, `vendor-record.ts`, `webhooks.ts`, `staff.ts`, `commands.ts`, `add-term.ts`, `concordance.ts`, `find-replace.ts`, `shortcuts.ts`, `shortcut-settings.ts`, `qa-mode.ts`, `focus-trap.ts`, `grid-entry.ts`, `screen-access.ts`, `announce.ts`, `suggestions.ts`, `reading-view.ts`, `margins-view.ts`, `offer-view.ts`, `statements-view.ts`, `revision.ts`, `revision-errors.ts` and `process-record-view.ts` are pure and tested there. A
+  `tag-label.ts`, `save-queue.ts`, `drafts.ts`, `tm-order.ts`, `qa-panel.ts`, `filter.ts`, `glossary-panel.ts`, `payables.ts`, `resources.ts`, `stale-scan.ts`, `vendor-record.ts`, `webhooks.ts`, `staff.ts`, `commands.ts`, `add-term.ts`, `concordance.ts`, `find-replace.ts`, `shortcuts.ts`, `shortcut-settings.ts`, `qa-mode.ts`, `focus-trap.ts`, `grid-entry.ts`, `screen-access.ts`, `announce.ts`, `suggestions.ts`, `reading-view.ts`, `margins-view.ts`, `offer-view.ts`, `statements-view.ts`, `revision.ts`, `revision-errors.ts` and `process-record-view.ts` and `competence-view.ts` are pure and tested there. A
   component holds rendering and nothing that needs a DOM to prove.
 - **The editor's keys are bindings, not literals** (issue #193, `web/src/shortcuts.ts`, `loadShortcuts`
   in `prefs.ts`). `Grid.tsx` resolves a key press through one listener (`resolveKey`) and

@@ -44,8 +44,17 @@ test('an owner reads the pay estimate and the margin, and offers the job', async
   await expect(page.getByText(/words to translate/)).toBeVisible();
   await expect(page.getByText('The client pays:')).toContainText('1,000.00');
 
+  // This vendor's row by name: specs share one roster, and an earlier spec may have invited others.
+  const { vendors } = await call<{
+    vendors: Array<{ accountId: number; displayName: string | null }>;
+  }>(page, 'GET', '/api/vendors');
+  // `offer-view.ts` names a vendor with no display name by account.
+  const name =
+    vendors.find((v) => v.accountId === me.id)?.displayName ?? `Account ${me.id}`;
   const table = page.getByRole('table', { name: 'Vendors for this job' });
-  const row = table.getByRole('row').nth(1);
+  const row = table
+    .getByRole('row')
+    .filter({ has: page.getByRole('cell', { name, exact: false }) });
   const cells = row.getByRole('cell');
   // Pay estimate, then margin: both in euros, and the margin below the price.
   await expect(cells.nth(2)).toContainText('€');

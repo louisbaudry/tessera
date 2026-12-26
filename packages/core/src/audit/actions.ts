@@ -109,6 +109,8 @@ export const VENDOR_AUDIT_ACTIONS = [
   'webhook.events_changed',
   'webhook.redelivered',
   'vendor.error_scoring_changed',
+  'vendor.competence_recorded',
+  'vendor.competence_withdrawn',
 ] as const;
 
 export type ProjectAuditAction = (typeof PROJECT_AUDIT_ACTIONS)[number];
@@ -125,6 +127,15 @@ export type JsonValue =
   | string
   | readonly JsonValue[]
   | { readonly [key: string]: JsonValue };
+
+/** A competence record as its audit detail names it (issue #334): ids and the pair, no text. */
+export interface CompetenceDetail {
+  readonly competence_id: number;
+  readonly vendor_id: number;
+  readonly role: 'translator' | 'reviser';
+  readonly src: string;
+  readonly tgt: string;
+}
 
 /** A tenant's error scoring as an audit detail records it (issue #449). */
 export interface ErrorScoringDetail {
@@ -541,6 +552,13 @@ export interface AuditDetail {
     readonly from: ErrorScoringDetail;
     readonly to: ErrorScoringDetail;
   };
+  /**
+   * A competence record kept for a vendor, or withdrawn (issue #334): the record's id, the role it
+   * evidences and its pair. Never the qualification or the evidence reference, which are about a
+   * person (a degree, a certificate number) and could not be erased from a hashed detail.
+   */
+  'vendor.competence_recorded': CompetenceDetail;
+  'vendor.competence_withdrawn': CompetenceDetail;
   /**
    * A portal client's vendor pool changed (backlog #130, issue #156): which
    * roster entries (their vendor ids, never names) joined it and which left.
