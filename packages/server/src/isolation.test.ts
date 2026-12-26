@@ -858,6 +858,36 @@ const ROUTES: Record<string, Entry> = {
       },
     ],
   },
+  'GET /api/vendors/:accountId/competences': {
+    kind: 'object',
+    pairs: () => [
+      {
+        actual: { method: 'GET', url: `/api/vendors/${zed.id}/competences` },
+        missing: { method: 'GET', url: '/api/vendors/9999/competences' },
+        echo: [String(zed.id), '9999'],
+      },
+    ],
+  },
+  'POST /api/vendors/:accountId/competences': {
+    kind: 'object',
+    pairs: () => [
+      {
+        actual: { method: 'POST', url: `/api/vendors/${zed.id}/competences`, body: {} },
+        missing: { method: 'POST', url: '/api/vendors/9999/competences', body: {} },
+        echo: [String(zed.id), '9999'],
+      },
+    ],
+  },
+  'POST /api/vendors/:accountId/competences/:id/withdraw': {
+    kind: 'object',
+    pairs: () => [
+      {
+        actual: { method: 'POST', url: `/api/vendors/${zed.id}/competences/1/withdraw` },
+        missing: { method: 'POST', url: '/api/vendors/9999/competences/1/withdraw' },
+        echo: [String(zed.id), '9999'],
+      },
+    ],
+  },
   'GET /api/statements/:id': statementEntry('GET', ''),
   'GET /api/statements/:id/csv': statementEntry('GET', '/csv'),
   'POST /api/statements/:id/withdraw': statementEntry('POST', '/withdraw'),

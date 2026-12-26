@@ -11,3 +11,4 @@ export * from './statement.js';
 export * from './margin.js';
 export * from './eligibility.js';
 export * from './webhook-events.js';
+export * from './competence.js';

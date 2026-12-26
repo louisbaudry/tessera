@@ -1596,3 +1596,27 @@ has not been read here, so the record lists facts, not clauses.
 - **No client text and no file names.** Counts, ids, actors and times only, so the downloaded JSON can go to an
   auditor without carrying the client's content; reading it is not logged, as reading a job is not.
 - **Not built:** a record across many jobs, a PDF, and the competence of each person (#334).
+
+**#334 note (2026-12-26): a vendor's competence records, as evidence a tenant keeps.** Louis chose this card,
+TypeScript, and an evidence log with no ISO routes on 2026-12-26. ISO 17100 asks a certified LSP to evidence the
+competence of its translators and revisers by one of the qualification routes the standard names; **nobody here
+has read that text**, so Tessera names no route. A tenant records the qualification in its own words, and the
+mapping to the standard's routes waits for someone holding the text (`standards-register.md` §0.1).
+
+- **A competence record is a row, never an edit** (`competence_record`, `.ctv` v17, `db/vendor/competences.ts`):
+  the vendor, the role it evidences (`translator` or `reviser`, recorded apart, as the card asks), a language
+  pair, an optional specialty (normalised as the roster's are), the qualification as the tenant names it, a
+  reference to the evidence (a document's number or where the tenant files it, never the document), an optional
+  date it holds until, and who recorded it and when. Immutable by trigger, like a rate.
+- **A record is withdrawn by a row beside it** (`competence_withdrawal`, one per record at most, immutable): who
+  and when. A mistake is a withdrawal and a new record, so the history of what the tenant held as evidence, and
+  when, is never rewritten. A record is current while it is not withdrawn and its date, if any, has not passed;
+  `competenceState` (`vendor-core/src/competence.ts`) is the one definition, and the screen asks it.
+- **The text stays out of the log.** The qualification and the evidence reference are about a person (a degree,
+  a school, a certificate number), so `vendor.competence_recorded` and `vendor.competence_withdrawn` carry the
+  record's id, role and pair only: erasure can reach a roster row and never a hashed detail.
+- **Staff only, and advice.** The routes are the rates' (`/api/vendors/:accountId/competences`, any staff role):
+  a vendor reads none of it here. Nothing filters, sorts or gates on a competence: eligibility (#128) and the
+  offer are unchanged; a reviser grant (#447) asks nothing either. Whether to gate is a decision for Louis.
+- **Not built:** the standard's routes, a stored document, a reminder when a record lapses, a vendor's own view,
+  and a competence line in the process record (#335).

@@ -1470,6 +1470,94 @@ describe('the owner’s roster', () => {
   });
 });
 
+describe('a vendor’s competence records (issue #334)', () => {
+  it('keeps, lists and withdraws a record, staff only, and logs no text', async () => {
+    const a = await login('alice');
+    const post = (url: string, body?: Record<string, unknown>) =>
+      app.inject({
+        method: 'POST',
+        url,
+        headers: as(a),
+        ...(body ? { payload: body } : {}),
+      });
+    const record = {
+      role: 'reviser',
+      src: 'en',
+      tgt: 'de',
+      specialty: 'Legal',
+      qualification: 'Five years revising contracts',
+      evidenceRef: 'Folder 3',
+      validUntil: '2030-12-31',
+    };
+    const kept = await post(`/api/vendors/${bob.id}/competences`, record);
+    expect(kept.statusCode, kept.body).toBe(201);
+    const c = kept.json<{ competence: { id: number } }>().competence;
+    expect(c).toMatchObject({
+      ...record,
+      specialty: 'legal',
+      recordedBy: 'alice@example.com',
+      withdrawn: null,
+    });
+
+    expect(
+      (await post(`/api/vendors/${bob.id}/competences`, { ...record, role: 'x' }))
+        .statusCode,
+    ).toBe(400);
+    expect(
+      (
+        await post(`/api/vendors/${bob.id}/competences`, {
+          ...record,
+          qualification: ' ',
+        })
+      ).statusCode,
+    ).toBe(400);
+    expect((await post(`/api/vendors/${dave.id}/competences`, record)).statusCode).toBe(
+      404,
+    );
+    // Another vendor's record is not this vendor's to withdraw.
+    expect(
+      (await post(`/api/vendors/${carol.id}/competences/${c.id}/withdraw`)).statusCode,
+    ).toBe(400);
+    const w = await post(`/api/vendors/${bob.id}/competences/${c.id}/withdraw`);
+    expect(w.statusCode, w.body).toBe(200);
+    expect(
+      w.json<{ competence: { withdrawn: { by: string } } }>().competence.withdrawn.by,
+    ).toBe('alice@example.com');
+    expect(
+      (await post(`/api/vendors/${bob.id}/competences/${c.id}/withdraw`)).statusCode,
+    ).toBe(400);
+
+    const list = await app.inject({
+      method: 'GET',
+      url: `/api/vendors/${bob.id}/competences`,
+      headers: as(a),
+    });
+    expect(list.json<{ competences: unknown[] }>().competences).toHaveLength(1);
+
+    // The vendor reaches their own empty roster, never the tenant's records.
+    const b = await login('bob');
+    const own = await app.inject({
+      method: 'GET',
+      url: `/api/vendors/${bob.id}/competences`,
+      headers: as(b),
+    });
+    expect(own.statusCode).toBe(404);
+
+    const roster = openVendorFile(
+      join(config.storageRoot, alice.storageRoot, 'vendors.ctv'),
+    );
+    try {
+      const details = listEvents(roster, { subjectType: 'vendor' })
+        .filter((e) => e.action.startsWith('vendor.competence_'))
+        .map((e) => e.detail ?? '');
+      expect(details).toHaveLength(2);
+      for (const d of details) expect(d).not.toMatch(/revising|Folder|legal/);
+    } finally {
+      roster.close();
+    }
+  });
+});
+
 describe('a vendor starts and delivers, and the payable locks', () => {
   it('walks the job through the routes and shows the locked amount to both sides', async () => {
     giveBobRates();

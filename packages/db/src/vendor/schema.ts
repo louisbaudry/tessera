@@ -897,6 +897,58 @@ const v15: Migration = {
   },
 };
 
+const V17_AUDIT_ACTIONS = [
+  ...V16_AUDIT_ACTIONS,
+  'vendor.competence_recorded',
+  'vendor.competence_withdrawn',
+] as const satisfies readonly VendorAuditAction[];
+
+/**
+ * v17 (issue #334, vendor-spec.md's #334 note): the competence records a tenant keeps for a
+ * vendor. A record is a row, never an edit, and is withdrawn by a row beside it, one per record
+ * at most; both are immutable by trigger, as a rate is. The qualification and the evidence
+ * reference are the tenant's own text (Tessera names no ISO 17100 route), and stay out of the
+ * audit log. The id is `AUTOINCREMENT`, so a withdrawal names one record for good.
+ */
+const v17: Migration = {
+  version: 17,
+  description: 'competence records a tenant keeps for a vendor (issue #334)',
+  up: (db) => {
+    db.exec(`
+      CREATE TABLE competence_record (
+        id             INTEGER PRIMARY KEY AUTOINCREMENT,
+        vendor_id      INTEGER NOT NULL REFERENCES vendor(id),
+        role           TEXT    NOT NULL CHECK (role IN ('translator', 'reviser')),
+        src_lang       TEXT    NOT NULL CHECK (length(src_lang) > 0),
+        tgt_lang       TEXT    NOT NULL CHECK (length(tgt_lang) > 0),
+        specialty      TEXT    CHECK (specialty IS NULL OR length(specialty) > 0),
+        qualification  TEXT    NOT NULL CHECK (length(qualification) BETWEEN 1 AND 200),
+        evidence_ref   TEXT    NOT NULL CHECK (length(evidence_ref) BETWEEN 1 AND 200),
+        valid_until    TEXT    CHECK (valid_until IS NULL OR length(valid_until) = 10),
+        actor          TEXT    NOT NULL,
+        actor_label    TEXT,
+        recorded_at    TEXT    NOT NULL
+      );
+      CREATE INDEX competence_record_vendor ON competence_record (vendor_id);
+      CREATE TABLE competence_withdrawal (
+        competence_id  INTEGER PRIMARY KEY REFERENCES competence_record(id),
+        actor          TEXT    NOT NULL,
+        actor_label    TEXT,
+        withdrawn_at   TEXT    NOT NULL
+      );
+      CREATE TRIGGER competence_record_no_update BEFORE UPDATE ON competence_record
+      BEGIN SELECT RAISE(ABORT, 'a competence record is never edited: withdraw it and record another'); END;
+      CREATE TRIGGER competence_record_no_delete BEFORE DELETE ON competence_record
+      BEGIN SELECT RAISE(ABORT, 'a competence record is never deleted: withdraw it'); END;
+      CREATE TRIGGER competence_withdrawal_no_update BEFORE UPDATE ON competence_withdrawal
+      BEGIN SELECT RAISE(ABORT, 'a withdrawal is final'); END;
+      CREATE TRIGGER competence_withdrawal_no_delete BEFORE DELETE ON competence_withdrawal
+      BEGIN SELECT RAISE(ABORT, 'a withdrawal is final'); END;
+    `);
+    rebuildTable(db, 'audit_event', auditEventDdl(V17_AUDIT_ACTIONS));
+  },
+};
+
 export const VENDOR_MIGRATIONS: readonly Migration[] = [
   v1,
   v2,
@@ -914,4 +966,5 @@ export const VENDOR_MIGRATIONS: readonly Migration[] = [
   v14,
   v15,
   v16,
+  v17,
 ];

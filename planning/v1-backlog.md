@@ -4927,6 +4927,24 @@ the first in any file this product writes (`sqlite_sequence` appears beside the 
   isolation walk, the wording in node, and `e2e/process-record.spec.ts` (opened from the project screen and
   downloaded). Not verified: that it is what an ISO 17100 auditor asks for (the standard is unread), a record across
   many jobs, and a PDF.
+- **Issue #334 · ~~A vendor's competence records~~ · DONE — `db/vendor/competences.ts`, `vendor-core/src/competence.ts`, `/api/vendors/:accountId/competences`, `web/src/VendorCompetences.tsx`**
+  (2026-12-26; `vendor-spec.md` #334 note, `standards-register.md` §1 and §4.) Louis chose TypeScript and an evidence
+  log with no ISO routes: ISO 17100 names the qualification routes a certified LSP evidences, nobody here has read it,
+  so the card's own rule forbade taking them from summaries. A record (`.ctv` v17) is the tenant's qualification in
+  its own words, a reference to where the evidence is filed (never the document), a role (translator or reviser,
+  apart), a pair, an optional specialty and an optional end date. It is a row, never an edit, and is withdrawn by a
+  row beside it, both immutable by trigger, so what the tenant held as evidence, and when, is never rewritten; a
+  mistake is a withdrawal and a new record. Staff keep and withdraw records from a panel on each roster entry.
+  What it taught: the text is about a person (a degree, a certificate number), so it stays out of the hashed audit
+  detail, which names the record by id, role and pair; and the record is advice like eligibility, so nothing filters,
+  offers or grants on it until Louis decides it should. Verified: the rules and the state in node, the repository
+  (the triggers, a withdrawal of another vendor's record refused, seen to fail with the guard removed, and a log with
+  no text), the routes as staff, a vendor and for a vendor not on the roster, the isolation walk, the panel's
+  wording in node, and `e2e/competences.spec.ts` (kept, refused before the request, withdrawn, read again). Not
+  verified: the ISO 17100 routes (the standard is unread), a stored document, a reminder when a record lapses, and
+  a competence line in the process record. The new spec ran first in file order and showed that
+  `e2e/offer.spec.ts` read the offer table's first row and so assumed its vendor was the only one on the shared
+  roster; it now finds its vendor's row by name.
 
 ### Epic 14 — Tenancy (spec'd 2026-10-23, not started)
 

@@ -19,6 +19,7 @@ import {
   INVITATION_TTL_DAYS,
 } from './invitations.js';
 import { useAction } from './use-action.js';
+import { VendorCompetences } from './VendorCompetences.js';
 import { Webhooks } from './Webhooks.js';
 import {
   acceptanceLabel,
@@ -322,6 +323,10 @@ function Roster() {
                   </details>
                 )}
               </span>
+              <VendorCompetences
+                accountId={v.accountId}
+                name={v.displayName ?? `Vendor #${v.accountId}`}
+              />
             </li>
           ))}
         </ul>
