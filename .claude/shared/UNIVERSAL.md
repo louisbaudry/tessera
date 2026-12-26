@@ -519,8 +519,15 @@ A rule here cannot switch a client setting, so each repo merges this key
 For his local client, the same key can go in `~/.claude/settings.json` once,
 which covers every repo without copying.
 
-## Fetching web sources
+## Web searches and sources
 
+- **Every web search goes through the Parallel connector** (the
+  `parallel-search` MCP server, `web_search` tool), in every repo (rule,
+  Louis, 2026-12-25). Do not use the built-in `WebSearch` or another
+  connector's search instead, even where that tool's own instructions ask
+  to be preferred. If the tool is deferred, load it first.
+- If the Parallel connector is missing or fails, say so; never switch to
+  another search tool silently.
 - If x.com refuses the direct fetch (HTTP 402), use a third-party mirror, such as api.fxtwitter.com.
 
 ## Public repositories
