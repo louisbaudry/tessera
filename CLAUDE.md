@@ -337,7 +337,8 @@ client contacts in (§2b). Keep true:
   export is byte-identical. Merge and split are refused on it. A target that
   arrives is never `confirmed`. `file.kind` (`FILE_KINDS`) picks the filter,
   `exportFileBytes` dispatches on it, and the column has no CHECK on purpose
-  (`file` is referenced, `rebuildTable` refuses it). The fixtures in
+  (`file` is referenced, so a CHECK would make every new kind a rebuild with
+  foreign keys off). The fixtures in
   `fixtures/xliff/` are hand-written: no real tool's XLIFF has been read.
 - **An XLIFF export writes `final` for a confirmed segment only when asked** (issue #358,
   `XliffExportOptions.reviewedState`, `?reviewed=1`, `--reviewed-state`). Off by default, so a
@@ -436,9 +437,12 @@ client contacts in (§2b). Keep true:
   `schema.ts`; don't "fix" a literal back into an import. A new member
   is a migration that widens the CHECK with `rebuildTable`
   (`db/migrate.ts`), which renames first so `audit_event`'s
-  self-reference survives, and refuses a table other tables reference
-  (that needs foreign keys off before `BEGIN`, which the runner can't
-  do yet).
+  self-reference survives. A table other tables reference is rebuilt only
+  in a migration marked `foreignKeysOff` (issue #177, portal v17's
+  `translation_order`): the runner turns foreign keys off before `BEGIN`,
+  the rename keeps every reference naming the table, and the whole file's
+  `foreign_key_check` must be empty before commit; without the mark
+  `rebuildTable` refuses.
 - **A repository read that can also run against an `ATTACH`ed file uses
   `(db, params, options: { schema? })`** — a third argument, not a field
   stuffed into `params` — matching `qualifySchema` above. `tm/retrieve.ts`'s
@@ -1066,6 +1070,12 @@ engine, but follows the same discipline:
   (`source_file.confirmed_word_count`, dropped from a client's file by name in
   `clientFile`); `translation_order.word_count` stays their sum, the actual
   words, so the billed words exist only in the price.
+- **A delivery's review is the client's alone** (issue #177, `portal-v0-spec.md` §2c). `delivered →
+accepted` and `delivered → changes_requested` are refused from any actor but the client's
+  (`assertMoveBy` in `setStatus`, keyed on the actor's kind), and `changes_requested → in_progress` from
+  the client. The comment is the event's note and may name one of the order's delivered files
+  (`order_event.delivered_file_id`, portal v17); it never goes in an audit detail, a webhook body or an
+  email. The round is counted from `order_event`, never stored, and is not priced.
 - **An order has one way in, and an approval recorded for a client says how the client gave it**
   (issue #221, `portal-v0-spec.md` §2a). The client's route and the admin's `POST /api/admin/orders` both go
   through `placeOrder` (`portal-server/src/app.ts`); the admin's writes as `admin:<id>`, its creation note

@@ -85,7 +85,8 @@ is `NOT NULL` and `account` is referenced, so `rebuildTable` refuses it (`tenant
 §4): such an account stores a fixed sentinel that no `verifyPassword` can match
 (`NO_PASSWORD_HASH`, one definition in `core/auth/credentials.ts`), and the server
 refuses a password login for it before comparing. Revisit the sentinel when the runner
-can turn foreign keys off.
+can turn foreign keys off (it can since issue #177, a migration marked `foreignKeysOff`;
+the sentinel stays until a card asks for the rebuild).
 
 **D4. One operator-owned OAuth app per provider, and one neutral callback host.**
 Louis chose (2026-10-25) one Google OAuth client and one Microsoft Entra multi-tenant

@@ -139,7 +139,39 @@ async function api(path, options = {}) {
 }
 
 function statusBadge(status) {
-  return `<span class="status ${escapeHtml(status)}">${escapeHtml(String(status).replace('_', ' '))}</span>`;
+  return `<span class="status ${escapeHtml(status)}">${escapeHtml(String(status).replaceAll('_', ' '))}</span>`;
+}
+
+/** Statuses after a delivery: the translation is there to download (issue #177). */
+const DELIVERED_STATUSES = ['delivered', 'changes_requested', 'accepted'];
+
+/**
+ * The review of a delivery (issue #177, portal-v0-spec.md §2c): accept it, or ask for changes
+ * with a comment that may name one delivered file. Only on a delivered order.
+ *
+ * @param {{id: number, status: string}} order
+ * @param {{id: number, filename: string}[]} deliveredFiles
+ */
+function reviewSection(order, deliveredFiles) {
+  if (order.status === 'changes_requested') {
+    return `<p>You asked for changes. We will deliver again here once they are made.</p>`;
+  }
+  if (order.status !== 'delivered') return '';
+  return `
+    <h2>Your review</h2>
+    <p class="muted">Accept the delivery if it is done, or tell us what should change.</p>
+    <button id="accept-delivery">Accept the delivery</button>
+    <form id="request-changes">
+      <label for="change-comment">What should change</label>
+      <textarea id="change-comment" name="comment" rows="5" maxlength="2000" required></textarea>
+      <label for="change-file">About which file</label>
+      <select id="change-file" name="deliveredFileId">
+        <option value="">The whole delivery</option>
+        ${deliveredFiles.map((f) => `<option value="${f.id}">${escapeHtml(f.filename)}</option>`).join('')}
+      </select>
+      <button type="submit" class="secondary">Ask for changes</button>
+      <p class="error" id="review-error" role="alert"></p>
+    </form>`;
 }
 
 // The portal's ISO 4217 code, filled into the page by the server (issue #327); every amount
@@ -264,7 +296,7 @@ async function renderOrderDetail(id) {
 
     <h2>Your translation</h2>
     ${
-      order.status === 'delivered'
+      deliveredFiles.length > 0
         ? ''
         : `<p class="muted">Files will appear here once the translation is delivered.</p>`
     }
@@ -272,6 +304,7 @@ async function renderOrderDetail(id) {
       <tr><th>File</th><th>Size</th><th></th></tr>
       ${fileRows(deliveredFiles, (f) => `/api/client/orders/${order.id}/delivered-files/${f.id}`)}
     </table>
+    ${reviewSection(order, deliveredFiles)}
 
     <h2>Files you sent</h2>
     <table>
@@ -285,7 +318,11 @@ async function renderOrderDetail(id) {
       ${events
         .map(
           (e) =>
-            `<tr><td>${new Date(e.createdAt).toLocaleString()}</td><td>${statusBadge(e.toStatus)}</td><td>${escapeHtml(e.note ?? '')}</td></tr>`,
+            `<tr><td>${new Date(e.createdAt).toLocaleString()}</td><td>${statusBadge(e.toStatus)}</td><td>${escapeHtml(e.note ?? '')}${
+              e.deliveredFileId == null
+                ? ''
+                : ` <span class="muted">(about ${escapeHtml(deliveredFiles.find((f) => f.id === e.deliveredFileId)?.filename ?? 'a delivered file')})</span>`
+            }</td></tr>`,
         )
         .join('')}
     </table>
@@ -293,6 +330,43 @@ async function renderOrderDetail(id) {
 
   app.querySelector('#back').addEventListener('click', renderHome);
   wireDownloads(app);
+  wireReview(order.id);
+}
+
+/** Wires the review section `reviewSection` printed, if there is one. */
+function wireReview(orderId) {
+  const accept = app.querySelector('#accept-delivery');
+  const form = app.querySelector('#request-changes');
+  if (!accept || !form) return;
+  const error = app.querySelector('#review-error');
+  accept.addEventListener('click', async () => {
+    accept.disabled = true;
+    try {
+      await api(`/api/client/orders/${orderId}/accept`, { method: 'POST' });
+      renderOrderDetail(orderId);
+    } catch (err) {
+      error.textContent = err.message;
+      accept.disabled = false;
+    }
+  });
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const comment = form.comment.value;
+    const file = form.deliveredFileId.value;
+    try {
+      await api(`/api/client/orders/${orderId}/request-changes`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          comment,
+          ...(file === '' ? {} : { deliveredFileId: Number(file) }),
+        }),
+      });
+      renderOrderDetail(orderId);
+    } catch (err) {
+      error.textContent = err.message;
+    }
+  });
 }
 
 // The client's own memory and glossary (backlog #162): theirs to take at any
@@ -353,7 +427,12 @@ function sourceLangs(rates) {
  * @param {string[]} sources the source languages the form offers
  */
 function updatableOrders(orders, sources) {
-  return orders.filter((o) => o.status === 'delivered' && sources.includes(o.srcLang));
+  // An update follows a delivery that is done, never one whose round of changes is open (§2c).
+  return orders.filter(
+    (o) =>
+      (o.status === 'delivered' || o.status === 'accepted') &&
+      sources.includes(o.srcLang),
+  );
 }
 
 /** The `<option>`s of a language list. A rate's languages are text an admin typed. */
@@ -462,7 +541,11 @@ async function renderHome() {
             : ''
         }
         <button class="secondary" data-detail="${o.id}">${
-          o.status === 'delivered' ? 'Download translation' : 'Details'
+          o.status === 'delivered'
+            ? 'Download and review'
+            : DELIVERED_STATUSES.includes(o.status)
+              ? 'Download translation'
+              : 'Details'
         }</button>
       </div>`,
       )

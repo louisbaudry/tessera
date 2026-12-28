@@ -108,8 +108,12 @@ td {
   background: #e5e7eb;
 }
 .status.approved,
-.status.delivered {
+.status.delivered,
+.status.accepted {
   background: #dcfce7;
+}
+.status.changes_requested {
+  background: #fef3c7;
 }
 .status.cancelled {
   background: #fee2e2;

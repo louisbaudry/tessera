@@ -8,9 +8,9 @@
  * the loop, and only the shell wires in a transport.
  */
 import type {
+  AdminNotice,
   NotificationService,
   OrderDeliveredNotice,
-  OrderSubmittedNotice,
 } from '@cat-tool/portal-core';
 import nodemailer, { type Transporter } from 'nodemailer';
 
@@ -31,14 +31,20 @@ export class SmtpNotificationService implements NotificationService {
     });
   }
 
-  async notifyAdmin(notice: OrderSubmittedNotice): Promise<void> {
+  async notifyAdmin(notice: AdminNotice): Promise<void> {
+    // A request for changes names the order, never the comment: it is read in the portal (§2c).
+    const changes = notice.kind === 'changes_requested';
     await this.transporter.sendMail({
       from: this.config.from,
       to: this.config.adminEmail,
-      subject: `New order #${notice.orderId} submitted — ${notice.clientName}`,
-      text:
-        `${notice.clientName} submitted order #${notice.orderId}.\n\n` +
-        `Review it in the admin portal.`,
+      subject: changes
+        ? `Changes requested on order #${notice.orderId} — ${notice.clientName}`
+        : `New order #${notice.orderId} submitted — ${notice.clientName}`,
+      text: changes
+        ? `${notice.clientName} asked for changes to order #${notice.orderId}.\n\n` +
+          `Read the request in the admin portal.`
+        : `${notice.clientName} submitted order #${notice.orderId}.\n\n` +
+          `Review it in the admin portal.`,
     });
   }
 

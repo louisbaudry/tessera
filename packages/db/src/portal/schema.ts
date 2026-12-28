@@ -636,6 +636,99 @@ const v16: Migration = {
   },
 };
 
+/** `translation_order.status` since v17: `ORDER_STATUSES` with a client's review (issue #177). */
+const V17_ORDER_STATUSES = [
+  ...V1_ORDER_STATUSES,
+  'changes_requested',
+  'accepted',
+] as const satisfies readonly OrderStatus[];
+
+/** The events a delivery can be, as of v17: v16's and the two review moves. */
+const V17_WEBHOOK_EVENTS = [
+  ...V16_WEBHOOK_EVENTS,
+  'order.changes_requested',
+  'order.accepted',
+] as const satisfies readonly PortalWebhookEvent[];
+
+/**
+ * v17 — a client's review of a delivery (issue #177, `planning/portal-v0-spec.md` §2c).
+ *
+ * `translation_order.status` gains `changes_requested` and `accepted`. The table is referenced by
+ * four others and by itself, so this is the first migration that rebuilds such a table, with foreign
+ * keys off (`Migration.foreignKeysOff`); its DDL is the v16 table as SQLite stored it, columns added
+ * by `ALTER` included, with the wider CHECK. `order_event.delivered_file_id` names the delivered file
+ * a request for changes is about, if any, and the append-only trigger is rebuilt to cover it. The
+ * webhook outbox takes the two new events.
+ */
+const v17: Migration = {
+  version: 17,
+  description:
+    'order statuses changes_requested and accepted, order_event.delivered_file_id (issue #177)',
+  foreignKeysOff: true,
+  up: (db) => {
+    rebuildTable(
+      db,
+      'translation_order',
+      `CREATE TABLE translation_order (
+        id                INTEGER PRIMARY KEY,
+        client_id         INTEGER NOT NULL REFERENCES client(id),
+        src_lang          TEXT NOT NULL,
+        notes             TEXT,
+        status            TEXT NOT NULL CHECK (status IN (${sqlList(V17_ORDER_STATUSES)})),
+        word_count        INTEGER,
+        price             REAL,
+        created_at        TEXT NOT NULL,
+        updated_at        TEXT NOT NULL,
+        previous_order_id INTEGER REFERENCES translation_order(id),
+        due_at            TEXT
+          CHECK (due_at IS NULL OR due_at GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'),
+        requested_date    TEXT
+          CHECK (requested_date IS NULL
+            OR requested_date GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'),
+        delivery_date     TEXT
+          CHECK (delivery_date IS NULL
+            OR delivery_date GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'),
+        rush_percent      INTEGER
+          CHECK (rush_percent IS NULL OR rush_percent BETWEEN 1 AND 300)
+      );
+      CREATE INDEX translation_order_due ON translation_order(status, due_at);`,
+    );
+    db.exec(`
+      ALTER TABLE order_event ADD COLUMN delivered_file_id INTEGER REFERENCES delivered_file(id);
+      DROP TRIGGER order_event_no_update;
+      CREATE TRIGGER order_event_no_update BEFORE UPDATE ON order_event
+      WHEN NEW.id IS NOT OLD.id OR NEW.order_id IS NOT OLD.order_id
+        OR NEW.from_status IS NOT OLD.from_status OR NEW.to_status IS NOT OLD.to_status
+        OR NEW.note IS NOT OLD.note OR NEW.created_at IS NOT OLD.created_at
+        OR NEW.actor IS NOT OLD.actor
+        OR NEW.delivered_file_id IS NOT OLD.delivered_file_id
+        OR NEW.actor_label IS NOT '[erased]'
+      BEGIN SELECT RAISE(ABORT, 'order_event is append-only'); END;
+    `);
+    rebuildTable(
+      db,
+      'webhook_delivery',
+      `CREATE TABLE webhook_delivery (
+        id              TEXT    PRIMARY KEY,
+        endpoint_id     INTEGER NOT NULL REFERENCES webhook_endpoint(id),
+        event_type      TEXT    NOT NULL CHECK (event_type IN (${sqlList(V17_WEBHOOK_EVENTS)})),
+        body            TEXT    NOT NULL,
+        status          TEXT    NOT NULL CHECK (status IN (${sqlList(V16_WEBHOOK_DELIVERY_STATUSES)})),
+        attempts        INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+        next_attempt_at TEXT    NOT NULL,
+        last_status     INTEGER,
+        last_error      TEXT,
+        created_at      TEXT    NOT NULL,
+        settled_at      TEXT
+      );
+      CREATE INDEX webhook_delivery_due
+        ON webhook_delivery(next_attempt_at) WHERE status = 'pending';
+      CREATE INDEX webhook_delivery_endpoint
+        ON webhook_delivery(endpoint_id, status);`,
+    );
+  },
+};
+
 export const PORTAL_MIGRATIONS: readonly Migration[] = [
   v1,
   v2,
@@ -653,4 +746,5 @@ export const PORTAL_MIGRATIONS: readonly Migration[] = [
   v14,
   v15,
   v16,
+  v17,
 ];

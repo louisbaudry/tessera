@@ -31,12 +31,21 @@ describe('deadlineAgenda (issue #179, solo-translator-spec D5)', () => {
     expect(agenda.undated.map((o) => o.id)).toEqual([2]);
   });
 
-  it('leaves delivered and cancelled orders out, however overdue', () => {
+  it('keeps an order with changes requested: its work is open again (issue #177)', () => {
+    const agenda = deadlineAgenda(
+      [order(1, '2026-01-01', 'changes_requested')],
+      '2026-11-04',
+    );
+    expect(agenda.overdue.map((o) => o.id)).toEqual([1]);
+  });
+
+  it('leaves delivered, accepted and cancelled orders out, however overdue', () => {
     const agenda = deadlineAgenda(
       [
         order(1, '2026-01-01', 'delivered'),
         order(2, '2026-01-01', 'cancelled'),
         order(3, null, 'delivered'),
+        order(4, '2026-01-01', 'accepted'),
       ],
       '2026-11-04',
     );

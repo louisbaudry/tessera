@@ -289,6 +289,89 @@ describe('rebuildTable', () => {
     db.close();
   });
 
+  describe('a table other tables reference, in a migration with foreign keys off', () => {
+    const v1: Migration = {
+      version: 1,
+      description: 'parent with a closed status, and a child',
+      up: (db) =>
+        db.exec(`
+          CREATE TABLE parent (id INTEGER PRIMARY KEY, status TEXT NOT NULL CHECK (status IN ('a')));
+          CREATE TABLE child (id INTEGER PRIMARY KEY, parent_id INTEGER NOT NULL REFERENCES parent(id));
+          CREATE TRIGGER child_no_delete BEFORE DELETE ON child
+          BEGIN SELECT RAISE(ABORT, 'child is append-only'); END;
+        `),
+    };
+    const widen: Migration = {
+      version: 2,
+      description: 'widen parent.status',
+      foreignKeysOff: true,
+      up: (db) =>
+        rebuildTable(
+          db,
+          'parent',
+          "CREATE TABLE parent (id INTEGER PRIMARY KEY, status TEXT NOT NULL CHECK (status IN ('a', 'b')));",
+        ),
+    };
+    const seed = (path: string) => {
+      const db = openAndMigrate(path, { applicationId: APP_ID, migrations: [v1] });
+      db.exec(
+        "INSERT INTO parent VALUES (1, 'a'), (2, 'a'); INSERT INTO child VALUES (10, 1), (11, 2), (12, 2);",
+      );
+      db.close();
+    };
+
+    it('widens the CHECK, keeps every row and leaves the child pointing at the table by name', () => {
+      const path = dbPath();
+      seed(path);
+      const db = openAndMigrate(path, { applicationId: APP_ID, migrations: [v1, widen] });
+      expect(db.prepare('SELECT * FROM parent ORDER BY id').all()).toEqual([
+        { id: 1, status: 'a' },
+        { id: 2, status: 'a' },
+      ]);
+      db.prepare("UPDATE parent SET status = 'b' WHERE id = 1").run();
+      const child = db
+        .prepare("SELECT sql FROM sqlite_master WHERE name = 'child'")
+        .get() as { sql: string };
+      expect(child.sql).toMatch(/REFERENCES parent\(id\)/);
+      // Foreign keys are on again once the migration is done, and still enforced.
+      expect(db.pragma('foreign_keys', { simple: true })).toBe(1);
+      expect(() => db.prepare('INSERT INTO child VALUES (13, 99)').run()).toThrow(
+        /FOREIGN KEY constraint failed/,
+      );
+      // Another table's trigger is untouched.
+      expect(() => db.prepare('DELETE FROM child').run()).toThrow(/append-only/);
+      expect(db.pragma('legacy_alter_table', { simple: true })).toBe(0);
+      db.close();
+    });
+
+    it('fails the migration, and leaves the file at its version, when it breaks a foreign key', () => {
+      const path = dbPath();
+      seed(path);
+      const breaks: Migration = {
+        ...widen,
+        up: (db) => {
+          rebuildTable(
+            db,
+            'parent',
+            "CREATE TABLE parent (id INTEGER PRIMARY KEY, status TEXT NOT NULL CHECK (status IN ('a', 'b')));",
+          );
+          db.prepare('DELETE FROM parent WHERE id = 2').run();
+        },
+      };
+      expect(() =>
+        openAndMigrate(path, { applicationId: APP_ID, migrations: [v1, breaks] }),
+      ).toThrow(/broken foreign key/);
+      const db = new Database(path);
+      expect(db.pragma('user_version', { simple: true })).toBe(1);
+      expect(db.prepare('SELECT COUNT(*) AS n FROM parent').get()).toEqual({ n: 2 });
+      db.close();
+      // and a later open, with foreign keys on, works as before
+      const again = openAndMigrate(path, { applicationId: APP_ID, migrations: [v1] });
+      expect(again.pragma('foreign_keys', { simple: true })).toBe(1);
+      again.close();
+    });
+  });
+
   it('refuses to run outside a transaction', () => {
     const db = new Database(':memory:');
     db.exec('CREATE TABLE t (id INTEGER PRIMARY KEY)');

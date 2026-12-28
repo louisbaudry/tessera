@@ -45,6 +45,14 @@ export interface Migration {
   readonly version: number;
   readonly description: string;
   readonly up: (db: Database.Database) => void;
+  /**
+   * Run with foreign keys off: set for a migration that rebuilds a table other
+   * tables reference ({@link rebuildTable}). SQLite ignores the setting inside a
+   * transaction, so the runner turns it off before `BEGIN`, checks every foreign
+   * key before `COMMIT` (a broken one fails the migration and rolls it back), and
+   * turns it on again whatever happened.
+   */
+  readonly foreignKeysOff?: boolean;
 }
 
 export interface OpenOptions {
@@ -145,10 +153,28 @@ export function openAndMigrate(path: string, options: OpenOptions): Database.Dat
         db.pragma(`application_id = ${options.applicationId}`);
       }
       for (const migration of pending) {
-        db.transaction(() => {
+        const step = db.transaction(() => {
           migration.up(db);
+          if (migration.foreignKeysOff) {
+            const broken = db.prepare('SELECT 1 FROM pragma_foreign_key_check').get();
+            if (broken) {
+              throw new MigrationError(
+                `migration ${migration.version} left a broken foreign key`,
+              );
+            }
+          }
           db.pragma(`user_version = ${migration.version}`);
-        })();
+        });
+        if (!migration.foreignKeysOff) {
+          step();
+          continue;
+        }
+        db.pragma('foreign_keys = OFF');
+        try {
+          step();
+        } finally {
+          db.pragma('foreign_keys = ON');
+        }
       }
     }
 
@@ -187,11 +213,14 @@ export const sqlList = (values: readonly string[]): string =>
  * at itself. Triggers are dropped before the copy and the drop, so an
  * append-only table's own triggers never see either.
  *
- * Refused for a table another table references (`segment`,
- * `translation_order`): the rename would repoint their foreign keys at
- * the old table, and the fix, foreign keys off, has to be set before
- * `BEGIN`, which the runner's per-migration transaction does not allow
- * today. The first migration that needs it extends the runner.
+ * A table other tables reference (`segment`, `translation_order`) is
+ * rebuilt only in a migration marked `foreignKeysOff` (issue #177): the
+ * rename would otherwise repoint their foreign keys at the old table. With
+ * foreign keys off the rename runs under `legacy_alter_table`, which leaves
+ * every other table's `REFERENCES` and triggers naming the table as they
+ * were, so they name the new one once it exists; the runner then checks
+ * every foreign key before the migration commits. With foreign keys on, such
+ * a table is refused.
  */
 export function rebuildTable(db: Database.Database, table: string, ddl: string): void {
   if (!db.inTransaction) {
@@ -204,17 +233,21 @@ export function rebuildTable(db: Database.Database, table: string, ddl: string):
       "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'",
     )
     .all() as Array<{ name: string }>;
+  const keysOff = db.pragma('foreign_keys', { simple: true }) === 0;
+  let referencedElsewhere = false;
   for (const { name } of tables) {
     if (name === table) continue;
     const referenced = db
       .prepare('SELECT 1 FROM pragma_foreign_key_list(?) WHERE "table" = ?')
       .get(name, table);
-    if (referenced) {
+    if (!referenced) continue;
+    if (!keysOff) {
       throw new MigrationError(
         `rebuildTable("${table}"): "${name}" references it, and a rebuild would ` +
-          'repoint that foreign key; this needs foreign keys off before BEGIN',
+          'repoint that foreign key; mark the migration foreignKeysOff',
       );
     }
+    referencedElsewhere = true;
   }
 
   const columns = (
@@ -230,7 +263,17 @@ export function rebuildTable(db: Database.Database, table: string, ddl: string):
   const rows = count(table);
 
   const old = `${table}__rebuild`;
-  db.exec(`ALTER TABLE "${table}" RENAME TO "${old}"`);
+  if (referencedElsewhere) {
+    // The other tables keep naming the table, not its temporary name.
+    db.pragma('legacy_alter_table = ON');
+    try {
+      db.exec(`ALTER TABLE "${table}" RENAME TO "${old}"`);
+    } finally {
+      db.pragma('legacy_alter_table = OFF');
+    }
+  } else {
+    db.exec(`ALTER TABLE "${table}" RENAME TO "${old}"`);
+  }
   const attached = db
     .prepare(
       `SELECT type, name FROM sqlite_master
@@ -250,7 +293,9 @@ export function rebuildTable(db: Database.Database, table: string, ddl: string):
       `rebuildTable("${table}") lost rows: ${rows} → ${count(table)}`,
     );
   }
-  const broken = db.prepare('SELECT 1 FROM pragma_foreign_key_check(?)').get(table);
+  const broken = referencedElsewhere
+    ? db.prepare('SELECT 1 FROM pragma_foreign_key_check').get()
+    : db.prepare('SELECT 1 FROM pragma_foreign_key_check(?)').get(table);
   if (broken) {
     throw new MigrationError(`rebuildTable("${table}") left a broken foreign key`);
   }

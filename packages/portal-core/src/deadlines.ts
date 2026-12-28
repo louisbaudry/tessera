@@ -28,10 +28,16 @@ export interface DeadlineAgenda<T extends AgendaOrder> {
   readonly undated: readonly T[];
 }
 
-const OPEN: ReadonlySet<OrderStatus> = new Set(['submitted', 'approved', 'in_progress']);
+// An order with changes requested has work to do again (issue #177); a delivered or accepted one has not.
+const OPEN: ReadonlySet<OrderStatus> = new Set([
+  'submitted',
+  'approved',
+  'in_progress',
+  'changes_requested',
+]);
 
 /**
- * Groups the open orders (not delivered, not cancelled) by their due date against `today`.
+ * Groups the open orders (not delivered, accepted or cancelled) by their due date against `today`.
  *
  * @param orders - Any orders; closed ones are left out.
  * @param today - The admin's local date, `YYYY-MM-DD` (never the server's UTC date, spec D5).

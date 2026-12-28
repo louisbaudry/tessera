@@ -87,7 +87,9 @@ import {
   FileWordCountsRequiredError,
   generateSessionToken,
   InvalidTransitionError,
+  OrderActorError,
   OrderApprovalError,
+  OrderReviewError,
   isClientResourceKind,
   matchEarlierFile,
   needsFileWordCounts,
@@ -854,6 +856,76 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     }
   });
 
+  // A client's review of a delivery (issue #177, portal-v0-spec.md §2c): accepting it, or asking
+  // for changes with a comment. Another client's order is the 404 of a missing one; the moves and
+  // their rules are `setStatus`'s.
+  const reviewMove = async (
+    req: FastifyRequest,
+    reply: FastifyReply,
+    to: 'accepted' | 'changes_requested',
+  ) => {
+    const client = requireClient(req);
+    if (!client)
+      return reply.code(401).send({ error: 'invalid or missing access token' });
+    const id = Number((req.params as { id: string }).id);
+    const order = getOrder(db, id);
+    if (!order || order.clientId !== client.id) {
+      return reply.code(404).send({ error: 'order not found' });
+    }
+    const body = (req.body ?? {}) as { comment?: unknown; deliveredFileId?: unknown };
+    if (to === 'changes_requested') {
+      if (body.comment !== undefined && typeof body.comment !== 'string') {
+        return reply.code(400).send({ error: 'comment must be text' });
+      }
+      if (
+        body.deliveredFileId != null &&
+        (typeof body.deliveredFileId !== 'number' ||
+          !Number.isSafeInteger(body.deliveredFileId))
+      ) {
+        return reply.code(400).send({ error: 'deliveredFileId must be a file id' });
+      }
+    }
+    let updated: TranslationOrder;
+    try {
+      updated = setStatus(db, id, to, {
+        actor: clientActor(client),
+        ...(to === 'changes_requested'
+          ? {
+              ...(typeof body.comment === 'string' ? { note: body.comment } : {}),
+              ...(typeof body.deliveredFileId === 'number'
+                ? { deliveredFileId: body.deliveredFileId }
+                : {}),
+            }
+          : { note: 'delivery accepted by client' }),
+      });
+    } catch (err) {
+      if (err instanceof InvalidTransitionError || err instanceof OrderActorError) {
+        return reply.code(409).send({ error: err.message });
+      }
+      if (err instanceof OrderReviewError)
+        return reply.code(400).send({ error: err.message });
+      throw err;
+    }
+    if (to === 'changes_requested') {
+      void Promise.resolve(
+        notifications.notifyAdmin({
+          kind: 'changes_requested',
+          orderId: id,
+          clientName: client.name,
+        }),
+      ).catch((err: unknown) =>
+        app.log.error({ err, orderId: id }, 'notifyAdmin failed'),
+      );
+    }
+    return { order: clientOrder(updated) };
+  };
+  app.post('/api/client/orders/:id/accept', (req, reply) =>
+    reviewMove(req, reply, 'accepted'),
+  );
+  app.post('/api/client/orders/:id/request-changes', (req, reply) =>
+    reviewMove(req, reply, 'changes_requested'),
+  );
+
   // --- admin API ------------------------------------------------------
 
   // Not behind requireAdmin — this is how you get a session token in the
@@ -1104,7 +1176,12 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
           ...(body.deliveryDate === undefined ? {} : { seenDeliveryDate: deliveryDate }),
         });
       } catch (err) {
-        if (err instanceof InvalidTransitionError || err instanceof OrderPricingError) {
+        if (
+          err instanceof InvalidTransitionError ||
+          err instanceof OrderPricingError ||
+          // accepting a delivery or asking for changes: the client's moves (§2c)
+          err instanceof OrderActorError
+        ) {
           return reply.code(409).send({ error: err.message });
         }
         // An approval recorded for a client with no word of how it was given.
