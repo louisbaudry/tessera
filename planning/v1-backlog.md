@@ -4959,7 +4959,10 @@ the first in any file this product writes (`sqlite_sequence` appears beside the 
   `webhook-outbox.ts`, which the roster's repository now calls too, so a fix to either reaches both. The portal
   signs with the same header and secret format, so one receiver verifies both. The dispatcher is per portal app,
   started on ready and stopped before the database closes, and nudged after any write's response rather than on
-  each route. Verified: the body in node; the outbox (queued only with an endpoint, one row per endpoint, nothing
+  each route. The review caught two dispatcher faults: an endpoint removed while its delivery was out left nothing
+  to settle and the pass threw, unhandled, from a timer (a removed row is now taken as cancelled, and a background
+  pass reports its failure to the log); and pruning ran only while something was pending, so a quiet portal kept
+  its settled rows (it now prunes every pass). Each has a test, seen to fail first. Verified: the body in node; the outbox (queued only with an endpoint, one row per endpoint, nothing
   for a rolled-back transition, no client text, the attempts and pruning), seen to fail with the queue call
   removed; the routes through `inject` with a fake sender and resolver (another port, an unresolvable name and a
   private address refused, the secret once and never in the list, a client's link and no session refused, the

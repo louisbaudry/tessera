@@ -14,7 +14,7 @@ import { hashPassword } from '@cat-tool/portal-core';
 import { signWebhook, verifyWebhookSignature } from '@cat-tool/vendor-core/webhook';
 import type { OutgoingWebhook, Resolver, WebhookAttempt } from '@cat-tool/webhook-http';
 import type { FastifyInstance } from 'fastify';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { buildApp } from './app.js';
 import type { TenantPortalConfig } from './tenants.js';
@@ -24,6 +24,9 @@ let app: FastifyInstance;
 let sent: OutgoingWebhook[];
 let answer: WebhookAttempt;
 const NOW = new Date('2026-12-28T10:00:00.000Z');
+let clock: Date;
+/** Set by a test to hold the receiver's answer until it says so. */
+let hold: Promise<void> | null;
 
 /** Public names resolve to a public address; `private.example.com` to a private one. */
 const resolve: Resolver = async (host) => {
@@ -47,15 +50,18 @@ beforeEach(async () => {
   db.close();
   sent = [];
   answer = { ok: true, httpStatus: 204, error: null };
+  clock = NOW;
+  hold = null;
   app = await buildApp({
     config,
     logger: false,
     webhooks: {
       tickMs: 0,
-      now: () => NOW,
+      now: () => clock,
       resolve,
       send: async (delivery) => {
         sent.push(delivery);
+        if (hold) await hold;
         return answer;
       },
     },
@@ -228,5 +234,61 @@ describe('portal webhooks (issue #425)', () => {
     await placeOrder();
     expect(await app.portalWebhooks.runOnce()).toBe(0);
     expect(sent).toEqual([]);
+  });
+
+  it('lets an endpoint be removed while its delivery is in flight', async () => {
+    const token = await admin();
+    const { webhook } = (
+      await register(token, 'https://hooks.example.com/in')
+    ).json() as {
+      webhook: { id: number };
+    };
+    let release!: () => void;
+    hold = new Promise((r) => (release = r));
+    await app.inject({
+      method: 'POST',
+      url: `/api/admin/webhooks/${webhook.id}/ping`,
+      headers: auth(token),
+    });
+    const pass = app.portalWebhooks.runOnce();
+    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    const removed = await app.inject({
+      method: 'DELETE',
+      url: `/api/admin/webhooks/${webhook.id}`,
+      headers: auth(token),
+    });
+    expect(removed.statusCode).toBe(204);
+    release();
+    // The answer has no row left to settle: the pass ends quietly rather than throwing.
+    await expect(pass).resolves.toBe(0);
+  });
+
+  it('prunes settled deliveries even when nothing is pending', async () => {
+    const token = await admin();
+    const { webhook } = (
+      await register(token, 'https://hooks.example.com/in')
+    ).json() as {
+      webhook: { id: number };
+    };
+    await app.inject({
+      method: 'POST',
+      url: `/api/admin/webhooks/${webhook.id}/ping`,
+      headers: auth(token),
+    });
+    expect(await app.portalWebhooks.runOnce()).toBe(1);
+    const delivered = async () =>
+      (
+        (
+          await app.inject({
+            method: 'GET',
+            url: '/api/admin/webhooks',
+            headers: auth(token),
+          })
+        ).json() as { webhooks: Array<{ delivered: number }> }
+      ).webhooks[0]!.delivered;
+    expect(await delivered()).toBe(1);
+    clock = new Date(NOW.getTime() + 15 * 86_400_000);
+    await app.portalWebhooks.runOnce();
+    expect(await delivered()).toBe(0);
   });
 });

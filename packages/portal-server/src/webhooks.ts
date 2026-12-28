@@ -35,6 +35,8 @@ export interface PortalWebhookDispatcherOptions {
   readonly now?: () => Date;
   /** Milliseconds between passes; 0 means no timer (tests drive `runOnce`). */
   readonly tickMs?: number;
+  /** Where a background pass that failed is reported; it must never end the process. */
+  readonly onError?: (err: unknown) => void;
 }
 
 /**
@@ -54,15 +56,15 @@ export class PortalWebhookDispatcher {
   start(): void {
     const every = this.options.tickMs ?? TICK_MS;
     if (every <= 0) return;
-    this.timer = setInterval(() => void this.runOnce(), every);
+    this.timer = setInterval(() => this.background(), every);
     this.timer.unref();
-    if (nextPortalWebhookDue(this.options.db) !== null) void this.runOnce();
+    if (nextPortalWebhookDue(this.options.db) !== null) this.background();
   }
 
   /** Something may have been queued: look soon, without waiting for the timer. */
   nudge(): void {
     if (this.stopped || (this.options.tickMs ?? TICK_MS) <= 0) return;
-    setImmediate(() => void this.runOnce());
+    setImmediate(() => this.background());
   }
 
   /** Stops the timer and waits for a pass in flight. */
@@ -92,14 +94,21 @@ export class PortalWebhookDispatcher {
         if (this.stopped) break;
         const now = this.now();
         const { db } = this.options;
-        if (nextPortalWebhookDue(db) === null) continue;
+        // Before the pending check: a portal whose last delivery has settled still drops old rows.
         prunePortalWebhooks(db, now);
+        if (nextPortalWebhookDue(db) === null) continue;
         const due = duePortalWebhooks(db, now, BATCH);
         for (const delivery of due) {
           const attempt = await this.options.send(delivery, now);
           if (this.stopped) break; // the app is closing its database
-          settlePortalWebhook(db, delivery.id, attempt, this.now());
-          tried += 1;
+          try {
+            settlePortalWebhook(db, delivery.id, attempt, this.now());
+            tried += 1;
+          } catch (err) {
+            // The admin removed the endpoint, and its queue, while the request was out: there is
+            // nothing left to record, which is what removing it asked for.
+            if (!(err instanceof PortalWebhookError)) throw err;
+          }
         }
       } while (this.again);
       return tried;
@@ -110,6 +119,15 @@ export class PortalWebhookDispatcher {
     } finally {
       this.running = null;
     }
+  }
+
+  /** A pass started by the timer or a nudge: a failure is reported, never left unhandled. */
+  private background(): void {
+    this.runOnce().catch((err: unknown) => {
+      (this.options.onError ?? ((e: unknown) => console.error('portal webhooks:', e)))(
+        err,
+      );
+    });
   }
 
   private now(): Date {

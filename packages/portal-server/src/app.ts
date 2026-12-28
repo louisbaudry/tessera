@@ -355,6 +355,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     ...(options.webhooks?.tickMs === undefined
       ? {}
       : { tickMs: options.webhooks.tickMs }),
+    onError: (err) => app.log.error({ err }, 'a webhook pass failed'),
   });
   app.decorate('portalWebhooks', dispatcher);
   // A write may have queued a delivery in its transaction (issue #425): look soon rather than at
