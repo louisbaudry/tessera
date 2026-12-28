@@ -55,7 +55,7 @@ function renderLogin(message = '') {
 }
 
 function statusBadge(status) {
-  return `<span class="status ${escapeHtml(status)}">${escapeHtml(String(status).replace('_', ' '))}</span>`;
+  return `<span class="status ${escapeHtml(status)}">${escapeHtml(String(status).replaceAll('_', ' '))}</span>`;
 }
 
 function escapeHtml(s) {
@@ -125,13 +125,44 @@ function money(n, digits = 2) {
     : n.toFixed(2);
 }
 
+// The moves the admin may make. A delivery is the client's to accept or to send back with a
+// request for changes (issue #177, spec §2c); the server refuses those moves from the admin.
 const NEXT_STATUSES = {
   submitted: ['approved', 'cancelled'],
   approved: ['in_progress', 'cancelled'],
   in_progress: ['delivered', 'cancelled'],
   delivered: [],
+  changes_requested: ['in_progress'],
+  accepted: [],
   cancelled: [],
 };
+
+/** What the status line says when the admin has no move to make. */
+const NO_MOVE = {
+  delivered: 'waiting on the client: they accept the delivery or ask for changes',
+};
+
+/**
+ * The open request for changes, if the order has one: the last event into `changes_requested`
+ * while the order is still there (issue #177).
+ */
+function openChangeRequest(order, events, deliveredFiles) {
+  if (order.status !== 'changes_requested') return '';
+  const request = [...events].reverse().find((e) => e.toStatus === 'changes_requested');
+  if (!request) return '';
+  const round = events.filter((e) => e.toStatus === 'changes_requested').length;
+  const file =
+    request.deliveredFileId == null
+      ? 'the whole delivery'
+      : (deliveredFiles.find((f) => f.id === request.deliveredFileId)?.filename ??
+        'a delivered file');
+  return `<div class="card">
+      <h3>Changes requested (round ${round})</h3>
+      <p class="muted">About ${escapeHtml(file)}, ${escapeHtml(request.createdAt)}</p>
+      <p>${escapeHtml(request.note ?? '')}</p>
+      <p class="muted">Start the work again (in progress), then deliver the new files.</p>
+    </div>`;
+}
 
 // A rate with a per-file minimum prices each file on its own (portal-v0-spec.md
 // §4b), so the admin confirms a count for every file instead of one total. The
@@ -256,6 +287,7 @@ async function renderOrderDetail(id) {
     <p>${escapeHtml(order.srcLang)} &rarr; ${escapeHtml(order.tgtLangs.join(', '))}</p>
     ${order.previousOrderId == null ? '' : `<p>Update of order <a href="#" id="previous-order">#${order.previousOrderId}</a>: the figure below counts only new or changed sentences.</p>`}
     <p class="muted">${escapeHtml(order.notes || '')}</p>
+    ${openChangeRequest(order, events, deliveredFiles)}
 
     <div class="card">
       ${
@@ -392,7 +424,7 @@ async function renderOrderDetail(id) {
             `<button data-status="${escapeHtml(s)}" style="margin-right:0.5rem">${escapeHtml(s)}</button>`,
         )
         .join('')
-    : '<span class="muted">terminal status</span>';
+    : `<span class="muted">${escapeHtml(NO_MOVE[order.status] ?? 'terminal status')}</span>`;
   statusButtons.querySelectorAll('[data-status]').forEach((btn) => {
     btn.addEventListener('click', async () => {
       const errorEl = app.querySelector('#status-error');

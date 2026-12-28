@@ -21,9 +21,12 @@ import { formatActor, type AuditActor } from '@cat-tool/core';
 import {
   assertCanApprove,
   assertCanPrice,
+  assertMoveBy,
   assertValidTransition,
+  changeRequestNote,
   isCalendarDate,
   isRushPercent,
+  OrderReviewError,
   recordedApprovalNote,
   RUSH_PERCENT_MAX,
   type OrderStatus,
@@ -77,6 +80,8 @@ export interface OrderEvent {
   readonly actor: string;
   /** Display snapshot at the time of the event; `[erased]` after an erasure (spec §5). */
   readonly actorLabel: string | null;
+  /** For a request for changes: the delivered file it is about, or `null` (issue #177, §2c). */
+  readonly deliveredFileId: number | null;
 }
 
 interface OrderRow {
@@ -148,16 +153,18 @@ function insertOrderEvent(
     note: string | null;
     createdAt: string;
     actor: AuditActor;
+    deliveredFileId?: number | null;
   },
 ): void {
   db.prepare(
     `INSERT INTO order_event
-       (order_id, from_status, to_status, note, created_at, actor, actor_label)
-     VALUES (@orderId, @fromStatus, @toStatus, @note, @createdAt, @actor, @actorLabel)`,
+       (order_id, from_status, to_status, note, created_at, actor, actor_label, delivered_file_id)
+     VALUES (@orderId, @fromStatus, @toStatus, @note, @createdAt, @actor, @actorLabel, @deliveredFileId)`,
   ).run({
     ...event,
     actor: formatActor(event.actor.actor),
     actorLabel: event.actor.label,
+    deliveredFileId: event.deliveredFileId ?? null,
   });
   // The webhook delivery is written beside the event it reports, in its transaction (issue #425,
   // portal-v0-spec.md §5a): every creation and transition passes here and nowhere else.
@@ -295,6 +302,11 @@ export interface SetStatusOptions extends OrderWriteOptions {
    * #160, spec §2b). Beside a `seenPrice`, leaving it out says none was shown.
    */
   readonly seenDeliveryDate?: string | null;
+  /**
+   * For a request for changes: the delivered file of this order it is about (issue #177, §2c).
+   * Ignored for every other move.
+   */
+  readonly deliveredFileId?: number;
 }
 
 /**
@@ -310,6 +322,12 @@ export interface SetStatusOptions extends OrderWriteOptions {
  * email, issue #221) it needs an account of how the client gave it, and throws
  * `OrderApprovalError` without one (`recordedApprovalNote`). The actor decides,
  * not a flag a caller could leave out.
+ *
+ * A client's review of a delivery (issue #177, §2c): accepting it and asking for
+ * changes are the client's moves alone, and starting the work again is never the
+ * client's (`OrderActorError`, `assertMoveBy`). A request for changes needs the
+ * comment as `note` and may name one delivered file of this order; either missing
+ * or wrong is an `OrderReviewError`.
  */
 export function setStatus(
   db: Database.Database,
@@ -323,7 +341,23 @@ export function setStatus(
       throw new Error(`order ${orderId} not found`);
     }
     assertValidTransition(current.status, toStatus);
+    // Whose the move is, beside whether it is legal (§2c): accepting a delivery and asking for
+    // changes are the client's, keyed on the actor so no route can leave the rule out.
+    assertMoveBy(current.status, toStatus, options.actor.actor.kind);
     let note = options.note ?? null;
+    let deliveredFileId: number | null = null;
+    if (toStatus === 'changes_requested') {
+      note = changeRequestNote(options.note);
+      if (options.deliveredFileId !== undefined) {
+        const own = db
+          .prepare('SELECT 1 FROM delivered_file WHERE id = ? AND order_id = ?')
+          .get(options.deliveredFileId, orderId);
+        // A file of another order and a missing one are one answer.
+        if (!own)
+          throw new OrderReviewError('that file is not one of this order’s deliveries');
+        deliveredFileId = options.deliveredFileId;
+      }
+    }
     if (toStatus === 'approved') {
       assertCanApprove(
         { price: current.price, deliveryDate: current.deliveryDate },
@@ -350,6 +384,7 @@ export function setStatus(
       note,
       createdAt: now,
       actor: options.actor,
+      deliveredFileId,
     });
 
     return getOrder(db, orderId)!;
@@ -576,6 +611,7 @@ export function listOrderEvents(db: Database.Database, orderId: number): OrderEv
     created_at: string;
     actor: string;
     actor_label: string | null;
+    delivered_file_id: number | null;
   }>;
   return rows.map((r) => ({
     id: r.id,
@@ -586,5 +622,6 @@ export function listOrderEvents(db: Database.Database, orderId: number): OrderEv
     createdAt: r.created_at,
     actor: r.actor,
     actorLabel: r.actor_label,
+    deliveredFileId: r.delivered_file_id,
   }));
 }

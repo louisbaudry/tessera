@@ -213,6 +213,7 @@ describe('order_event', () => {
         createdAt: '2026-01-01',
         actor: 'system:migration',
         actorLabel: null,
+        deliveredFileId: null,
       },
       {
         id: 2,
@@ -223,6 +224,7 @@ describe('order_event', () => {
         createdAt: '2026-01-02',
         actor: 'system:migration',
         actorLabel: null,
+        deliveredFileId: null,
       },
     ]);
     expect(() => db.prepare('DELETE FROM order_event').run()).toThrow(/append-only/);

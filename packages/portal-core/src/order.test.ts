@@ -4,9 +4,14 @@ import {
   assertCanApprove,
   assertCanPrice,
   assertCanUpdate,
+  assertMoveBy,
   assertValidTransition,
   canTransition,
+  changeRequestNote,
   APPROVAL_NOTE_MAX,
+  CHANGE_REQUEST_MAX,
+  OrderActorError,
+  OrderReviewError,
   InvalidTransitionError,
   OrderApprovalError,
   OrderPricingError,
@@ -33,9 +38,21 @@ describe('order lifecycle transitions', () => {
   });
 
   it('rejects any transition out of a terminal state', () => {
+    expect(canTransition('cancelled', 'submitted')).toBe(false);
+    expect(canTransition('accepted', 'changes_requested')).toBe(false);
+    expect(canTransition('accepted', 'in_progress')).toBe(false);
+  });
+
+  it('takes a delivery to accepted or to a round of changes, and the round back through the work (issue #177)', () => {
+    expect(canTransition('delivered', 'accepted')).toBe(true);
+    expect(canTransition('delivered', 'changes_requested')).toBe(true);
+    expect(canTransition('changes_requested', 'in_progress')).toBe(true);
+    // never straight back to delivered, never cancelled once delivered
+    expect(canTransition('changes_requested', 'delivered')).toBe(false);
+    expect(canTransition('changes_requested', 'cancelled')).toBe(false);
+    expect(canTransition('changes_requested', 'accepted')).toBe(false);
     expect(canTransition('delivered', 'in_progress')).toBe(false);
     expect(canTransition('delivered', 'cancelled')).toBe(false);
-    expect(canTransition('cancelled', 'submitted')).toBe(false);
   });
 
   it('rejects moving backwards', () => {
@@ -50,6 +67,45 @@ describe('order lifecycle transitions', () => {
 
   it('assertValidTransition is silent on a legal move', () => {
     expect(() => assertValidTransition('submitted', 'approved')).not.toThrow();
+  });
+});
+
+describe('who makes a move (issue #177)', () => {
+  it('lets only the client accept a delivery or ask for changes', () => {
+    for (const to of ['accepted', 'changes_requested'] as const) {
+      expect(() => assertMoveBy('delivered', to, 'client')).not.toThrow();
+      expect(() => assertMoveBy('delivered', to, 'admin')).toThrow(OrderActorError);
+      expect(() => assertMoveBy('delivered', to, 'system')).toThrow(OrderActorError);
+    }
+  });
+
+  it('never lets the client start the work again', () => {
+    expect(() => assertMoveBy('changes_requested', 'in_progress', 'client')).toThrow(
+      OrderActorError,
+    );
+    expect(() => assertMoveBy('changes_requested', 'in_progress', 'admin')).not.toThrow();
+  });
+
+  it('leaves every other move to the transition table', () => {
+    expect(() => assertMoveBy('in_progress', 'delivered', 'admin')).not.toThrow();
+    expect(() => assertMoveBy('submitted', 'approved', 'client')).not.toThrow();
+  });
+});
+
+describe('changeRequestNote (issue #177)', () => {
+  it('keeps what the client wrote, trimmed', () => {
+    expect(changeRequestNote('  Page 2: the title is wrong.  ')).toBe(
+      'Page 2: the title is wrong.',
+    );
+  });
+
+  it('refuses a request with nothing in it, or one too long', () => {
+    expect(() => changeRequestNote(undefined)).toThrow(OrderReviewError);
+    expect(() => changeRequestNote(' \n ')).toThrow(OrderReviewError);
+    expect(() => changeRequestNote('x'.repeat(CHANGE_REQUEST_MAX))).not.toThrow();
+    expect(() => changeRequestNote('x'.repeat(CHANGE_REQUEST_MAX + 1))).toThrow(
+      /at most 2000/,
+    );
   });
 });
 
@@ -128,6 +184,13 @@ describe('assertCanUpdate', () => {
 
   it("accepts the same client's delivered order in the same source language", () => {
     expect(() => assertCanUpdate(base, update)).not.toThrow();
+  });
+
+  it('accepts an accepted order, and refuses one whose round of changes is open (issue #177)', () => {
+    expect(() => assertCanUpdate({ ...base, status: 'accepted' }, update)).not.toThrow();
+    expect(() =>
+      assertCanUpdate({ ...base, status: 'changes_requested' }, update),
+    ).toThrow(/changes_requested/);
   });
 
   it("gives a missing order and another client's the same message", () => {

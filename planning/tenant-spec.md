@@ -249,8 +249,8 @@ is what stops the two being mistaken.
 
 `account.storage_root` stays, `NOT NULL UNIQUE`, and is never read for staff
 once slice 2 lands. Dropping it needs a table rebuild that `account` cannot take
-(other tables reference it, and `rebuildTable` refuses that until the runner
-can turn foreign keys off before `BEGIN`), so it is a documented leftover, not a
+(other tables reference it, and `rebuildTable` refused that until the runner
+could turn foreign keys off before `BEGIN`, which it can since issue #177), so it is a documented leftover, not a
 second source of truth: the one path builder reads the tenant's root.
 
 The roster file keeps its name and place (`<root>/vendors.ctv`), now one per

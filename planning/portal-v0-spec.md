@@ -38,8 +38,8 @@ documented home to migrate into, not as a speculative plugin system.
 ## 2. Order lifecycle
 
 ```
-submitted -> approved -> in_progress -> delivered
-   \-> cancelled          \-> cancelled  \-> cancelled
+submitted -> approved -> in_progress -> delivered -> accepted
+   \-> cancelled          \-> cancelled  \-> cancelled   \-> changes_requested -> in_progress
 ```
 
 - `submitted`: client created the order (or the admin entered it for them, §2a),
@@ -48,7 +48,9 @@ submitted -> approved -> in_progress -> delivered
   begin (manually, today).
 - `in_progress`: admin has started production.
 - `delivered`: admin uploaded final files and marked delivered.
-- `cancelled`: terminal, reachable from any non-terminal state.
+- `changes_requested`: the client asked for changes to a delivery, with a comment (§2c).
+- `accepted`: the client accepted the delivery (§2c). Terminal.
+- `cancelled`: terminal, reachable from `submitted`, `approved` and `in_progress`.
 
 Every transition is recorded as an `order_event` row (append-only status
 history) — this is what "order status" in the UI reads from, and it's the
@@ -167,6 +169,54 @@ and where the percentage comes from (a portal default the admin may change for o
 - **Not built:** a rush tier the client chooses, a lead time computed from capacity, a rush
   percentage per language pair or per client, changing an agreed date, and any rule for a missed
   date.
+
+## 2c. A client review round after delivery (issue #177, 2026-12-28)
+
+Until now an order ended at `delivered`, and a client who wanted something changed wrote an email.
+Louis decided on 2026-12-28, asked before any code: the client reviews in the portal, by accepting a
+delivery or asking for changes with a comment, and the order carries the round in its states; no
+segment table and no write to the client's memory. The stack is TypeScript (two states and a comment,
+nothing to measure). Two other options were declined: a comment that leaves the order `delivered`
+(no record of whether a round is open), and reviewing by email.
+
+- **Two states, the client's alone.** `delivered → accepted` and `delivered → changes_requested` are
+  moves only the client's actor makes (`client:<id>`: the private link or a contact's session).
+  `setStatus` refuses them from any other actor, keyed on the actor's kind as the approval rule is
+  (§2a), so no route can leave the rule out. The admin does not record an acceptance for a client: an
+  order the client never accepts stays `delivered`, which still means the work was delivered.
+- **Asking for changes needs a comment**, 1 to 2,000 characters, kept as the transition's
+  `order_event` note, and it may name one delivered file of the order (`order_event.delivered_file_id`,
+  portal v17); a file of another order is the same 400 as a missing one. The comment is client text:
+  it stays in the order's history and the admin's screens, and is never in an `audit_event` detail, a
+  webhook body or an email.
+- **A round goes back through the work.** `changes_requested → in_progress` is the admin's (or anyone
+  but the client: the client cannot start the work), and `in_progress → delivered` is the delivery it
+  always was, with the new files beside the earlier ones. The round number is a count over
+  `order_event` of the moves into `changes_requested`, read when shown, never stored. Rounds are not
+  limited and are not priced: whether a second round costs anything is a commercial term no one has
+  set, so the price stays the approved one. An order with changes requested cannot be cancelled: its
+  work was delivered once.
+- **`accepted` is terminal and changes nothing else.** It is the client saying the delivery is done,
+  and an update order (§4a) may follow a `delivered` or an `accepted` order, never one with changes
+  requested (the round is still open).
+- **Told by webhook and to the admin.** The two moves go through `insertOrderEvent` like every other,
+  so a webhook endpoint gets `order.changes_requested` and `order.accepted` (§5a). The admin is
+  emailed when changes are requested (when mail is on, §5), with the order's number and nothing the
+  client wrote; an acceptance sends no mail.
+- **The work is open again.** The translator's Deadlines view (§9e, `deadlineAgenda`) lists an order
+  with changes requested beside the submitted, approved and in-progress ones; a delivered or accepted
+  order is not on it.
+- **The pages.** The client's order page shows a review section on a delivered order (an Accept button,
+  and a form with the comment and an optional file), and the history names the file a request was
+  about. The admin's order page shows the open request with its round and file, offers only
+  `in_progress` from it, and says a delivered order waits on the client.
+- **The runner learned to rebuild a referenced table.** `translation_order` is referenced by four
+  tables and itself, so widening its status CHECK is the first migration marked `foreignKeysOff`
+  (`db/migrate.ts`): foreign keys go off before the transaction, the rename keeps every reference
+  pointing at the table's name, and the whole file's `foreign_key_check` must be empty before commit.
+- **Not built:** a preview of a delivered file, a segment table, a client's edit, any write to the
+  client's memory or glossary (the portal only reads those, §9, and the CAT server may have them open),
+  a price for a round, a limit on rounds, and a deadline for acceptance.
 
 ## 3. Pricing
 
@@ -435,6 +485,8 @@ Triggers:
 - order submitted by a client -> notify admin (not when the admin enters the
   order themselves, §2a)
 - order marked delivered -> notify client
+- changes requested by the client -> notify admin, with the order's number and the client's name and
+  never the comment (§2c); an acceptance notifies no one
 
 Send failures are logged, never thrown into the request path — a flaky
 SMTP provider shouldn't fail the order-submit/deliver API call itself.
@@ -481,6 +533,9 @@ are the model, and the portal shares their rules rather than copying them.
   Webhooks section.
 - **A dispatcher per portal app** sends what is due on a timer and when a write queues something; it
   stops when the app closes. A failed attempt is retried on the CAT server's schedule, then `failed`.
+- **A client's review is two more events** (issue #177, §2c, portal v17): `order.changes_requested` and
+  `order.accepted`, through the same `insertOrderEvent`, with the same body: never the comment or the
+  file it names.
 - **Not built:** ports other than 443 (issue #457), a per-event filter, a manual redelivery of a failed row, and a list
   of failed deliveries. Each is the CAT server's design when it is wanted.
 
@@ -492,7 +547,9 @@ are the model, and the portal shares their rules rather than copying them.
 - `rate` — id, src_lang, tgt_lang, rate_per_word, minimum_price,
   min_words_per_file (v8; a file counts as at least this many words when
   priced, `0` = off, §4b)
-- `translation_order` — id, client_id, src_lang, notes, status, word_count
+- `translation_order` — id, client_id, src_lang, notes, status (v17 admits
+  `changes_requested` and `accepted`, §2c; the table is referenced, so the
+  migration is the runner's first with foreign keys off), word_count
   (nullable until admin sets it: the admin-confirmed figure the price
   comes from, never a file's advisory count), price (nullable until
   word_count is set), previous_order_id (v7; nullable, the delivered order
@@ -512,7 +569,9 @@ are the model, and the portal shares their rules rather than copying them.
   storage_path, uploaded_at
 - `order_event` — id, order_id, from_status (nullable, null for the
   creation event), to_status, note, created_at, actor, actor_label
-  (v3; append-only by trigger)
+  (v3; append-only by trigger), delivered_file_id (v17; nullable, the
+  delivered file of the same order a request for changes is about, §2c;
+  the trigger covers it)
 - `audit_event` — the shared audit log (v3, `audit-spec.md` §2, §2.6);
   v4 admits `order.priced` and `order.price_baseline` (backlog `#63`); v6
   admits `resource.linked`, `resource.unlinked` and `resource.exported`

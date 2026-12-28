@@ -930,7 +930,8 @@ deletes rows the copy's batch ids still point at. It refuses a table
 another table references (`segment`, `translation_order`): the rename
 would repoint their foreign keys, and turning foreign keys off must
 happen before `BEGIN`, which the runner can't do yet. The first card
-that needs that extends the runner.
+that needs that extends the runner (issue #177 did, with `foreignKeysOff`,
+for portal v17's `translation_order`).
 
 **Project v7** rebuilds `qa_issue` and `qa_rule_setting` with the
 thirteen rules and recreates `qa_issue_segment` (v6). Its DDL is written
@@ -4990,6 +4991,28 @@ the first in any file this product writes (`sqlite_sequence` appears beside the 
   against the dispatcher alone, each seen to fail first (a held send with the endpoint removed resolves the pass, a
   throwing sender reaches `onError` from the timer, a request out while the app stops is recorded as delivered,
   and a roster with nothing pending loses its delivered row 15 days on); the whole webhook suite through `inject`. Not verified: a removal mid-send against a real receiver.
+- **Issue #177 · ~~A client review round inside the portal~~ · DONE — `portal-core/src/order.ts` (`assertMoveBy`, `changeRequestNote`), portal v17 in `db/src/portal/schema.ts`, `setStatus` in `db/src/portal/orders.ts`, `POST /api/client/orders/:id/accept` and `/request-changes` in `portal-server/src/app.ts`, the review section of `public/client.js`, `foreignKeysOff` in `db/src/migrate.ts`**
+  (2026-12-28, `portal-v0-spec.md` §2c.) Louis chose the scope before any code: from `delivered` the client accepts
+  or asks for changes with a comment, which may name one delivered file; the order carries the round as two new
+  states, `accepted` (terminal) and `changes_requested` (back to `in_progress`, then delivered again), and nothing
+  is written to a segment table or a memory. TypeScript, as two states and a comment have nothing to measure. The
+  moves are the client's alone, held in `setStatus` by the actor's kind (`OrderActorError`, a 409), as the
+  approval rule is; the comment is the event's note, never in an audit detail, a webhook body (`order.accepted`,
+  `order.changes_requested`) or the admin's email, which names the order and the client. The round is counted from
+  `order_event` when shown, the deadline agenda takes the order as open again, and an update order may follow an
+  accepted order but not one whose round is open. What it taught: widening `translation_order`'s status CHECK was
+  the first migration to rebuild a table other tables reference, which `rebuildTable` had refused since #64. The
+  runner now takes `foreignKeysOff` on a migration: foreign keys go off before `BEGIN` (they cannot change inside a
+  transaction), the rename runs with `legacy_alter_table` on so every `REFERENCES translation_order` (four
+  tables and its own `previous_order_id`) keeps naming the table rather than following the renamed copy, and the
+  whole file's `foreign_key_check` must be empty before commit. Found while testing, not caused by the change:
+  #425's webhook tests pinned the dispatcher's clock to 10:00 that day while rows are queued at the real time, so
+  they went red on `main` once 10:00 passed; the clock is now a minute ahead of the real one, in its own commit.
+  Verified: the transitions and the actor rule in `portal-core`; the v16 to v17 upgrade with rows in every state,
+  keeping every reference and an empty foreign key check; a migration that breaks a key is rolled back; the review
+  through the routes, including a foreign file, a missing comment, an admin's attempt and a whole second round;
+  removing the actor check fails three tests. Not verified: the pages in a browser by a client, and an email
+  through a real SMTP server.
 
 ### Epic 14 — Tenancy (spec'd 2026-10-23, not started)
 

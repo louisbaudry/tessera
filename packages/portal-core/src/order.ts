@@ -14,6 +14,9 @@ export const ORDER_STATUSES = [
   'in_progress',
   'delivered',
   'cancelled',
+  // A client's review of a delivery (issue #177, portal-v0-spec.md §2c).
+  'changes_requested',
+  'accepted',
 ] as const;
 
 export type OrderStatus = (typeof ORDER_STATUSES)[number];
@@ -23,7 +26,11 @@ const TRANSITIONS: Readonly<Record<OrderStatus, readonly OrderStatus[]>> = {
   submitted: ['approved', 'cancelled'],
   approved: ['in_progress', 'cancelled'],
   in_progress: ['delivered', 'cancelled'],
-  delivered: [],
+  // A delivery's work was done, so it is never cancelled: the client accepts it or asks for a
+  // round of changes, and a round goes back through the work (§2c).
+  delivered: ['accepted', 'changes_requested'],
+  changes_requested: ['in_progress'],
+  accepted: [],
   cancelled: [],
 };
 
@@ -43,6 +50,77 @@ export function assertValidTransition(from: OrderStatus, to: OrderStatus): void 
 
 export function canTransition(from: OrderStatus, to: OrderStatus): boolean {
   return TRANSITIONS[from].includes(to);
+}
+
+/** What kind of actor is moving an order: the `kind` of its `AuditActor`. */
+export type OrderActorKind = 'client' | 'admin' | 'system' | (string & {});
+
+/**
+ * A legal move made by the wrong actor (portal-v0-spec.md §2c; issue #177).
+ * The route maps it to 409, as it does an illegal move.
+ */
+export class OrderActorError extends Error {
+  constructor(from: OrderStatus, to: OrderStatus, kind: OrderActorKind) {
+    super(
+      kind === 'client'
+        ? `the client cannot move an order from "${from}" to "${to}"`
+        : `only the client can move an order from "${from}" to "${to}"`,
+    );
+    this.name = 'OrderActorError';
+  }
+}
+
+/**
+ * Whose a move is, beside the transition table that says whether it is legal at all.
+ * Accepting a delivery and asking for changes are the client's alone: an acceptance is the
+ * client's word that the work is done, and no one else can give it. Starting the work again
+ * is never the client's. Every other move is left to the table and to the routes' own guards.
+ *
+ * @param kind the `kind` of the actor making the move
+ * @throws {OrderActorError} for a move this actor may not make
+ */
+export function assertMoveBy(
+  from: OrderStatus,
+  to: OrderStatus,
+  kind: OrderActorKind,
+): void {
+  const clients =
+    from === 'delivered' && (to === 'accepted' || to === 'changes_requested');
+  if (clients && kind !== 'client') throw new OrderActorError(from, to, kind);
+  if (from === 'changes_requested' && to === 'in_progress' && kind === 'client') {
+    throw new OrderActorError(from, to, kind);
+  }
+}
+
+/**
+ * Why a request for changes may not be recorded (portal-v0-spec.md §2c). Mapped to a 400:
+ * the request left something out.
+ */
+export class OrderReviewError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'OrderReviewError';
+  }
+}
+
+/** The longest request for changes a client may write: a review note, not a document. */
+export const CHANGE_REQUEST_MAX = 2000;
+
+/**
+ * The note stored for a request for changes: what the client wrote, trimmed.
+ *
+ * @throws {OrderReviewError} when it is missing, blank or over {@link CHANGE_REQUEST_MAX}
+ *   characters
+ */
+export function changeRequestNote(comment: string | undefined): string {
+  const said = (comment ?? '').trim();
+  if (said === '') throw new OrderReviewError('say what should change');
+  if (said.length > CHANGE_REQUEST_MAX) {
+    throw new OrderReviewError(
+      `a request for changes must be at most ${CHANGE_REQUEST_MAX} characters`,
+    );
+  }
+  return said;
 }
 
 /**
@@ -184,7 +262,8 @@ export interface UpdateBase {
 
 /**
  * An order may be an update of another only if that one is the same
- * client's, **delivered** (there is a translation to update), and in the
+ * client's, **delivered** or **accepted** (there is a translation to update,
+ * and no round of changes is open on it, §2c), and in the
  * same source language by primary subtag (`en-GB` to `en-US` is the same
  * text). A missing order and another client's get one message, so the
  * answer cannot be used to ask which order numbers exist.
@@ -196,7 +275,7 @@ export function assertCanUpdate(
   if (base === null || base.clientId !== update.clientId) {
     throw new OrderUpdateError('updateOf must be one of your own delivered orders');
   }
-  if (base.status !== 'delivered') {
+  if (base.status !== 'delivered' && base.status !== 'accepted') {
     throw new OrderUpdateError(
       `updateOf must be a delivered order, not one that is ${base.status}`,
     );

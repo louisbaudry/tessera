@@ -12,13 +12,26 @@ export interface OrderSubmittedNotice {
   readonly clientName: string;
 }
 
+/**
+ * A client asked for changes to a delivery (issue #177, portal-v0-spec.md §2c). The order and the
+ * client's name, never what the client wrote: the comment is read in the portal.
+ */
+export interface OrderChangesRequestedNotice {
+  readonly kind: 'changes_requested';
+  readonly orderId: number;
+  readonly clientName: string;
+}
+
+/** What the admin is told about. */
+export type AdminNotice = OrderSubmittedNotice | OrderChangesRequestedNotice;
+
 export interface OrderDeliveredNotice {
   readonly kind: 'order_delivered';
   readonly orderId: number;
   readonly clientEmail: string;
 }
 
-export type Notice = OrderSubmittedNotice | OrderDeliveredNotice;
+export type Notice = AdminNotice | OrderDeliveredNotice;
 
 export interface NotificationService {
   /**
@@ -27,7 +40,7 @@ export interface NotificationService {
    * (issue #414). Required, so each implementation states it.
    */
   readonly sendsEmail: boolean;
-  notifyAdmin(notice: OrderSubmittedNotice): Promise<void> | void;
+  notifyAdmin(notice: AdminNotice): Promise<void> | void;
   notifyClient(notice: OrderDeliveredNotice): Promise<void> | void;
 }
 
@@ -36,9 +49,10 @@ export class ConsoleNotificationService implements NotificationService {
   /** Nothing leaves the process: the notices go to the log. */
   readonly sendsEmail = false;
 
-  notifyAdmin(notice: OrderSubmittedNotice): void {
+  notifyAdmin(notice: AdminNotice): void {
+    const what = notice.kind === 'order_submitted' ? 'submitted' : 'changes requested';
     console.log(
-      `[notify] order #${notice.orderId} submitted by ${notice.clientName} — admin notified`,
+      `[notify] order #${notice.orderId} ${what} by ${notice.clientName} — admin notified`,
     );
   }
 
