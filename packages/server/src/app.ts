@@ -2888,6 +2888,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     send: webhookOptions.send ?? defaultWebhookSender(),
     ...(webhookOptions.tickMs !== undefined ? { tickMs: webhookOptions.tickMs } : {}),
     ...(webhookOptions.now ? { now: webhookOptions.now } : {}),
+    onError: (err) => app.log.error({ err }, 'a webhook pass failed'),
   });
   app.addHook('onClose', async () => {
     await dispatcher.stop();

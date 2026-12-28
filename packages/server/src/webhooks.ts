@@ -53,6 +53,12 @@ type Platform = ReturnType<typeof openPlatformDb>;
 const BATCH = 20;
 /** How often the dispatcher looks for work it was not told about (retries come due on their own). */
 const TICK_MS = 15_000;
+/**
+ * How often every roster's settled deliveries are pruned. A roster with nothing pending drops out
+ * of the dispatcher's work, so pruning only where there is work would keep an idle roster's rows
+ * forever (issue #459). Settled rows are kept 14 and 30 days, so once a day is plenty.
+ */
+const PRUNE_EVERY_MS = 86_400_000;
 
 export interface WebhookDispatcherOptions {
   readonly storageRoot: string;
@@ -61,6 +67,8 @@ export interface WebhookDispatcherOptions {
   readonly now?: () => Date;
   /** Milliseconds between passes; 0 means no timer (tests drive `runOnce`). */
   readonly tickMs?: number;
+  /** Where a pass the timer or a nudge started is reported when it fails; it must never end the process. */
+  readonly onError?: (err: unknown) => void;
 }
 
 /** What the dispatcher remembers about a tenant between passes. */
@@ -90,6 +98,8 @@ export class WebhookDispatcher {
   private again = false;
   /** Set by `stop`: a nudge already queued must not touch a closed database. */
   private stopped = false;
+  /** When every roster is next pruned (epoch ms); 0 is on the first pass. */
+  private nextPruneAt = 0;
 
   constructor(private readonly options: WebhookDispatcherOptions) {}
 
@@ -114,9 +124,9 @@ export class WebhookDispatcher {
     }
     const every = this.options.tickMs ?? TICK_MS;
     if (every > 0) {
-      this.timer = setInterval(() => void this.runOnce(), every);
+      this.timer = setInterval(() => this.background(), every);
       this.timer.unref();
-      if (this.tenants.size > 0) void this.runOnce();
+      if (this.tenants.size > 0) this.background();
     }
   }
 
@@ -124,7 +134,7 @@ export class WebhookDispatcher {
   nudge(tenantId: number): void {
     this.tenants.set(tenantId, { deliveries: true, notice: undefined });
     if (this.options.tickMs === 0) return; // tests call runOnce themselves
-    setImmediate(() => void this.runOnce());
+    setImmediate(() => this.background());
   }
 
   /** Stops the timer and waits for a pass in flight. */
@@ -137,7 +147,8 @@ export class WebhookDispatcher {
 
   /**
    * One pass over the tenants with work. Passes never overlap: a call while one is
-   * running asks for another when it ends. Returns how many deliveries were tried.
+   * running asks for another when it ends. Returns how many deliveries were settled
+   * (one whose endpoint was removed while it was out is not).
    */
   async runOnce(): Promise<number> {
     if (this.stopped) return 0;
@@ -150,6 +161,11 @@ export class WebhookDispatcher {
       do {
         this.again = false;
         const now = this.now().getTime();
+        if (now >= this.nextPruneAt) {
+          // Set first: a roster that cannot be pruned is reported once, not on every tick.
+          this.nextPruneAt = now + PRUNE_EVERY_MS;
+          this.pruneAll(new Date(now));
+        }
         const ready = [...this.tenants]
           .filter(
             ([, s]) =>
@@ -171,13 +187,33 @@ export class WebhookDispatcher {
     }
   }
 
+  /** A pass started by the timer or a nudge: a failure is reported, never left unhandled. */
+  private background(): void {
+    this.runOnce().catch((err: unknown) => {
+      (this.options.onError ?? ((e: unknown) => console.error('webhooks:', e)))(err);
+    });
+  }
+
+  /** Prunes the settled deliveries of every tenant's roster, pending work or not. */
+  private pruneAll(now: Date): void {
+    for (const tenant of listTenants(this.options.platform)) {
+      const roster = openRoster(this.options.storageRoot, tenant);
+      if (!roster) continue;
+      try {
+        pruneWebhooks(roster, now);
+      } finally {
+        roster.close();
+      }
+    }
+  }
+
   private now(): Date {
     return (this.options.now ?? (() => new Date()))();
   }
 
   /**
    * One tenant's pass: fire the deadline notices that have come due, then try the
-   * deliveries that are due, in order. Returns how many deliveries were tried.
+   * deliveries that are due, in order. Returns how many deliveries were settled.
    */
   private async serve(tenantId: number): Promise<number> {
     const state = this.tenants.get(tenantId);
@@ -204,23 +240,28 @@ export class WebhookDispatcher {
         if (state.notice === null) this.tenants.delete(tenantId);
         return 0;
       }
-      pruneWebhooks(roster, now);
       const due = dueWebhooks(roster, now, BATCH);
+      let tried = 0;
       for (const delivery of due) {
+        // Closing: the request in hand is settled below, but no new one starts.
+        if (this.stopped) break;
         // The roster stays open across the request: it is one tenant's file, no
         // other writer holds it for long, and the settle must land in the same
-        // file the delivery came from.
+        // file the delivery came from. `stop` waits for this pass, so an answer
+        // that arrives while the app closes is still recorded, never sent twice.
         const attempt = await this.options.send(delivery, now);
-        settleWebhook(
-          roster,
-          delivery.id,
-          attempt,
-          (this.options.now ?? (() => new Date()))(),
-        );
+        try {
+          settleWebhook(roster, delivery.id, attempt, this.now());
+          tried += 1;
+        } catch (err) {
+          // The owner removed the endpoint, and its queue, while the request was out:
+          // there is nothing left to record, which is what removing it asked for.
+          if (!(err instanceof VendorError)) throw err;
+        }
       }
       state.deliveries = nextWebhookDue(roster) !== null;
       if (!state.deliveries && state.notice === null) this.tenants.delete(tenantId);
-      return due.length;
+      return tried;
     } finally {
       roster.close();
     }

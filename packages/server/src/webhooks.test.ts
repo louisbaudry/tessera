@@ -20,6 +20,9 @@ import {
   createVendorFile,
   openPlatformDb,
   openVendorFile,
+  addWebhookEndpoint,
+  deleteWebhookEndpoint,
+  enqueueWebhookPing,
   settleWebhook,
   type Account,
   type DueWebhook,
@@ -32,6 +35,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildApp } from './app.js';
 import type { ServerConfig } from './config.js';
 import { tenantOf } from './tenant.fixture.js';
+import { WebhookDispatcher } from './webhooks.js';
 import {
   createWebhookSender,
   vetHost,
@@ -881,5 +885,162 @@ describe('the HTTPS sender', () => {
     expect(await vetHost('x.example.com', { resolve: async () => [] })).toMatchObject({
       ok: false,
     });
+  });
+});
+
+describe('the dispatcher on its own (issue #459)', () => {
+  const DAY = 86_400_000;
+  const NOW = new Date('2026-12-01T09:00:00Z');
+  const rosterPath = () => join(config.storageRoot, alice.storageRoot, 'vendors.ctv');
+
+  /** A dispatcher over the test's files, with no timer unless one is asked for. */
+  function dispatcher(options: {
+    send: (d: OutgoingWebhook) => Promise<WebhookAttempt>;
+    tickMs?: number;
+    onError?: (err: unknown) => void;
+    now?: () => Date;
+  }): { dispatcher: WebhookDispatcher; close: () => Promise<void> } {
+    const platform = openPlatformDb(config.dbPath);
+    const made = new WebhookDispatcher({
+      storageRoot: config.storageRoot,
+      platform,
+      send: options.send,
+      tickMs: options.tickMs ?? 0,
+      now: options.now ?? (() => NOW),
+      ...(options.onError ? { onError: options.onError } : {}),
+    });
+    return {
+      dispatcher: made,
+      close: async () => {
+        await made.stop();
+        platform.close();
+      },
+    };
+  }
+
+  /** An endpoint on alice's roster with one ping queued; returns the endpoint's id. */
+  function endpointWithPing(): number {
+    const roster = openVendorFile(rosterPath());
+    try {
+      const { id } = addWebhookEndpoint(roster, { url: URL1, actor: SETUP, now: NOW });
+      expect(enqueueWebhookPing(roster, id, NOW)).toBe(true);
+      return id;
+    } finally {
+      roster.close();
+    }
+  }
+
+  const countRows = (status: string): number => {
+    const roster = openVendorFile(rosterPath());
+    try {
+      return (
+        roster
+          .prepare('SELECT COUNT(*) AS n FROM webhook_delivery WHERE status = ?')
+          .get(status) as { n: number }
+      ).n;
+    } finally {
+      roster.close();
+    }
+  };
+
+  it('lets an endpoint be removed while its delivery is in flight', async () => {
+    await app.close(); // the app's own dispatcher stays out of this
+    app = await open(0);
+    const id = endpointWithPing();
+    let release!: () => void;
+    const hold = new Promise<void>((r) => (release = r));
+    const out: OutgoingWebhook[] = [];
+    const { dispatcher: d, close } = dispatcher({
+      send: async (delivery) => {
+        out.push(delivery);
+        await hold;
+        return { ok: true, httpStatus: 200, error: null };
+      },
+    });
+    try {
+      d.nudge(tenantOf(config, alice).id);
+      const pass = d.runOnce();
+      await vi.waitFor(() => expect(out).toHaveLength(1));
+      const roster = openVendorFile(rosterPath());
+      expect(deleteWebhookEndpoint(roster, { id, actor: SETUP })).toBe(true);
+      roster.close();
+      release();
+      // The answer has no row left to settle: the pass ends quietly rather than throwing.
+      await expect(pass).resolves.toBe(0);
+    } finally {
+      await close();
+    }
+  });
+
+  it('records the answer to a request that was out when the app began to stop', async () => {
+    await app.close();
+    app = await open(0);
+    endpointWithPing();
+    let release!: () => void;
+    const hold = new Promise<void>((r) => (release = r));
+    const out: OutgoingWebhook[] = [];
+    const { dispatcher: d, close } = dispatcher({
+      send: async (delivery) => {
+        out.push(delivery);
+        await hold;
+        return { ok: true, httpStatus: 200, error: null };
+      },
+    });
+    d.nudge(tenantOf(config, alice).id);
+    const pass = d.runOnce();
+    await vi.waitFor(() => expect(out).toHaveLength(1));
+    const stopping = close();
+    release();
+    await stopping;
+    await expect(pass).resolves.toBe(1);
+    // Delivered, so the next start does not send it again.
+    expect(countRows('delivered')).toBe(1);
+    expect(countRows('pending')).toBe(0);
+  });
+
+  it('reports a pass the timer started that failed, instead of leaving it unhandled', async () => {
+    await app.close();
+    app = await open(0);
+    endpointWithPing();
+    const errors: unknown[] = [];
+    const { dispatcher: d, close } = dispatcher({
+      send: async () => {
+        throw new Error('the sender broke');
+      },
+      tickMs: 10,
+      onError: (err) => errors.push(err),
+    });
+    try {
+      d.start();
+      await vi.waitFor(() => expect(errors.length).toBeGreaterThan(0), {
+        timeout: 4000,
+        interval: 10,
+      });
+      expect((errors[0] as Error).message).toBe('the sender broke');
+    } finally {
+      await close();
+    }
+  });
+
+  it('prunes settled deliveries of a roster with nothing pending', async () => {
+    await app.close();
+    app = await open(0);
+    endpointWithPing();
+    let clock = NOW;
+    const { dispatcher: d, close } = dispatcher({
+      send: async () => ({ ok: true, httpStatus: 200, error: null }),
+      now: () => clock,
+    });
+    try {
+      d.nudge(tenantOf(config, alice).id);
+      expect(await d.runOnce()).toBe(1);
+      expect(countRows('delivered')).toBe(1);
+      // Nothing is pending now, so the roster has dropped out of the dispatcher's work.
+      clock = new Date(NOW.getTime() + 15 * DAY);
+      await d.runOnce();
+      expect(countRows('delivered')).toBe(0);
+    } finally {
+      await close();
+    }
   });
 });

@@ -263,6 +263,37 @@ describe('portal webhooks (issue #425)', () => {
     await expect(pass).resolves.toBe(0);
   });
 
+  it('records the answer to a request that was out when the app began to stop', async () => {
+    const token = await admin();
+    const { webhook } = (
+      await register(token, 'https://hooks.example.com/in')
+    ).json() as {
+      webhook: { id: number };
+    };
+    let release!: () => void;
+    hold = new Promise((r) => (release = r));
+    await app.inject({
+      method: 'POST',
+      url: `/api/admin/webhooks/${webhook.id}/ping`,
+      headers: auth(token),
+    });
+    const pass = app.portalWebhooks.runOnce();
+    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    const stopping = app.portalWebhooks.stop();
+    release();
+    await stopping;
+    await expect(pass).resolves.toBe(1);
+    const list = (
+      await app.inject({
+        method: 'GET',
+        url: '/api/admin/webhooks',
+        headers: auth(token),
+      })
+    ).json() as { webhooks: Array<{ delivered: number; pending: number }> };
+    // Delivered, so the next start does not send it again.
+    expect(list.webhooks[0]).toMatchObject({ delivered: 1, pending: 0 });
+  });
+
   it('prunes settled deliveries even when nothing is pending', async () => {
     const token = await admin();
     const { webhook } = (

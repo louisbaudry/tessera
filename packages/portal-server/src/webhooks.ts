@@ -99,8 +99,11 @@ export class PortalWebhookDispatcher {
         if (nextPortalWebhookDue(db) === null) continue;
         const due = duePortalWebhooks(db, now, BATCH);
         for (const delivery of due) {
+          // Closing: the request in hand is settled below, but no new one starts. `stop` waits
+          // for this pass and the app closes its database after, so the answer is recorded and
+          // the delivery is not sent again on the next start.
+          if (this.stopped) break;
           const attempt = await this.options.send(delivery, now);
-          if (this.stopped) break; // the app is closing its database
           try {
             settlePortalWebhook(db, delivery.id, attempt, this.now());
             tried += 1;
