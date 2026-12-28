@@ -4966,7 +4966,7 @@ the first in any file this product writes (`sqlite_sequence` appears beside the 
   signature checked with the secret the admin saw, a retry left waiting, removal), the gateway's credential walk
   over the new routes, and the Webhooks tab in Chromium against a portal with a fake resolver (refusal shown, secret
   shown once, a test delivered by the real dispatcher, removal). Not verified: delivery to a real receiver from a
-  deployment. Not built: ports other than 443 (filed as its own card), a per-event filter, a manual redelivery and a
+  deployment. Not built: ports other than 443 (filed as #457), a per-event filter, a manual redelivery and a
   list of failed deliveries, each the CAT server's design when wanted.
 
 ### Epic 14 — Tenancy (spec'd 2026-10-23, not started)

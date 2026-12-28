@@ -674,7 +674,7 @@ Epic 9 (`planning/vendor-spec.md`): `vendor-core` is the headless domain
   delivery is queued in `insertOrderEvent` (every creation and transition) and in the pricing's transaction,
   and its body is ids and statuses only (`serializePortalWebhookBody`). There is one sender for both servers,
   `@cat-tool/webhook-http`, and one outbox bookkeeping, `db/src/webhook-outbox.ts`: a third outbox uses both,
-  never a copy. Port 443 only (another port is its own card); admin only, under `/api/admin/webhooks`.
+  never a copy. Port 443 only (another port is issue #457); admin only, under `/api/admin/webhooks`.
 - **A deadline notice is a row, fired once, never held in memory** (backlog #126,
   `db/src/vendor/deadlines.ts`, vendor-spec.md's #155 note): `assignment_notice` is unique per
   (assignment, kind) and is written in the transaction that queues its webhook, so a restart

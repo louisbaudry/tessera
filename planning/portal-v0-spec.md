@@ -481,7 +481,7 @@ are the model, and the portal shares their rules rather than copying them.
   Webhooks section.
 - **A dispatcher per portal app** sends what is due on a timer and when a write queues something; it
   stops when the app closes. A failed attempt is retried on the CAT server's schedule, then `failed`.
-- **Not built:** ports other than 443, a per-event filter, a manual redelivery of a failed row, and a list
+- **Not built:** ports other than 443 (issue #457), a per-event filter, a manual redelivery of a failed row, and a list
   of failed deliveries. Each is the CAT server's design when it is wanted.
 
 ## 6. Data model (`packages/db/src/portal/schema.ts`, new `.sqlite` file,
