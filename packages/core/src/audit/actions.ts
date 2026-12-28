@@ -90,6 +90,9 @@ export const PORTAL_AUDIT_ACTIONS = [
   'auth.contact_login_failed',
   'order.due_set',
   'admin.password_reset',
+  // A portal webhook endpoint registered or removed (issue #425); the detail is the host alone.
+  'webhook.created',
+  'webhook.deleted',
 ] as const;
 
 /**

@@ -450,6 +450,40 @@ is not emailed". It is one boolean taken from the service, never from the SMTP
 settings, none of which goes to the browser. `true` means the notice is handed
 to the SMTP server, not that it arrived: a send failure is still only logged.
 
+## 5a. Webhooks for order events (issue #425, 2026-12-28)
+
+Louis chose (2026-12-28) to build the portal's half of issue #425 in TypeScript, with port 443 only: the
+other half, ports other than 443, waits for a receiver that needs one, because each port allowed widens
+what the sender can be pointed at. The CAT server's webhooks (`vendor-spec.md`, the #125 and #206 notes)
+are the model, and the portal shares their rules rather than copying them.
+
+- **The outbox is in the tenant's portal file** (`webhook_endpoint`, `webhook_delivery`, portal v16,
+  `db/portal/webhooks.ts`). The CAT server never reads a portal file, so the roster's outbox cannot carry
+  these events, and a tenant's endpoints are its own by construction (the gateway gives each tenant its
+  own app and file, §9a): no table gains a tenant column.
+- **A delivery is written in the transaction of the event it reports.** An order's creation and each
+  transition go through `insertOrderEvent`, which queues `order.<status>`; a pricing queues
+  `order.priced` in the transaction that logs `order.priced`. A committed event is sent at least once and a
+  rolled-back one never is. A queue at `MAX_PENDING_WEBHOOKS` for an endpoint takes the row as `failed`.
+- **The body is ids and states only** (`portal-core/src/webhook.ts`, `serializePortalWebhookBody`): the
+  delivery's id, the event, when it happened, the order's id, and the statuses it left and entered.
+  Never a client's name or address, a price, a word count, a file or a note. A receiver that wants more
+  reads it from the portal with its own credentials.
+- **One sender for both servers** (`@cat-tool/webhook-http`, moved out of `server/src/webhook-send.ts`):
+  the URL's shape and every address its name resolves to are checked at registration and again on every
+  attempt, the connection goes to the address that was checked, no redirect is followed, TLS is verified
+  and at most a few KiB of the answer is read. The signature, the URL and address rules and the retry
+  schedule stay in `@cat-tool/vendor-core/webhook`, which the portal now imports for that subpath alone.
+  The headers are the CAT server's (`X-Tessera-Signature` and the rest), so one receiver verifies both.
+- **Admin only.** `/api/admin/webhooks` lists, registers, removes and pings endpoints; the secret is in the
+  registration's answer and no other, and the list shows the host, never the path or query. Registering
+  and removing are logged (`webhook.created`, `webhook.deleted`, the host as detail). The admin page has a
+  Webhooks section.
+- **A dispatcher per portal app** sends what is due on a timer and when a write queues something; it
+  stops when the app closes. A failed attempt is retried on the CAT server's schedule, then `failed`.
+- **Not built:** ports other than 443, a per-event filter, a manual redelivery of a failed row, and a list
+  of failed deliveries. Each is the CAT server's design when it is wanted.
+
 ## 6. Data model (`packages/db/src/portal/schema.ts`, new `.sqlite` file,
    `PORTAL_APPLICATION_ID`, through the shared migration runner)
 

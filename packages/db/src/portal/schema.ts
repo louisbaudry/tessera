@@ -7,7 +7,12 @@
  */
 
 import type { PortalAuditAction } from '@cat-tool/core';
-import type { ClientResourceKind, OrderStatus } from '@cat-tool/portal-core';
+import type {
+  ClientResourceKind,
+  OrderStatus,
+  PortalWebhookEvent,
+} from '@cat-tool/portal-core';
+import type { WebhookDeliveryStatus } from '@cat-tool/vendor-core/webhook';
 
 import { appendAuditEvent, auditEventDdl } from '../audit/events.js';
 import { rebuildTable, sqlList, type Migration } from '../migrate.js';
@@ -565,6 +570,72 @@ const v15: Migration = {
   },
 };
 
+const V16_AUDIT_ACTIONS = [
+  ...V14_AUDIT_ACTIONS,
+  'webhook.created',
+  'webhook.deleted',
+] as const satisfies readonly PortalAuditAction[];
+
+/** The events a delivery can be, frozen as of v16 (`PORTAL_WEBHOOK_EVENTS`, issue #425). */
+const V16_WEBHOOK_EVENTS = [
+  'ping',
+  'order.priced',
+  'order.submitted',
+  'order.approved',
+  'order.in_progress',
+  'order.delivered',
+  'order.cancelled',
+] as const satisfies readonly PortalWebhookEvent[];
+
+const V16_WEBHOOK_DELIVERY_STATUSES = [
+  'pending',
+  'delivered',
+  'failed',
+] as const satisfies readonly WebhookDeliveryStatus[];
+
+/**
+ * v16 — webhooks for order events (issue #425, `planning/portal-v0-spec.md` §5a): the endpoints
+ * the admin registered and the outbox of deliveries, in this tenant's own file, shaped as the
+ * roster's are (`vendor-spec.md`, the #125 note). The secret is kept, not hashed, because signing
+ * needs it; the host is stored apart because it is all the list and the log show. A delivery's body
+ * is the exact bytes sent, written in the transaction of the event it reports.
+ */
+const v16: Migration = {
+  version: 16,
+  description:
+    'webhook_endpoint, webhook_delivery and the webhook audit actions (issue #425)',
+  up: (db) => {
+    db.exec(`
+      CREATE TABLE webhook_endpoint (
+        id         INTEGER PRIMARY KEY,
+        url        TEXT    NOT NULL,
+        host       TEXT    NOT NULL,
+        secret     TEXT    NOT NULL,
+        created_at TEXT    NOT NULL
+      );
+
+      CREATE TABLE webhook_delivery (
+        id              TEXT    PRIMARY KEY,
+        endpoint_id     INTEGER NOT NULL REFERENCES webhook_endpoint(id),
+        event_type      TEXT    NOT NULL CHECK (event_type IN (${sqlList(V16_WEBHOOK_EVENTS)})),
+        body            TEXT    NOT NULL,
+        status          TEXT    NOT NULL CHECK (status IN (${sqlList(V16_WEBHOOK_DELIVERY_STATUSES)})),
+        attempts        INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+        next_attempt_at TEXT    NOT NULL,
+        last_status     INTEGER,
+        last_error      TEXT,
+        created_at      TEXT    NOT NULL,
+        settled_at      TEXT
+      );
+      CREATE INDEX webhook_delivery_due
+        ON webhook_delivery(next_attempt_at) WHERE status = 'pending';
+      CREATE INDEX webhook_delivery_endpoint
+        ON webhook_delivery(endpoint_id, status);
+    `);
+    rebuildTable(db, 'audit_event', auditEventDdl(V16_AUDIT_ACTIONS));
+  },
+};
+
 export const PORTAL_MIGRATIONS: readonly Migration[] = [
   v1,
   v2,
@@ -581,4 +652,5 @@ export const PORTAL_MIGRATIONS: readonly Migration[] = [
   v13,
   v14,
   v15,
+  v16,
 ];

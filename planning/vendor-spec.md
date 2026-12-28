@@ -1153,9 +1153,10 @@ rules below are the design, not the detail.
   `@cat-tool/vendor-core/webhook`, **a subpath and not the package index**: they use `node:crypto`
   and `node:net`, which the SPA, a runtime importer of `vendor-core`, must never bundle (a lint rule
   keeps it out of `web`). The outbox is `db/vendor/webhooks.ts`; the request is
-  `server/src/webhook-send.ts`, the one place the server calls a URL a person typed.
-- **Not built here:** the portal's order events, a per-event filter, a manual redelivery of a failed
-  row, and an allow-list of extra ports. The filter and the redelivery came with issue #206 (its note
+  `server/src/webhook-send.ts`, the one place the server calls a URL a person typed (since issue #425 the
+  package `@cat-tool/webhook-http`, which the portal shares).
+- **Not built here:** the portal's order events (built later, issue #425, `portal-v0-spec.md` §5a), a
+  per-event filter, a manual redelivery of a failed row, and an allow-list of extra ports. The filter and the redelivery came with issue #206 (its note
   below).
 
 **Implementation note (#155 slice: the deadline clock), written before the code (2026-10-10).**

@@ -45,7 +45,7 @@ import {
   vetHost,
   type Resolver,
   type WebhookSender,
-} from './webhook-send.js';
+} from '@cat-tool/webhook-http';
 
 type Platform = ReturnType<typeof openPlatformDb>;
 

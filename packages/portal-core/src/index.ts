@@ -16,3 +16,4 @@ export { attachmentDisposition } from '@cat-tool/core';
 // the same one definition.
 export type { AuditActor } from '@cat-tool/core';
 export * from './resources.js';
+export * from './webhook.js';
