@@ -23,7 +23,10 @@ let dir: string;
 let app: FastifyInstance;
 let sent: OutgoingWebhook[];
 let answer: WebhookAttempt;
-const NOW = new Date('2026-12-28T10:00:00.000Z');
+// The dispatcher's clock, a minute ahead of the real one: an order's move queues its delivery at the
+// real time, so a fixed date became a clock behind every row (nothing due) once that date had
+// passed, which is how these tests went red on the day they were written.
+const NOW = new Date(Math.floor(Date.now() / 1000) * 1000 + 60_000);
 let clock: Date;
 /** Set by a test to hold the receiver's answer until it says so. */
 let hold: Promise<void> | null;
