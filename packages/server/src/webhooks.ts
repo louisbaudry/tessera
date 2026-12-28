@@ -243,11 +243,13 @@ export class WebhookDispatcher {
       const due = dueWebhooks(roster, now, BATCH);
       let tried = 0;
       for (const delivery of due) {
+        // Closing: the request in hand is settled below, but no new one starts.
+        if (this.stopped) break;
         // The roster stays open across the request: it is one tenant's file, no
         // other writer holds it for long, and the settle must land in the same
-        // file the delivery came from.
+        // file the delivery came from. `stop` waits for this pass, so an answer
+        // that arrives while the app closes is still recorded, never sent twice.
         const attempt = await this.options.send(delivery, now);
-        if (this.stopped) break; // the app is closing
         try {
           settleWebhook(roster, delivery.id, attempt, this.now());
           tried += 1;

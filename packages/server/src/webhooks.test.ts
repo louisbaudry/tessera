@@ -972,6 +972,32 @@ describe('the dispatcher on its own (issue #459)', () => {
     }
   });
 
+  it('records the answer to a request that was out when the app began to stop', async () => {
+    await app.close();
+    app = await open(0);
+    endpointWithPing();
+    let release!: () => void;
+    const hold = new Promise<void>((r) => (release = r));
+    const out: OutgoingWebhook[] = [];
+    const { dispatcher: d, close } = dispatcher({
+      send: async (delivery) => {
+        out.push(delivery);
+        await hold;
+        return { ok: true, httpStatus: 200, error: null };
+      },
+    });
+    d.nudge(tenantOf(config, alice).id);
+    const pass = d.runOnce();
+    await vi.waitFor(() => expect(out).toHaveLength(1));
+    const stopping = close();
+    release();
+    await stopping;
+    await expect(pass).resolves.toBe(1);
+    // Delivered, so the next start does not send it again.
+    expect(countRows('delivered')).toBe(1);
+    expect(countRows('pending')).toBe(0);
+  });
+
   it('reports a pass the timer started that failed, instead of leaving it unhandled', async () => {
     await app.close();
     app = await open(0);

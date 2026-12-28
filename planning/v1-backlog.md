@@ -4980,11 +4980,16 @@ the first in any file this product writes (`sqlite_sequence` appears beside the 
   tenant with none drops out of the drained set, so a quiet roster kept its settled rows forever. Unlike the
   portal's one file, a roster is not opened while it has no work, so pruning moved out of the per-tenant pass into
   a sweep of every roster once a day (the first pass after start, then daily), which the 14- and 30-day retention
-  makes plenty. What it taught: a fix found in one copy of a design is a question to ask of the other copy the
-  same day, which is why it was filed rather than left as a note in the portal's record. Verified: three tests
+  makes plenty. The review then caught a fault both dispatchers shared, from #425's own fix: the check for a
+  closing app sat between a request's answer and its settle, so an answer that arrived while the app stopped was
+  dropped and the delivery sent again on the next start. `stop` already waits for the pass and the file closes
+  after it, so the check now comes before a send, never after; a test in each server, seen to fail first. What it
+  taught: a fix found in one copy of a design is a question to ask of the other copy the same day, which is why it
+  was filed rather than left as a note in the portal's record, and the copy that was fixed first is not thereby
+  right. Verified: four tests
   against the dispatcher alone, each seen to fail first (a held send with the endpoint removed resolves the pass, a
-  throwing sender reaches `onError` from the timer, and a roster with nothing pending loses its delivered row 15
-  days on); the whole webhook suite through `inject`. Not verified: a removal mid-send against a real receiver.
+  throwing sender reaches `onError` from the timer, a request out while the app stops is recorded as delivered,
+  and a roster with nothing pending loses its delivered row 15 days on); the whole webhook suite through `inject`. Not verified: a removal mid-send against a real receiver.
 
 ### Epic 14 — Tenancy (spec'd 2026-10-23, not started)
 
