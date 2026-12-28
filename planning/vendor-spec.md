@@ -1139,7 +1139,10 @@ rules below are the design, not the detail.
   boot it looks for owners with due rows (one pass over the accounts that have a roster), then a
   timer drains the owners that have work, and a route that moves an assignment nudges its owner
   at once. The HTTP sender is injected, so tests prove the queue, the signature and the address
-  rules without a network.
+  rules without a network. Every roster is pruned once a day whether or not it has work, since a
+  roster with nothing pending drops out of the drained set; a delivery whose endpoint was removed
+  while it was out is taken as cancelled; and a pass the timer or a nudge started reports a failure
+  to the log rather than leaving it unhandled (issue #459, the portal's dispatcher's fixes from #425).
 - **Audit.** Creating and deleting an endpoint are `audit_event`s with the session as actor
   (`webhook.created`, `webhook.deleted`, a widened CHECK through `rebuildTable`); the URL goes in
   the event's detail only as its host, never the path or query, which may hold a token. A delivery
