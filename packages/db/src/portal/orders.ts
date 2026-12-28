@@ -32,6 +32,7 @@ import type Database from 'better-sqlite3';
 
 import { appendAuditEvent } from '../audit/events.js';
 import { listSourceFiles } from './files.js';
+import { enqueueOrderTransition, enqueuePortalWebhook } from './webhooks.js';
 
 export interface TranslationOrder {
   readonly id: number;
@@ -157,6 +158,14 @@ function insertOrderEvent(
     ...event,
     actor: formatActor(event.actor.actor),
     actorLabel: event.actor.label,
+  });
+  // The webhook delivery is written beside the event it reports, in its transaction (issue #425,
+  // portal-v0-spec.md §5a): every creation and transition passes here and nowhere else.
+  enqueueOrderTransition(db, {
+    orderId: event.orderId,
+    from: event.fromStatus,
+    to: event.toStatus,
+    at: event.createdAt,
   });
 }
 
@@ -470,6 +479,13 @@ export function setWordCountAndPrice(
           ? { rush_percent: rushPercent }
           : {}),
       },
+    });
+    enqueuePortalWebhook(db, {
+      type: 'order.priced',
+      at: now,
+      orderId,
+      from: null,
+      to: current.status,
     });
     return getOrder(db, orderId)!;
   })();

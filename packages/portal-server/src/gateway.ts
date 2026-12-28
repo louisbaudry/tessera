@@ -36,6 +36,8 @@ export interface GatewayOptions {
   readonly logger?: boolean;
   /** See `BuildAppOptions.sso`: tests pass a provider that never leaves the process. */
   readonly sso?: BuildAppOptions['sso'];
+  /** See `BuildAppOptions.webhooks`: tests pass a sender that never leaves the process. */
+  readonly webhooks?: BuildAppOptions['webhooks'];
   /** See `BuildAppOptions.onRoute`. */
   readonly onRoute?: (route: { readonly method: string; readonly url: string }) => void;
 }
@@ -70,6 +72,7 @@ export async function buildGateway(options: GatewayOptions): Promise<PortalGatew
       ...(options.logger === undefined ? {} : { logger: options.logger }),
       ...(options.onRoute ? { onRoute: options.onRoute } : {}),
       ...(options.sso ? { sso: options.sso } : {}),
+      ...(options.webhooks ? { webhooks: options.webhooks } : {}),
     });
     await app.ready();
     apps.set(tenant.host, app);

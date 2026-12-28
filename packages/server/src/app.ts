@@ -189,7 +189,7 @@ import { openOrCreateRoster, openRoster } from './roster.js';
 import { registerQaModeRoutes } from './qa-mode.js';
 import { registerReplaceRoutes } from './replace.js';
 import { registerSuggestionRoutes } from './suggestions.js';
-import type { Resolver, WebhookSender } from './webhook-send.js';
+import type { Resolver, WebhookSender } from '@cat-tool/webhook-http';
 import {
   defaultWebhookSender,
   registerWebhookRoutes,

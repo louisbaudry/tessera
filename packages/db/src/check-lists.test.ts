@@ -32,7 +32,11 @@ import {
   PORTAL_SSO_PURPOSES,
   VENDOR_AUDIT_ACTIONS,
 } from '@cat-tool/core';
-import { CLIENT_RESOURCE_KINDS, ORDER_STATUSES } from '@cat-tool/portal-core';
+import {
+  CLIENT_RESOURCE_KINDS,
+  ORDER_STATUSES,
+  PORTAL_WEBHOOK_EVENTS,
+} from '@cat-tool/portal-core';
 import {
   ASSIGNMENT_CHANNELS,
   ASSIGNMENT_STATUSES,
@@ -101,6 +105,8 @@ const DATABASES: Readonly<Record<string, Case>> = {
       'sso_attempt.provider': SSO_PROVIDERS,
       'sso_attempt.purpose': PORTAL_SSO_PURPOSES,
       'audit_event.action': PORTAL_AUDIT_ACTIONS,
+      'webhook_delivery.event_type': PORTAL_WEBHOOK_EVENTS,
+      'webhook_delivery.status': WEBHOOK_DELIVERY_STATUSES,
     },
   },
   platform: {

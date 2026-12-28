@@ -1,7 +1,9 @@
 /**
  * Making the request for one webhook delivery (`planning/vendor-spec.md`, its
- * #125 note). This is the only place the server calls a URL a person typed, so
- * it is deliberately narrow: the name is resolved here, **every** address it
+ * #125 note; `planning/portal-v0-spec.md` §5a). This is the only place either
+ * server calls a URL a person typed: the CAT server for the roster's events and
+ * the portal for its order events share it, so the checks are written once. It
+ * is deliberately narrow: the name is resolved here, **every** address it
  * resolves to must be public, and the connection is made to the address that
  * was checked, so what was vetted is what is dialled (a name that resolves
  * differently a moment later cannot redirect the call). Redirects are never
@@ -11,14 +13,28 @@
 import { lookup as dnsLookup } from 'node:dns/promises';
 import { request as httpsRequest } from 'node:https';
 
-import type { DueWebhook, WebhookAttempt } from '@cat-tool/db';
 import {
   isPublicAddress,
   signWebhook,
   validateWebhookUrl,
   WEBHOOK_MAX_RESPONSE_BYTES,
   WEBHOOK_TIMEOUT_MS,
+  type WebhookAttempt,
 } from '@cat-tool/vendor-core/webhook';
+
+export type { WebhookAttempt };
+
+/**
+ * What the sender needs of a queued delivery, whichever outbox it came from: the URL registered,
+ * the endpoint's secret, the event's name for the header, and the exact body bytes to sign and send
+ * (which carry the delivery's id).
+ */
+export interface OutgoingWebhook {
+  readonly url: string;
+  readonly secret: string;
+  readonly eventType: string;
+  readonly body: string;
+}
 
 /** Every address a host name resolves to, or throws when it does not resolve. */
 export type Resolver = (host: string) => Promise<readonly string[]>;
@@ -27,7 +43,10 @@ export const resolveAddresses: Resolver = async (host) =>
   (await dnsLookup(host, { all: true, verbatim: true })).map((a) => a.address);
 
 /** Sends one delivery and says what came of it. Never throws. */
-export type WebhookSender = (delivery: DueWebhook, now?: Date) => Promise<WebhookAttempt>;
+export type WebhookSender = (
+  delivery: OutgoingWebhook,
+  now?: Date,
+) => Promise<WebhookAttempt>;
 
 export interface SenderDeps {
   readonly resolve?: Resolver;

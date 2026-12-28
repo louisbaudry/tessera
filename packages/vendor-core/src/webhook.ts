@@ -117,6 +117,19 @@ export function verifyWebhookSignature(
   return expected.length === given.length && timingSafeEqual(expected, given);
 }
 
+/**
+ * What one attempt to deliver came to: the CAT server's roster outbox and the portal's both record
+ * it (`settleWebhook`, `settlePortalWebhook`), and the one sender (`@cat-tool/webhook-http`) makes it.
+ */
+export interface WebhookAttempt {
+  /** True for a `2xx` answer. */
+  readonly ok: boolean;
+  /** The HTTP status, when the receiver answered. */
+  readonly httpStatus: number | null;
+  /** A short class (`timeout`, `refused`, `address`, `http`…): never a response body. */
+  readonly error: string | null;
+}
+
 /** Waits before attempts 2 to 6; a failed sixth attempt is final. */
 export const WEBHOOK_RETRY_DELAYS_MS = [
   60_000, 300_000, 1_800_000, 7_200_000, 43_200_000,

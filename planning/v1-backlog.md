@@ -4946,6 +4946,32 @@ the first in any file this product writes (`sqlite_sequence` appears beside the 
   `e2e/offer.spec.ts` read the offer table's first row and so assumed its vendor was the only one on the shared
   roster; it now finds its vendor's row by name.
 
+- **Issue #425 · ~~Webhooks for portal order events~~ · DONE — `portal-core/src/webhook.ts`, portal v16 and `db/src/portal/webhooks.ts`, `db/src/webhook-outbox.ts`, `packages/webhook-http` (the sender, moved from `server/src/webhook-send.ts`), `portal-server/src/webhooks.ts`, a Webhooks tab in `portal-server/src/public/admin.js`**
+  (2026-12-28; `portal-v0-spec.md` §5a, written before the code.) Louis lifted the card's "not before a pilot
+  asks" for the portal's events only, kept port 443 the only port, and chose TypeScript. Each tenant's portal file
+  holds its own endpoints and outbox, and every order event queues `order.<status>` (and a pricing
+  `order.priced`) in its own transaction: the queue is written in `insertOrderEvent`, the one writer of an order's
+  history, so no route can forget it. The body is the delivery id, the event, its time, the order id and the two
+  statuses, and nothing else. What it taught: the portal must not read the CAT server's files, so it cannot use the
+  roster's outbox, but nothing stopped it from using the same code. The sender became a package of its own
+  (`@cat-tool/webhook-http`, one place either server calls a URL a person typed), and the outbox bookkeeping
+  (queue with the pending ceiling, due, settle on the retry schedule, prune, the list's counts) became
+  `webhook-outbox.ts`, which the roster's repository now calls too, so a fix to either reaches both. The portal
+  signs with the same header and secret format, so one receiver verifies both. The dispatcher is per portal app,
+  started on ready and stopped before the database closes, and nudged after any write's response rather than on
+  each route. The review caught two dispatcher faults: an endpoint removed while its delivery was out left nothing
+  to settle and the pass threw, unhandled, from a timer (a removed row is now taken as cancelled, and a background
+  pass reports its failure to the log); and pruning ran only while something was pending, so a quiet portal kept
+  its settled rows (it now prunes every pass). Each has a test, seen to fail first. Verified: the body in node; the outbox (queued only with an endpoint, one row per endpoint, nothing
+  for a rolled-back transition, no client text, the attempts and pruning), seen to fail with the queue call
+  removed; the routes through `inject` with a fake sender and resolver (another port, an unresolvable name and a
+  private address refused, the secret once and never in the list, a client's link and no session refused, the
+  signature checked with the secret the admin saw, a retry left waiting, removal), the gateway's credential walk
+  over the new routes, and the Webhooks tab in Chromium against a portal with a fake resolver (refusal shown, secret
+  shown once, a test delivered by the real dispatcher, removal). Not verified: delivery to a real receiver from a
+  deployment. Not built: ports other than 443 (filed as #457), a per-event filter, a manual redelivery and a
+  list of failed deliveries, each the CAT server's design when wanted.
+
 ### Epic 14 — Tenancy (spec'd 2026-10-23, not started)
 
 Design in `planning/tenant-spec.md` (issue #290, decisions D1 to D11). Louis's

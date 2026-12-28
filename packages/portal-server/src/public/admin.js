@@ -17,6 +17,7 @@ async function api(path, options = {}) {
     const body = await res.json().catch(() => ({}));
     throw new Error(body.error || `request failed (${res.status})`);
   }
+  if (res.status === 204) return null;
   return res.json();
 }
 
@@ -667,7 +668,7 @@ function navHtml(active) {
   const tab = (id, label) =>
     `<button class="${active === id ? '' : 'secondary'}" data-nav="${id}">${label}</button>`;
   return `<div style="margin-bottom:1rem">
-    ${tab('orders', 'Orders')} ${tab('deadlines', 'Deadlines')} ${tab('clients', 'Clients')} ${tab('rates', 'Rates')}
+    ${tab('orders', 'Orders')} ${tab('deadlines', 'Deadlines')} ${tab('clients', 'Clients')} ${tab('rates', 'Rates')} ${tab('webhooks', 'Webhooks')}
     <button class="secondary" id="logout" style="float:right">Log out</button>
   </div>`;
 }
@@ -679,6 +680,7 @@ function wireNav() {
     deadlines: renderDeadlines,
     clients: renderClients,
     rates: renderRates,
+    webhooks: renderWebhooks,
   };
   app.querySelectorAll('[data-nav]').forEach((btn) => {
     btn.addEventListener('click', () => screens[btn.dataset.nav]());
@@ -1031,6 +1033,106 @@ async function renderContacts(client) {
     try {
       await postJson(base, { email: e.target.email.value });
       renderContacts(client);
+    } catch (err) {
+      errorEl.textContent = err.message;
+    }
+  });
+}
+
+/**
+ * Webhooks (issue #425, portal-v0-spec.md §5a): the endpoints this portal tells when an order is
+ * placed, priced or moves. The list shows a host and counts, never the secret, which is shown once,
+ * just after the endpoint is added (`made`).
+ */
+async function renderWebhooks(made) {
+  let webhooks;
+  try {
+    ({ webhooks } = await api('/api/admin/webhooks'));
+  } catch (err) {
+    app.innerHTML = `<p class="error" role="alert">${escapeHtml(err.message)}</p>`;
+    return;
+  }
+  app.innerHTML = `
+    ${navHtml('webhooks')}
+    <h2>Webhooks</h2>
+    <p class="muted">Each endpoint is sent a signed POST when an order is placed, priced or changes
+      status. The body holds the order's number and its statuses, never a client, a price, a file or
+      a note. Only https on the default port is accepted.</p>
+    ${
+      made
+        ? `<div class="card">
+        Endpoint added for <strong>${escapeHtml(made.webhook.host)}</strong>. Its signing secret is
+        shown this once; keep it where the receiver can check the <code>X-Tessera-Signature</code> header.
+        <label>Signing secret<input readonly id="new-secret" value="${escapeHtml(made.secret)}" style="width:100%; margin-top:0.5rem" /></label>
+      </div>`
+        : ''
+    }
+    <table>
+      <tr><th>Host</th><th>Added</th><th>Pending</th><th>Delivered</th><th>Failed</th><th>Last answer</th><th></th></tr>
+      ${
+        webhooks
+          .map(
+            (w) => `<tr>
+          <td>${escapeHtml(w.host)}</td>
+          <td>${escapeHtml(w.createdAt.slice(0, 10))}</td>
+          <td>${escapeHtml(w.pending)}</td>
+          <td>${escapeHtml(w.delivered)}</td>
+          <td>${escapeHtml(w.failed)}</td>
+          <td>${escapeHtml(w.lastStatus ?? '—')}</td>
+          <td><button class="secondary" data-ping="${w.id}">Send a test</button>
+            <button class="secondary" data-remove="${w.id}" data-host="${escapeHtml(w.host)}">Remove</button></td>
+        </tr>`,
+          )
+          .join('') || '<tr><td colspan="7" class="muted">No endpoints yet.</td></tr>'
+      }
+    </table>
+    <p class="error" role="alert" id="webhook-list-error"></p>
+
+    <h3>Add an endpoint</h3>
+    <form id="new-webhook" class="card" style="max-width:36rem">
+      <label>URL<input type="url" name="url" required maxlength="2048" placeholder="https://" /></label>
+      <button type="submit">Add endpoint</button>
+      <p class="error" role="alert" id="webhook-error"></p>
+    </form>
+  `;
+  wireNav();
+  const secret = app.querySelector('#new-secret');
+  if (secret) secret.addEventListener('focus', () => secret.select());
+  const listError = app.querySelector('#webhook-list-error');
+  app.querySelectorAll('[data-ping]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      listError.textContent = '';
+      try {
+        await postJson(
+          `/api/admin/webhooks/${encodeURIComponent(btn.dataset.ping)}/ping`,
+          {},
+        );
+        btn.textContent = 'Test queued';
+      } catch (err) {
+        listError.textContent = err.message;
+      }
+    });
+  });
+  app.querySelectorAll('[data-remove]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      if (!window.confirm(`Remove the endpoint for ${btn.dataset.host}?`)) return;
+      listError.textContent = '';
+      try {
+        await api(`/api/admin/webhooks/${encodeURIComponent(btn.dataset.remove)}`, {
+          method: 'DELETE',
+        });
+        renderWebhooks();
+      } catch (err) {
+        listError.textContent = err.message;
+      }
+    });
+  });
+  app.querySelector('#new-webhook').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const errorEl = app.querySelector('#webhook-error');
+    errorEl.textContent = '';
+    try {
+      renderWebhooks(await postJson('/api/admin/webhooks', { url: e.target.url.value }));
     } catch (err) {
       errorEl.textContent = err.message;
     }

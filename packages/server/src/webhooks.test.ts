@@ -32,7 +32,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildApp } from './app.js';
 import type { ServerConfig } from './config.js';
 import { tenantOf } from './tenant.fixture.js';
-import { createWebhookSender, vetHost } from './webhook-send.js';
+import {
+  createWebhookSender,
+  vetHost,
+  type OutgoingWebhook,
+} from '@cat-tool/webhook-http';
 
 const FIXTURE = join(
   dirname(fileURLToPath(import.meta.url)),
@@ -49,13 +53,13 @@ let alice: Account; // an owner
 let bob: Account; // a vendor on alice's roster
 let erin: Account; // another owner
 
-const sent: Array<{ delivery: DueWebhook; at: Date | undefined }> = [];
-let answer: (d: DueWebhook) => WebhookAttempt = () => ({
+const sent: Array<{ delivery: OutgoingWebhook; at: Date | undefined }> = [];
+let answer: (d: OutgoingWebhook) => WebhookAttempt = () => ({
   ok: true,
   httpStatus: 200,
   error: null,
 });
-const send = async (delivery: DueWebhook, at?: Date): Promise<WebhookAttempt> => {
+const send = async (delivery: OutgoingWebhook, at?: Date): Promise<WebhookAttempt> => {
   sent.push({ delivery, at });
   return answer(delivery);
 };
@@ -493,7 +497,7 @@ describe('sending a failed delivery again (issue #206)', () => {
       headers: as(token),
     });
     await settled(1);
-    const delivery = sent[0]!.delivery.id;
+    const delivery = (JSON.parse(sent[0]!.delivery.body) as { id: string }).id;
     // The rest of the schedule, spent at once: the dispatcher's clock never reaches it.
     const roster = openVendorFile(
       join(config.storageRoot, alice.storageRoot, 'vendors.ctv'),
@@ -547,7 +551,7 @@ describe('sending a failed delivery again (issue #206)', () => {
     expect(res.statusCode, res.body).toBe(200);
     expect(res.json()).toEqual({ requeued: 1, left: 0 });
     await settled(2);
-    expect(sent[1]!.delivery.id).toBe(delivery);
+    expect((JSON.parse(sent[1]!.delivery.body) as { id: string }).id).toBe(delivery);
     await vi.waitFor(async () =>
       expect((await list(a))[0]).toMatchObject({ delivered: 1, failed: 0, pending: 0 }),
     );

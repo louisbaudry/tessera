@@ -110,7 +110,13 @@ import Fastify, {
 } from 'fastify';
 
 import type { TenantPortalConfig } from './tenants.js';
+import {
+  createWebhookSender,
+  type Resolver,
+  type WebhookSender,
+} from '@cat-tool/webhook-http';
 import { SmtpNotificationService } from './notification/smtp.js';
+import { PortalWebhookDispatcher, registerPortalWebhookRoutes } from './webhooks.js';
 import { createSsoHttp, type SsoHttp } from '@cat-tool/sso-http';
 
 import { registerContactSsoRoutes } from './contact-sso.js';
@@ -133,6 +139,10 @@ declare module 'fastify' {
   interface FastifyRequest {
     /** Set by the admin gate for every authenticated `/api/admin/` request; null otherwise. */
     admin: AdminUser | null;
+  }
+  interface FastifyInstance {
+    /** This portal's webhook dispatcher (issue #425); tests drive it with `runOnce`. */
+    portalWebhooks: PortalWebhookDispatcher;
   }
 }
 
@@ -186,6 +196,18 @@ export interface BuildAppOptions {
   readonly onRoute?: (route: { readonly method: string; readonly url: string }) => void;
   /** A contact's sign-in (issue #342): tests pass a provider that never leaves the process. */
   readonly sso?: { readonly http?: SsoHttp; readonly now?: () => Date };
+  /**
+   * Webhooks for order events (issue #425). A deployment passes nothing and gets the real sender
+   * and a 15-second timer; tests pass a fake sender and resolver and `tickMs: 0`, then drive the
+   * dispatcher through `app.portalWebhooks`.
+   */
+  readonly webhooks?: {
+    readonly send?: WebhookSender;
+    readonly resolve?: Resolver;
+    readonly isPublic?: (address: string) => boolean;
+    readonly tickMs?: number;
+    readonly now?: () => Date;
+  };
 }
 
 function serializeOrder(order: TranslationOrder) {
@@ -326,7 +348,27 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     prefix: '/',
   });
 
-  app.addHook('onClose', () => {
+  const dispatcher = new PortalWebhookDispatcher({
+    db,
+    send: options.webhooks?.send ?? createWebhookSender(),
+    ...(options.webhooks?.now ? { now: options.webhooks.now } : {}),
+    ...(options.webhooks?.tickMs === undefined
+      ? {}
+      : { tickMs: options.webhooks.tickMs }),
+    onError: (err) => app.log.error({ err }, 'a webhook pass failed'),
+  });
+  app.decorate('portalWebhooks', dispatcher);
+  // A write may have queued a delivery in its transaction (issue #425): look soon rather than at
+  // the next tick. Only after the response, so the request never waits on a receiver.
+  app.addHook('onResponse', async (req) => {
+    if (req.method !== 'GET' && req.method !== 'HEAD') dispatcher.nudge();
+  });
+  app.addHook('onReady', async () => {
+    dispatcher.start();
+  });
+  app.addHook('onClose', async () => {
+    // The pass in flight settles in this database, so it ends before the file closes.
+    await dispatcher.stop();
     db.close();
   });
 
@@ -1181,6 +1223,15 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
 
   // The portal's default rush percentage (issue #160, §2b): what the pricing form pre-fills.
   // Only a default; the percentage an order was priced with is stored on the order.
+  // Webhooks for order events (issue #425, portal-v0-spec.md §5a), behind the admin guard above.
+  registerPortalWebhookRoutes(app, {
+    db,
+    actor: adminSessionActor,
+    dispatcher,
+    ...(options.webhooks?.resolve ? { resolve: options.webhooks.resolve } : {}),
+    ...(options.webhooks?.isPublic ? { isPublic: options.webhooks.isPublic } : {}),
+  });
+
   app.get('/api/admin/rush', async () => ({
     defaultPercent: getDefaultRushPercent(db),
     maxPercent: RUSH_PERCENT_MAX,

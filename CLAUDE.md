@@ -652,8 +652,8 @@ Epic 9 (`planning/vendor-spec.md`): `vendor-core` is the headless domain
   note, which stays out of `audit_event` and the webhook body. Silence on a direct
   offer is not a decline, and §4 is settled (2026-10-09): a declined or missed direct offer
   is never converted to a pool post by itself, the owner re-offers.
-- **A webhook is the only call the server makes to a URL a person typed, and it
-  trusts none of it** (backlog #125, `server/src/webhook-send.ts`, vendor-spec.md's
+- **A webhook is the only call either server makes to a URL a person typed, and it
+  trusts none of it** (backlog #125, the sender `@cat-tool/webhook-http`, vendor-spec.md's
   #125 note). The URL's shape and every address its name resolves to are checked
   at registration and **again on every attempt** (`validateWebhookUrl`,
   `isPublicAddress`), the connection goes to the address that was checked, a
@@ -669,6 +669,12 @@ Epic 9 (`planning/vendor-spec.md`): `vendor-core` is the headless domain
   `failed` row back as the same delivery (same id and body, attempts from 0) under
   the pending ceiling. The event names are `vendor-core/src/webhook-events.ts`, in
   the package index, so the SPA offers the server's list.
+- **The portal's order webhooks share the CAT server's rules and code, never its files** (issue #425,
+  `portal-v0-spec.md` §5a). Each tenant's portal file holds its own endpoints and outbox (portal v16); a
+  delivery is queued in `insertOrderEvent` (every creation and transition) and in the pricing's transaction,
+  and its body is ids and statuses only (`serializePortalWebhookBody`). There is one sender for both servers,
+  `@cat-tool/webhook-http`, and one outbox bookkeeping, `db/src/webhook-outbox.ts`: a third outbox uses both,
+  never a copy. Port 443 only (another port is issue #457); admin only, under `/api/admin/webhooks`.
 - **A deadline notice is a row, fired once, never held in memory** (backlog #126,
   `db/src/vendor/deadlines.ts`, vendor-spec.md's #155 note): `assignment_notice` is unique per
   (assignment, kind) and is written in the transaction that queues its webhook, so a restart

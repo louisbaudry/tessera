@@ -13,11 +13,9 @@ import {
   generateWebhookSecret,
   MAX_PENDING_WEBHOOKS,
   MAX_WEBHOOK_ENDPOINTS,
-  nextAttemptDelayMs,
   serializeWebhookBody,
   validateWebhookUrl,
-  WEBHOOK_KEEP_DELIVERED_DAYS,
-  WEBHOOK_KEEP_FAILED_DAYS,
+  type WebhookAttempt,
   type WebhookBody,
   type WebhookDeliveryStatus,
   type WebhookEventType,
@@ -29,10 +27,18 @@ import {
   type AssignmentStatus,
   type WebhookFilterableEvent,
 } from '@cat-tool/vendor-core';
-import { randomUUID } from 'node:crypto';
 import type Database from 'better-sqlite3';
 
 import { appendAuditEvent } from '../audit/events.js';
+import {
+  dueDeliveries,
+  ENDPOINT_COUNT_COLUMNS,
+  nextDeliveryDue,
+  pruneDeliveries,
+  queueDelivery,
+  settleDelivery,
+  type DueDelivery,
+} from '../webhook-outbox.js';
 import { VendorError } from './error.js';
 
 /** A registered endpoint as the owner sees it: never the secret, never the path or query. */
@@ -144,16 +150,7 @@ export function addWebhookEndpoint(
 export function listWebhookEndpoints(db: Database.Database): WebhookEndpointView[] {
   const rows = db
     .prepare(
-      `SELECT e.id, e.host, e.created_at AS createdAt,
-              (SELECT COUNT(*) FROM webhook_delivery d WHERE d.endpoint_id = e.id AND d.status = 'pending') AS pending,
-              (SELECT COUNT(*) FROM webhook_delivery d WHERE d.endpoint_id = e.id AND d.status = 'delivered') AS delivered,
-              (SELECT COUNT(*) FROM webhook_delivery d WHERE d.endpoint_id = e.id AND d.status = 'failed') AS failed,
-              (SELECT d.last_status FROM webhook_delivery d
-                WHERE d.endpoint_id = e.id AND d.last_status IS NOT NULL
-                ORDER BY d.rowid DESC LIMIT 1) AS lastStatus,
-              (SELECT COALESCE(d.settled_at, d.next_attempt_at) FROM webhook_delivery d
-                WHERE d.endpoint_id = e.id AND d.attempts > 0
-                ORDER BY d.rowid DESC LIMIT 1) AS lastAttemptAt
+      `SELECT e.id, e.host, e.created_at AS createdAt, ${ENDPOINT_COUNT_COLUMNS}
          FROM webhook_endpoint e ORDER BY e.id`,
     )
     .all() as Array<Omit<WebhookEndpointView, 'events'>>;
@@ -260,37 +257,21 @@ function insertDelivery(
   vendorAccountId: number | null,
   now: string,
 ): void {
-  const { n } = db
-    .prepare(
-      `SELECT COUNT(*) AS n FROM webhook_delivery WHERE endpoint_id = ? AND status = 'pending'`,
-    )
-    .get(endpointId) as { n: number };
-  const id = randomUUID();
-  const body: WebhookBody = {
-    id,
-    type: event.type,
-    createdAt: event.at,
-    assignmentId: event.assignmentId,
-    from: event.from,
-    to: event.to,
-    vendorAccountId,
-  };
-  const full = n >= MAX_PENDING_WEBHOOKS;
-  db.prepare(
-    `INSERT INTO webhook_delivery
-       (id, endpoint_id, event_type, body, status, attempts, next_attempt_at,
-        last_error, created_at, settled_at)
-     VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?)`,
-  ).run(
-    id,
+  queueDelivery(
+    db,
     endpointId,
     event.type,
-    serializeWebhookBody(body),
-    full ? 'failed' : 'pending',
+    (id) =>
+      serializeWebhookBody({
+        id,
+        type: event.type,
+        createdAt: event.at,
+        assignmentId: event.assignmentId,
+        from: event.from,
+        to: event.to,
+        vendorAccountId,
+      } satisfies WebhookBody),
     now,
-    full ? 'queue full' : null,
-    now,
-    full ? now : null,
   );
 }
 
@@ -356,48 +337,20 @@ export function enqueueWebhookPing(
 }
 
 /** A queued delivery with what is needed to send it. */
-export interface DueWebhook {
-  readonly id: string;
-  readonly endpointId: number;
-  readonly url: string;
-  readonly secret: string;
-  readonly eventType: WebhookEventType;
-  readonly body: string;
-  readonly attempts: number;
-}
+export type DueWebhook = DueDelivery<WebhookEventType>;
 
 /** Pending deliveries whose time has come, oldest first, at most `limit`. */
 export function dueWebhooks(db: Database.Database, now: Date, limit = 20): DueWebhook[] {
-  return db
-    .prepare(
-      `SELECT d.id AS id, d.endpoint_id AS endpointId, e.url AS url, e.secret AS secret,
-              d.event_type AS eventType, d.body AS body, d.attempts AS attempts
-         FROM webhook_delivery d JOIN webhook_endpoint e ON e.id = d.endpoint_id
-        WHERE d.status = 'pending' AND d.next_attempt_at <= ?
-        ORDER BY d.next_attempt_at, d.rowid LIMIT ?`,
-    )
-    .all(now.toISOString(), limit) as DueWebhook[];
+  return dueDeliveries<WebhookEventType>(db, now, limit);
 }
 
 /** The earliest time any pending delivery is due, or null when none is pending. */
 export function nextWebhookDue(db: Database.Database): string | null {
-  const row = db
-    .prepare(
-      `SELECT MIN(next_attempt_at) AS at FROM webhook_delivery WHERE status = 'pending'`,
-    )
-    .get() as { at: string | null };
-  return row.at;
+  return nextDeliveryDue(db);
 }
 
-/** What an attempt came to. */
-export interface WebhookAttempt {
-  /** True for a `2xx` answer. */
-  readonly ok: boolean;
-  /** The HTTP status, when the receiver answered. */
-  readonly httpStatus: number | null;
-  /** A short class (`timeout`, `refused`, `address`, `http`…): never a response body. */
-  readonly error: string | null;
-}
+/** What an attempt came to: defined once, in `vendor-core/webhook`, and re-exported here. */
+export type { WebhookAttempt };
 
 /**
  * Records one attempt: `delivered` on success; otherwise it is tried again after
@@ -410,45 +363,9 @@ export function settleWebhook(
   attempt: WebhookAttempt,
   now: Date = new Date(),
 ): WebhookDeliveryStatus {
-  return db.transaction(() => {
-    const row = db
-      .prepare(
-        `SELECT attempts FROM webhook_delivery WHERE id = ? AND status = 'pending'`,
-      )
-      .get(id) as { attempts: number } | undefined;
-    if (!row) throw new VendorError(`no pending webhook delivery ${id}`);
-    const attempts = row.attempts + 1;
-    const at = now.toISOString();
-    if (attempt.ok) {
-      db.prepare(
-        `UPDATE webhook_delivery
-            SET status = 'delivered', attempts = ?, last_status = ?, last_error = NULL, settled_at = ?
-          WHERE id = ?`,
-      ).run(attempts, attempt.httpStatus, at, id);
-      return 'delivered';
-    }
-    const delay = nextAttemptDelayMs(attempts);
-    if (delay === null) {
-      db.prepare(
-        `UPDATE webhook_delivery
-            SET status = 'failed', attempts = ?, last_status = ?, last_error = ?, settled_at = ?
-          WHERE id = ?`,
-      ).run(attempts, attempt.httpStatus, attempt.error, at, id);
-      return 'failed';
-    }
-    db.prepare(
-      `UPDATE webhook_delivery
-          SET attempts = ?, last_status = ?, last_error = ?, next_attempt_at = ?
-        WHERE id = ?`,
-    ).run(
-      attempts,
-      attempt.httpStatus,
-      attempt.error,
-      new Date(now.getTime() + delay).toISOString(),
-      id,
-    );
-    return 'pending';
-  })();
+  const status = settleDelivery(db, id, attempt, now);
+  if (status === null) throw new VendorError(`no pending webhook delivery ${id}`);
+  return status;
 }
 
 /** A delivery that failed for good, as the owner sees it: never the body or the URL. */
@@ -586,19 +503,5 @@ export function redeliverWebhooks(
 
 /** Drops delivered rows older than 14 days and failed ones older than 30. Returns how many. */
 export function pruneWebhooks(db: Database.Database, now: Date = new Date()): number {
-  const day = 86_400_000;
-  const delivered = new Date(
-    now.getTime() - WEBHOOK_KEEP_DELIVERED_DAYS * day,
-  ).toISOString();
-  const failed = new Date(now.getTime() - WEBHOOK_KEEP_FAILED_DAYS * day).toISOString();
-  return (
-    db
-      .prepare(
-        `DELETE FROM webhook_delivery WHERE status = 'delivered' AND settled_at < ?`,
-      )
-      .run(delivered).changes +
-    db
-      .prepare(`DELETE FROM webhook_delivery WHERE status = 'failed' AND settled_at < ?`)
-      .run(failed).changes
-  );
+  return pruneDeliveries(db, now);
 }
