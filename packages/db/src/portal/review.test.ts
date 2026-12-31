@@ -270,7 +270,11 @@ describe('portal v17', () => {
     };
     old.close();
 
-    db = openPortalDb(path);
+    // To v17 alone: the tables later versions add are not this migration's.
+    db = openAndMigrate(path, {
+      applicationId: PORTAL_APPLICATION_ID,
+      migrations: PORTAL_MIGRATIONS.slice(0, 17),
+    });
     expect(db.pragma('user_version', { simple: true })).toBe(17);
     expect(db.prepare('SELECT * FROM translation_order ORDER BY id').all()).toEqual(
       before.orders,

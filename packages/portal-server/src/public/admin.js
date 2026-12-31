@@ -193,6 +193,75 @@ function perFileForm(order, sourceFiles, suggested) {
   <p class="muted">${hint}</p>`;
 }
 
+/**
+ * The pricing form for an order whose rate prices by match band against the client's memory
+ * (issue #159, portal-v0-spec.md §4c): words per band for each target, pre-filled from what the
+ * order was priced with, else from the last count against the memory. Each target's bands must
+ * add up to the same total, the order's words; the server refuses any other split.
+ */
+function bandForm(order, priceBands, priced, suggested) {
+  const start = priced ?? suggested;
+  const cells = (band) =>
+    order.tgtLangs
+      .map((tgt) => {
+        const value = start?.byTarget?.[tgt]?.[band.band] ?? (start ? 0 : '');
+        return `<td><input type="number" min="0" step="1" data-tgt="${escapeHtml(tgt)}" data-band="${escapeHtml(band.band)}" value="${escapeHtml(value)}" aria-label="${escapeHtml(band.label)}, ${escapeHtml(tgt)}" style="width:7rem" /></td>`;
+      })
+      .join('');
+  const hint = priced
+    ? ''
+    : suggested
+      ? 'Pre-filled from the count against the client’s memory. An estimate: check it, then confirm to price.'
+      : 'No count against the client’s memory yet. Count it, or enter the words per band yourself (all under New words is the full rate).';
+  return `<form id="wc-form">
+    <p class="muted">A rate on this order prices words the client’s memory already holds at a share of the rate. Each language’s bands must add up to the order’s words.</p>
+    <table>
+      <tr><th>Band</th>${order.tgtLangs.map((t) => `<th>${escapeHtml(t)}</th>`).join('')}</tr>
+      ${priceBands.map((b) => `<tr><td>${escapeHtml(b.label)}</td>${cells(b)}</tr>`).join('')}
+    </table>
+    <button type="submit">Set &amp; price</button>
+  </form>
+  <p class="muted">${hint}</p>`;
+}
+
+/**
+ * The last count of the order's files against the client's memory (§4c), per file and target,
+ * or a line saying there is none. Advice: nothing here prices.
+ */
+function memoryAnalysisSection(analysis, sourceFiles, priceBands, hasClientMemory) {
+  if (!hasClientMemory) {
+    return '<p class="muted">No memory is linked to this client, so the files cannot be counted against one.</p>';
+  }
+  const button =
+    '<button class="secondary" id="memory-analysis" type="button">Count against the client’s memory</button>';
+  if (!analysis) return `<p>${button}</p>`;
+  const name = (fileId) =>
+    sourceFiles.find((f) => f.id === fileId)?.filename ?? `File ${fileId}`;
+  const rows = analysis.files
+    .map((f) => {
+      if (!f.bands) {
+        return `<tr><td>${escapeHtml(name(f.fileId))}</td><td colspan="2" class="muted">Not counted (only a Word file in a language with word spacing can be)</td></tr>`;
+      }
+      return Object.entries(f.bands)
+        .map(
+          ([tgt, words]) =>
+            `<tr><td>${escapeHtml(name(f.fileId))}</td><td>${escapeHtml(tgt)}</td><td>${escapeHtml(
+              priceBands
+                .filter((b) => (words[b.band] ?? 0) > 0)
+                .map((b) => `${b.label}: ${words[b.band]}`)
+                .join('; ') || 'No words',
+            )}</td></tr>`,
+        )
+        .join('');
+    })
+    .join('');
+  return `<details>
+    <summary>Counted against the client’s memory on ${escapeHtml(analysis.analysedAt.slice(0, 16).replace('T', ' '))} UTC</summary>
+    <table><tr><th>File</th><th>Into</th><th>Words by band</th></tr>${rows}</table>
+  </details>
+  <p>${button}</p>`;
+}
+
 /** The admin's own date, `YYYY-MM-DD` in local time (solo-translator-spec.md D5), never UTC's. */
 function localToday() {
   const d = new Date();
@@ -275,7 +344,14 @@ async function renderOrderDetail(id) {
     sendsEmail,
     defaultRushPercent,
     rushPercentMax,
+    pricesByBand,
+    hasClientMemory,
+    memoryAnalysis,
+    bandWords,
+    priceBands,
   } = await api(`/api/admin/orders/${id}`);
+  // Pricing by band (issue #159, §4c), unless a pair needs counts per file: the two never mix.
+  const byBand = pricesByBand && !needsFileWordCounts;
   // Without mail the notice only reaches the server's log (issue #414). Anything but a plain
   // `true` reads as off: the form must not promise an email it cannot vouch for.
   const deliveredNote =
@@ -305,11 +381,14 @@ async function renderOrderDetail(id) {
         <input type="number" id="rush-percent" form="wc-form" min="1" max="${escapeHtml(rushPercentMax)}" step="1" value="${escapeHtml(order.rushPercent ?? '')}" style="width:6rem"${order.rushPercent == null ? ' disabled' : ''} />
       </div>
       <p class="muted">The date and the surcharge are set with the price when you click Set &amp; price below, and settled once the client approves.</p>
-      <label${needsFileWordCounts ? '' : ' for="word-count"'}>Word count</label>
+      ${memoryAnalysisSection(memoryAnalysis, sourceFiles, priceBands, hasClientMemory)}
+      <label${needsFileWordCounts || byBand ? '' : ' for="word-count"'}>Word count</label>
       ${
         needsFileWordCounts
           ? perFileForm(order, sourceFiles, suggestedFileWordCounts)
-          : `<form id="wc-form" style="display:flex; gap:0.5rem; align-items:end">
+          : byBand
+            ? bandForm(order, priceBands, bandWords, memoryAnalysis?.suggested ?? null)
+            : `<form id="wc-form" style="display:flex; gap:0.5rem; align-items:end">
         <input id="word-count" type="number" name="wordCount" min="0" value="${order.wordCount ?? suggestedWordCount ?? ''}" style="width:8rem" />
         <button type="submit" style="margin-top:0">Set &amp; price</button>
       </form>
@@ -463,6 +542,17 @@ async function renderOrderDetail(id) {
     }
   });
 
+  app.querySelector('#memory-analysis')?.addEventListener('click', async () => {
+    const errorEl = app.querySelector('#wc-error');
+    errorEl.textContent = '';
+    try {
+      await api(`/api/admin/orders/${id}/memory-analysis`, { method: 'POST' });
+      renderOrderDetail(id);
+    } catch (err) {
+      errorEl.textContent = err.message;
+    }
+  });
+
   app.querySelector('#wc-form').addEventListener('submit', async (e) => {
     e.preventDefault();
     const errorEl = app.querySelector('#wc-error');
@@ -489,6 +579,17 @@ async function renderOrderDetail(id) {
         fileWordCounts[input.dataset.fileId] = Number(input.value);
       }
       payload = { fileWordCounts };
+    } else if (byBand) {
+      // A blank is not a zero here either: a band nobody filled must stop the price.
+      const byTarget = {};
+      for (const input of e.target.querySelectorAll('[data-band]')) {
+        if (input.value.trim() === '') {
+          errorEl.textContent = 'Enter the words of every band, 0 where there are none.';
+          return;
+        }
+        (byTarget[input.dataset.tgt] ??= {})[input.dataset.band] = Number(input.value);
+      }
+      payload = { bandWords: byTarget };
     } else {
       payload = { wordCount: Number(e.target.wordCount.value) };
     }
@@ -861,7 +962,10 @@ async function renderRates(client) {
   // The portal's default rush percentage (issue #160, §2b): the portal's, so shown with the
   // default rates and never on a client's own.
   let rush = null;
+  // The match bands a rate may price at a share of the rate (issue #159, §4c): the server's list.
+  let bands = [];
   try {
+    bands = (await api('/api/admin/price-bands')).filter((b) => b.discountable);
     const answer = await api(base);
     rates = client ? answer.effective : answer;
     if (client) own = answer.own;
@@ -872,6 +976,13 @@ async function renderRates(client) {
   }
   const isOwn = (r) =>
     own.some((o) => o.srcLang === r.srcLang && o.tgtLang === r.tgtLang);
+  // A rate's band percentages in a few words; a band with none is the full rate.
+  const bandSummary = (r) => {
+    const set = bands.filter((b) => r.bandPercents?.[b.band] !== undefined);
+    return set.length === 0
+      ? 'Full rate'
+      : set.map((b) => `${b.label}: ${r.bandPercents[b.band]}%`).join('; ');
+  };
   app.innerHTML = `
     ${navHtml(client ? 'clients' : 'rates')}
     <h2>${client ? `Rates for ${escapeHtml(client.name)}` : 'Rates'}</h2>
@@ -881,7 +992,7 @@ async function renderRates(client) {
         : 'The default rates. A client can order only the language pairs listed here or among its own rates (Clients, then Rates).'
     }</p>
     <table>
-      <tr><th>From</th><th>To</th><th>Per word</th><th>Minimum price</th><th>Minimum words per file</th>${client ? '<th>Rate</th>' : ''}</tr>
+      <tr><th>From</th><th>To</th><th>Per word</th><th>Minimum price</th><th>Minimum words per file</th><th>Match bands</th>${client ? '<th>Rate</th>' : ''}</tr>
       ${
         rates
           .map(
@@ -891,6 +1002,7 @@ async function renderRates(client) {
           <td>${escapeHtml(money(r.ratePerWord, 4))}</td>
           <td>${escapeHtml(money(r.minimumPrice))}</td>
           <td>${escapeHtml(r.minWordsPerFile ?? 0)}</td>
+          <td>${escapeHtml(bandSummary(r))}</td>
           ${
             client
               ? isOwn(r)
@@ -901,7 +1013,7 @@ async function renderRates(client) {
         </tr>`,
           )
           .join('') ||
-        `<tr><td colspan="${client ? 6 : 5}" class="muted">No rates yet.</td></tr>`
+        `<tr><td colspan="${client ? 7 : 6}" class="muted">No rates yet.</td></tr>`
       }
     </table>
 
@@ -912,6 +1024,16 @@ async function renderRates(client) {
       <label>Price per word (${escapeHtml(CURRENCY ?? '')})<input type="number" name="ratePerWord" min="0" step="any" required /></label>
       <label>Minimum price for a job (${escapeHtml(CURRENCY ?? '')})<input type="number" name="minimumPrice" min="0" step="any" required /></label>
       <label>Minimum words counted per file (optional, 0 is off)<input type="number" name="minWordsPerFile" min="0" step="1" /></label>
+      <fieldset>
+        <legend>Price by match band against the client's memory (optional)</legend>
+        <p class="muted">A percentage of the price per word for words the client's memory already holds. Leave a band empty for the full rate. A rate with a band set cannot also have a minimum per file.</p>
+        ${bands
+          .map(
+            (b) =>
+              `<label>${escapeHtml(b.label)}, percent<input type="number" name="band_${escapeHtml(b.band)}" min="0" max="100" step="1" /></label>`,
+          )
+          .join('')}
+      </fieldset>
       <button type="submit">Save rate</button>
       <p class="error" role="alert" id="rate-error"></p>
     </form>
@@ -955,6 +1077,12 @@ async function renderRates(client) {
     };
     if (f.minWordsPerFile.value !== '')
       body.minWordsPerFile = Number(f.minWordsPerFile.value);
+    const bandPercents = {};
+    for (const b of bands) {
+      const value = f[`band_${b.band}`].value.trim();
+      if (value !== '') bandPercents[b.band] = Number(value);
+    }
+    if (Object.keys(bandPercents).length > 0) body.bandPercents = bandPercents;
     try {
       await postJson(base, body);
       renderRates(client);

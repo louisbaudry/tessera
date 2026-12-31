@@ -5,17 +5,34 @@
  * is always the order's stored price. The breakdown per target language is recomputed from the
  * client's rates (`estimateOrder`) and shown only when its lines add up to that price; when they
  * don't (the admin set another price, or a rate moved since pricing), the quote is one line for
- * the whole order. Pure, as the rest of `portal-core`.
+ * the whole order. An order priced by match band (issue #159, spec §4c) shows each target's bands
+ * under its line. Pure, as the rest of `portal-core`.
  */
 
 import {
+  bandAmount,
+  bandPercent,
+  bandWordsTotal,
   billableWords,
   estimateOrder,
+  PRICE_BANDS,
   priceWithRush,
   rushSurcharge,
+  type BandWordCounts,
   type LanguagePairRate,
   type OrderEstimate,
+  type PriceBand,
 } from './pricing.js';
+
+/** One match band of a target language priced by band (issue #159, spec §4c). */
+export interface QuoteBandLine {
+  readonly band: PriceBand;
+  readonly words: number;
+  /** The percentage of the per-word rate the band is priced at. */
+  readonly percent: number;
+  /** Its amount before the pair's minimum, to the cent. */
+  readonly amount: number;
+}
 
 /** One target language's part of a quote. */
 export interface QuoteLine {
@@ -26,6 +43,11 @@ export interface QuoteLine {
   /** Set when the pair's minimum price, not the words, made this line's price. */
   readonly minimumApplied: boolean;
   readonly price: number;
+  /**
+   * For an order priced by match band: its bands with words, best first. Absent for an order
+   * priced on its total or per file.
+   */
+  readonly bands?: readonly QuoteBandLine[];
 }
 
 export interface Quote {
@@ -57,6 +79,8 @@ export interface QuoteInput {
   readonly rates: readonly LanguagePairRate[];
   /** The rush percentage the order was priced with (§2b); absent or `null` for none. */
   readonly rushPercent?: number | null;
+  /** The confirmed words per band, when the order was priced by band (§4c); else absent or `null`. */
+  readonly bandWords?: BandWordCounts | null;
 }
 
 /** Prices are compared to the cent: a breakdown off by rounding noise still adds up. */
@@ -78,13 +102,15 @@ export function quoteFor(input: QuoteInput): Quote {
     rushPercent,
     rushAmount: null,
   };
+  const byBand = input.bandWords ?? null;
   let estimate: OrderEstimate;
   try {
     estimate = estimateOrder(
       input.rates,
       input.srcLang,
       input.tgtLangs,
-      input.fileWordCounts.length > 0 ? input.fileWordCounts : input.wordCount,
+      byBand ??
+        (input.fileWordCounts.length > 0 ? input.fileWordCounts : input.wordCount),
     );
   } catch {
     // A rate removed since pricing, or a per-file minimum with no per-file counts: the price
@@ -100,6 +126,26 @@ export function quoteFor(input: QuoteInput): Quote {
     ...base,
     rushAmount: rushPercent === null ? null : rushSurcharge(estimate.total, rushPercent),
     lines: estimate.lines.map((line) => {
+      if (byBand) {
+        const words = byBand.byTarget[line.tgtLang]!;
+        const bands = PRICE_BANDS.filter((band) => (words[band] ?? 0) > 0).map(
+          (band) => ({
+            band,
+            words: words[band]!,
+            percent: bandPercent(line.rate, band),
+            amount: bandAmount(line.rate, band, words[band]!),
+          }),
+        );
+        const sum = bands.reduce((total, b) => total + b.amount, 0);
+        return {
+          tgtLang: line.tgtLang,
+          billedWords: bandWordsTotal(words),
+          ratePerWord: line.rate.ratePerWord,
+          minimumApplied: line.rate.minimumPrice > sum,
+          price: line.price,
+          bands,
+        };
+      }
       const billedWords =
         input.fileWordCounts.length > 0
           ? billableWords(line.rate, input.fileWordCounts)

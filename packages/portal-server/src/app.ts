@@ -34,6 +34,7 @@ import {
   listContacts,
   setContactDisabled,
   getClientByToken,
+  analyseOrderAgainstMemory,
   ClientResourceError,
   clientExportFilename,
   exportClientResource,
@@ -42,6 +43,8 @@ import {
   recordClientExport,
   getDeliveredFile,
   getOrder,
+  getOrderBandWords,
+  getOrderMemoryAnalysis,
   getSourceFile,
   insertDeliveredFile,
   insertSourceFile,
@@ -71,6 +74,7 @@ import {
   type AdminUser,
   type Client,
   type OrderEvent,
+  type BandUpload,
   type SourceFile,
   type StoredFile,
   type TranslationOrder,
@@ -82,9 +86,16 @@ import {
   quoteFor,
   ConsoleNotificationService,
   estimateChangedWords,
+  bandWordsTotal,
   estimateOrder,
   estimateWordCount,
   FileWordCountsRequiredError,
+  isPriceBand,
+  PRICE_BAND_LABELS,
+  PRICE_BANDS,
+  pricesByBand,
+  type BandWordCounts,
+  type PriceBand,
   generateSessionToken,
   InvalidTransitionError,
   OrderActorError,
@@ -298,6 +309,33 @@ function parseFileWordCounts(
     return 'fileWordCounts must name every source file of this order, and only those';
   }
   return counts;
+}
+
+/**
+ * The admin's words per match band (issue #159, spec §4c): an object of target language to an
+ * object of band to words. Whether they name every target and split the order's words is the
+ * pricing write's check; this one is only the shape.
+ *
+ * @returns The counts, or the message for a 400.
+ */
+function parseBandWords(value: unknown): BandWordCounts | string {
+  const shape =
+    'bandWords must be an object of target language to an object of band to words';
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return shape;
+  const byTarget: Record<string, Partial<Record<PriceBand, number>>> = {};
+  for (const [tgtLang, words] of Object.entries(value)) {
+    if (typeof words !== 'object' || words === null || Array.isArray(words)) return shape;
+    const bands: Partial<Record<PriceBand, number>> = {};
+    for (const [band, n] of Object.entries(words)) {
+      if (!isPriceBand(band)) return `bandWords names no such band: ${band}`;
+      if (typeof n !== 'number' || !Number.isSafeInteger(n) || n < 0) {
+        return `the words of band ${band} for ${tgtLang} must be a non-negative whole number`;
+      }
+      bands[band] = n;
+    }
+    byTarget[tgtLang] = bands;
+  }
+  return { byTarget };
 }
 
 interface UploadedPart {
@@ -1031,6 +1069,21 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
           suggestedFileWordCount(f, { changedOnly: order.previousOrderId !== null }),
         ]),
       ),
+      // Pricing by match band against the client's memory (issue #159, §4c): whether a requested
+      // pair's rate prices by band, whether the client has a memory to count against, the last
+      // analysis and the bands the order was priced with. Advice and the admin's own record;
+      // nothing here is on a client route.
+      pricesByBand: order.tgtLangs.some((tgt) => {
+        const rate = listRatesForClient(db, order.clientId).find(
+          (r) => r.srcLang === order.srcLang && r.tgtLang === tgt,
+        );
+        return rate !== undefined && pricesByBand(rate);
+      }),
+      hasClientMemory: getClientResource(db, order.clientId, 'tm') !== null,
+      memoryAnalysis: getOrderMemoryAnalysis(db, id),
+      bandWords: getOrderBandWords(db, id),
+      // The bands and their names, best first: portal-core's list, so the page holds no copy.
+      priceBands: PRICE_BANDS.map((band) => ({ band, label: PRICE_BAND_LABELS[band] })),
       deliveredFiles: listDeliveredFiles(db, id).map(serializeFile),
       events: listOrderEvents(db, id),
       // Whether marking the order delivered emails the client (issue #414), so the
@@ -1072,6 +1125,8 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
       wordCount?: number;
       /** Source file id to confirmed count, for an order a per-file minimum applies to (§4b). */
       fileWordCounts?: unknown;
+      /** Target language to words per match band, for an order priced by band (§4c). */
+      bandWords?: unknown;
       /**
        * With a word count: the day the admin commits to (issue #160, §2b); `null` or absent
        * for none. With an approval: the delivery date the admin's page showed.
@@ -1084,7 +1139,10 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     if (!order) return reply.code(404).send({ error: 'order not found' });
 
     let updated = order;
-    const pricing = body.wordCount !== undefined || body.fileWordCounts !== undefined;
+    const pricing =
+      body.wordCount !== undefined ||
+      body.fileWordCounts !== undefined ||
+      body.bandWords !== undefined;
 
     // The date and the rush surcharge are terms of a pricing (§2b): checked before anything
     // is written. A rush surcharge means nothing without a word count to price; a date
@@ -1122,7 +1180,27 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
         let wordCount = body.wordCount;
         let estimate;
         let fileWordCounts: Map<number, number> | undefined;
-        if (body.fileWordCounts !== undefined) {
+        let bandWords: BandWordCounts | undefined;
+        if (body.bandWords !== undefined) {
+          if (body.fileWordCounts !== undefined) {
+            return reply
+              .code(400)
+              .send({ error: 'an order is priced by match band or per file, not both' });
+          }
+          const parsed = parseBandWords(body.bandWords);
+          if (typeof parsed === 'string') return reply.code(400).send({ error: parsed });
+          // The bands split the order's words; with no total given, the first target's is it,
+          // and the write refuses any target whose bands add up to another (§4c).
+          const first = parsed.byTarget[order.tgtLangs[0]!];
+          wordCount ??= first ? bandWordsTotal(first) : undefined;
+          if (wordCount === undefined) {
+            return reply
+              .code(400)
+              .send({ error: 'bandWords must name every target language of the order' });
+          }
+          bandWords = parsed;
+          estimate = estimateOrder(rates, order.srcLang, order.tgtLangs, parsed);
+        } else if (body.fileWordCounts !== undefined) {
           const files = listSourceFiles(db, id);
           const parsed = parseFileWordCounts(body.fileWordCounts, files);
           if (typeof parsed === 'string') return reply.code(400).send({ error: parsed });
@@ -1148,6 +1226,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
         updated = setWordCountAndPrice(db, id, wordCount!, price, {
           actor: adminSessionActor(req),
           fileWordCounts,
+          ...(bandWords ? { bandWords } : {}),
           deliveryDate,
           rushPercent,
         });
@@ -1157,6 +1236,10 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
           err instanceof FileWordCountsRequiredError
         ) {
           return reply.code(422).send({ error: err.message });
+        }
+        // Bands that miss a target or do not split the order's words (§4c).
+        if (body.bandWords !== undefined && err instanceof RangeError) {
+          return reply.code(400).send({ error: err.message });
         }
         if (err instanceof OrderPricingError) {
           return reply.code(409).send({ error: err.message });
@@ -1193,6 +1276,54 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     }
 
     return updated;
+  });
+
+  // The order's uploads counted by match band against the client's linked memory (issue #159,
+  // spec §4c): advice the pricing form pre-fills, stored with the run's time and replaced whole on
+  // each run. On the request thread, like the word count: one admin, one order. Not logged, since
+  // reading changes nothing and the counts decide nothing until the admin prices.
+  app.post('/api/admin/orders/:id/memory-analysis', async (req, reply) => {
+    const id = Number((req.params as { id: string }).id);
+    const order = getOrder(db, id);
+    if (!order) return reply.code(404).send({ error: 'order not found' });
+    const memory = getClientResource(db, order.clientId, 'tm');
+    if (!memory) {
+      return reply.code(409).send({ error: 'no memory is linked to this client' });
+    }
+    const read = (file: SourceFile): Uint8Array | null => {
+      const fullPath = readStoredFilePath(config.storageRoot, file.storagePath);
+      return existsSync(fullPath) ? readFileSync(fullPath) : null;
+    };
+    const uploads: BandUpload[] = [];
+    for (const file of listSourceFiles(db, id)) {
+      const bytes = read(file);
+      if (!bytes) {
+        app.log.error({ fileId: file.id, orderId: id }, 'stored file missing');
+        return reply.code(500).send({ error: 'stored file is missing from storage' });
+      }
+      // An update order's file is counted on what changed since the version it replaces (§4a).
+      const earlier =
+        file.comparedToFileId !== null && order.previousOrderId !== null
+          ? getSourceFile(db, order.previousOrderId, file.comparedToFileId)
+          : null;
+      uploads.push({
+        fileId: file.id,
+        filename: displayFilename(file.filename),
+        bytes,
+        ...(earlier ? { baseBytes: read(earlier) } : {}),
+      });
+    }
+    try {
+      return analyseOrderAgainstMemory(db, id, memory.path, order, uploads);
+    } catch (err) {
+      if (err instanceof ClientResourceError) {
+        app.log.error({ orderId: id, err: err.message }, 'memory analysis failed');
+        return reply.code(503).send({
+          error: 'the client’s memory cannot be read right now; please try again later',
+        });
+      }
+      throw err;
+    }
   });
 
   // Admin uploads final translated file(s); optionally marks delivered
@@ -1278,6 +1409,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
       fileWordCounts: perFile ? files.map((f) => f.confirmedWordCount!) : [],
       rates: listRatesForClient(db, order.clientId),
       rushPercent: order.rushPercent,
+      bandWords: getOrderBandWords(db, id),
     });
     return reply
       .header('content-type', 'text/html; charset=utf-8')
@@ -1457,6 +1589,15 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
       return listContacts(db, client.id);
     });
   }
+
+  // The match bands and their names (issue #159, §4c), for the rate form: portal-core's list.
+  app.get('/api/admin/price-bands', async () =>
+    PRICE_BANDS.map((band) => ({
+      band,
+      label: PRICE_BAND_LABELS[band],
+      discountable: band !== 'no_match',
+    })),
+  );
 
   app.get('/api/admin/rates', async () => listRates(db));
 

@@ -19,6 +19,7 @@ export * from './orders.js';
 export * from './files.js';
 export * from './audit.js';
 export * from './client-resources.js';
+export * from './memory-bands.js';
 export * from './currency.js';
 export * from './rush-settings.js';
 export * from './contacts.js';

@@ -1070,6 +1070,14 @@ engine, but follows the same discipline:
   (`source_file.confirmed_word_count`, dropped from a client's file by name in
   `clientFile`); `translation_order.word_count` stays their sum, the actual
   words, so the billed words exist only in the price.
+- **A quote by match band splits the confirmed words and never changes them** (issue #159,
+  `portal-v0-spec.md` §4c). The admin counts an order's uploads against the client's linked `.ctm`
+  (`analyseOrderAgainstMemory`, read through `openReadOnly`, exact by hash then FS-2 from 50, never a
+  semantic match): advice, stored per file and target, never on a client route. A rate's percentage per
+  band (`rate_band`, `client_rate_band`, portal v18) is absence-based, so no row is the full rate and no
+  price moved; a client's own rate brings its own. Every target's confirmed bands must add up to the
+  order's `word_count`, a rate prices by band or with a per-file minimum and never both, and the bands
+  are `PRICE_BANDS`, the vendor tiers' names without `ice` (a test ties them). No public calculator.
 - **A delivery's review is the client's alone** (issue #177, `portal-v0-spec.md` §2c). `delivered →
 accepted` and `delivered → changes_requested` are refused from any actor but the client's
   (`assertMoveBy` in `setStatus`, keyed on the actor's kind), and `changes_requested → in_progress` from

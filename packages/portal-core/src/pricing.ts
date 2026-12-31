@@ -20,6 +20,107 @@ export interface LanguagePairRate {
    * settings: a rate written before the setting existed means what it meant.
    */
   readonly minWordsPerFile?: number;
+  /**
+   * The percentage of the per-word rate each match band is priced at (issue #159, spec §4c): a
+   * whole number from 0 to 100 per band but `no_match`. A band left out is the full rate, so a
+   * rate with none prices every word as it always did.
+   */
+  readonly bandPercents?: Partial<Record<DiscountBand, number>>;
+}
+
+/**
+ * The match bands a portal order's words fall in against the client's memory (issue #159, spec
+ * §4c), best first. The names are the vendor tiers' (`RATE_TIERS` in `vendor-core`; a test in `db`
+ * ties the two lists) without `ice`: a portal upload is matched against a memory, never placed in
+ * a project, so its neighbours are not compared.
+ */
+export const PRICE_BANDS = [
+  'exact',
+  'fuzzy_95_99',
+  'fuzzy_85_94',
+  'fuzzy_75_84',
+  'fuzzy_50_74',
+  'no_match',
+] as const;
+export type PriceBand = (typeof PRICE_BANDS)[number];
+
+/**
+ * What each band is called on a quote and the admin's screens: one list, which the server also
+ * sends to the admin page, so no page holds a copy.
+ */
+export const PRICE_BAND_LABELS: Readonly<Record<PriceBand, string>> = {
+  exact: 'Exact match',
+  fuzzy_95_99: 'Fuzzy match, 95 to 99%',
+  fuzzy_85_94: 'Fuzzy match, 85 to 94%',
+  fuzzy_75_84: 'Fuzzy match, 75 to 84%',
+  fuzzy_50_74: 'Fuzzy match, 50 to 74%',
+  no_match: 'New words',
+};
+
+/** The bands a rate may price below the full rate: every band but `no_match`. */
+export const DISCOUNT_BANDS = PRICE_BANDS.filter(
+  (b): b is Exclude<PriceBand, 'no_match'> => b !== 'no_match',
+);
+export type DiscountBand = (typeof DISCOUNT_BANDS)[number];
+
+/** Whether `value` names a price band. */
+export const isPriceBand = (value: unknown): value is PriceBand =>
+  (PRICE_BANDS as readonly unknown[]).includes(value);
+
+/** Whether `value` can be a band's percentage: a whole number from 0 to 100. */
+export function isBandPercent(value: unknown): value is number {
+  return (
+    typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 100
+  );
+}
+
+/** The percentage of the rate `band` is priced at: 100 unless the rate sets one. */
+export function bandPercent(rate: LanguagePairRate, band: PriceBand): number {
+  if (band === 'no_match') return 100;
+  return rate.bandPercents?.[band] ?? 100;
+}
+
+/** Whether a rate sets a percentage for any band (issue #159). */
+export function pricesByBand(rate: LanguagePairRate): boolean {
+  return Object.keys(rate.bandPercents ?? {}).length > 0;
+}
+
+/**
+ * Checks a rate's band percentages and that it does not also carry a per-file minimum (spec §4c):
+ * whether a minimum counts raw or discounted words is a rule nobody has set.
+ *
+ * @throws RangeError for a percentage that is not a whole number from 0 to 100, a percentage on
+ *   `no_match` or an unknown band, or band percentages together with a per-file minimum.
+ */
+export function assertRatePricing(rate: LanguagePairRate): void {
+  for (const [band, percent] of Object.entries(rate.bandPercents ?? {})) {
+    if (!(DISCOUNT_BANDS as readonly string[]).includes(band)) {
+      throw new RangeError(`a rate sets no percentage for the band ${band}`);
+    }
+    if (!isBandPercent(percent)) {
+      throw new RangeError(
+        `a band's percentage must be a whole number from 0 to 100, got ${String(percent)}`,
+      );
+    }
+  }
+  if (pricesByBand(rate) && needsFileWordCounts(rate)) {
+    throw new RangeError(
+      'a rate prices by match band or with a per-file minimum, not both',
+    );
+  }
+}
+
+/** One target language's words per band; a band left out has none. */
+export type BandWords = Partial<Record<PriceBand, number>>;
+
+/** An order's confirmed words per band, for each requested target language (spec §4c). */
+export interface BandWordCounts {
+  readonly byTarget: Readonly<Record<string, BandWords>>;
+}
+
+/** The words of every band together. */
+export function bandWordsTotal(words: BandWords): number {
+  return Object.values(words).reduce<number>((sum, n) => sum + (n ?? 0), 0);
 }
 
 /**
@@ -154,6 +255,36 @@ export function lineTotal(rate: LanguagePairRate, wordCount: number): number {
   return Math.max(wordCount * rate.ratePerWord, rate.minimumPrice);
 }
 
+/** What one band of one target costs before the pair's minimum, to the cent (spec §4c). */
+export function bandAmount(
+  rate: LanguagePairRate,
+  band: PriceBand,
+  words: number,
+): number {
+  if (!Number.isSafeInteger(words) || words < 0) {
+    throw new RangeError(
+      `a band's words must be a non-negative whole number, got ${words}`,
+    );
+  }
+  return toCent((words * rate.ratePerWord * bandPercent(rate, band)) / 100);
+}
+
+/**
+ * One target language's price from its words per band: the bands' amounts together, floored at the
+ * pair's minimum price. The amounts are each rounded to the cent first, so a quote's band lines add
+ * up to the line exactly.
+ *
+ * @throws RangeError for a count that is not a non-negative whole number or an unknown band.
+ */
+export function bandLineTotal(rate: LanguagePairRate, words: BandWords): number {
+  let total = 0;
+  for (const [band, n] of Object.entries(words)) {
+    if (!isPriceBand(band)) throw new RangeError(`no such band: ${band}`);
+    total += bandAmount(rate, band, n ?? 0);
+  }
+  return Math.max(toCent(total), rate.minimumPrice);
+}
+
 /** The largest rush surcharge an order may carry, in percent: three times the price on top. */
 export const RUSH_PERCENT_MAX = 300;
 
@@ -234,15 +365,26 @@ export interface OrderEstimate {
  * `FileWordCountsRequiredError` rather than guess how many files made it. The
  * minimum price still applies once per target language, after the files are
  * summed.
+ *
+ * `words` may also be the confirmed words per band of each target language (issue #159, spec §4c):
+ * each line is then {@link bandLineTotal}. A pair with a per-file minimum cannot be priced so and
+ * throws `FileWordCountsRequiredError`; a target with no bands throws `RangeError`.
  */
 export function estimateOrder(
   rates: readonly LanguagePairRate[],
   srcLang: string,
   tgtLangs: readonly string[],
-  words: number | readonly number[],
+  words: number | readonly number[] | BandWordCounts,
 ): OrderEstimate {
   const lines = tgtLangs.map((tgtLang) => {
     const rate = findRate(rates, srcLang, tgtLang);
+    if (isBandWordCounts(words)) {
+      if (needsFileWordCounts(rate))
+        throw new FileWordCountsRequiredError(srcLang, tgtLang);
+      const bands = words.byTarget[tgtLang];
+      if (!bands) throw new RangeError(`no words per band for ${tgtLang}`);
+      return { tgtLang, rate, price: bandLineTotal(rate, bands) };
+    }
     if (typeof words !== 'number') {
       return { tgtLang, rate, price: lineTotal(rate, billableWords(rate, words)) };
     }
@@ -252,4 +394,11 @@ export function estimateOrder(
     return { tgtLang, rate, price: lineTotal(rate, words) };
   });
   return { total: lines.reduce((sum, l) => sum + l.price, 0), lines };
+}
+
+/** Whether `words` is a count per band rather than a total or a count per file. */
+export function isBandWordCounts(
+  words: number | readonly number[] | BandWordCounts,
+): words is BandWordCounts {
+  return typeof words === 'object' && !Array.isArray(words) && 'byTarget' in words;
 }
