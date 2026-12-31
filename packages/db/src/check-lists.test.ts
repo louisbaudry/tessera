@@ -34,7 +34,9 @@ import {
 } from '@cat-tool/core';
 import {
   CLIENT_RESOURCE_KINDS,
+  DISCOUNT_BANDS,
   ORDER_STATUSES,
+  PRICE_BANDS,
   PORTAL_WEBHOOK_EVENTS,
 } from '@cat-tool/portal-core';
 import {
@@ -107,6 +109,10 @@ const DATABASES: Readonly<Record<string, Case>> = {
       'audit_event.action': PORTAL_AUDIT_ACTIONS,
       'webhook_delivery.event_type': PORTAL_WEBHOOK_EVENTS,
       'webhook_delivery.status': WEBHOOK_DELIVERY_STATUSES,
+      'rate_band.band': DISCOUNT_BANDS,
+      'client_rate_band.band': DISCOUNT_BANDS,
+      'source_file_band.band': PRICE_BANDS,
+      'order_band_words.band': PRICE_BANDS,
     },
   },
   platform: {
@@ -188,4 +194,10 @@ describe('a fresh file’s CHECK lists equal the live constants (backlog #64)', 
       expect(checkLists(c)).toEqual(c.lists);
     });
   }
+});
+
+describe('a portal price band means what the vendor tier of its name means (issue #159)', () => {
+  it('is every rate tier but the context tier, best first', () => {
+    expect([...PRICE_BANDS].sort()).toEqual(RATE_TIERS.filter((t) => t !== 'ice').sort());
+  });
 });

@@ -23,13 +23,18 @@ import {
   assertCanPrice,
   assertMoveBy,
   assertValidTransition,
+  bandWordsTotal,
   changeRequestNote,
+  isPriceBand,
+  PRICE_BANDS,
   isCalendarDate,
   isRushPercent,
   OrderReviewError,
   recordedApprovalNote,
   RUSH_PERCENT_MAX,
+  type BandWordCounts,
   type OrderStatus,
+  type PriceBand,
 } from '@cat-tool/portal-core';
 import type Database from 'better-sqlite3';
 
@@ -400,6 +405,12 @@ export interface PriceOrderOptions extends OrderWriteOptions {
    */
   readonly fileWordCounts?: ReadonlyMap<number, number>;
   /**
+   * The admin's confirmed words per match band for each requested target language (issue #159,
+   * spec §4c). Each target's bands must add up to `wordCount`, and it cannot come with
+   * `fileWordCounts`. Omitted, any band counts the order holds are cleared.
+   */
+  readonly bandWords?: BandWordCounts;
+  /**
    * The day the admin commits to, `YYYY-MM-DD` (issue #160, spec §2b). A pricing states every
    * term: left out or `null`, the order has no delivery date after it.
    */
@@ -461,6 +472,15 @@ export function setWordCountAndPrice(
     }
     const files = listSourceFiles(db, orderId);
     const counts = options.fileWordCounts;
+    const bands = options.bandWords ? sortedBands(options.bandWords) : null;
+    if (bands) {
+      if (counts) {
+        throw new RangeError('an order is priced by match band or per file, not both');
+      }
+      assertBandWords(current.tgtLangs, bands, wordCount);
+    }
+    const previousBands = getOrderBandWords(db, orderId);
+    const sameBands = JSON.stringify(previousBands) === JSON.stringify(bands);
     if (counts) {
       assertFileCounts(
         files.map((f) => f.id),
@@ -475,6 +495,7 @@ export function setWordCountAndPrice(
       current.wordCount === wordCount &&
       current.price === price &&
       sameCounts &&
+      sameBands &&
       current.deliveryDate === deliveryDate &&
       current.rushPercent === rushPercent
     ) {
@@ -493,6 +514,18 @@ export function setWordCountAndPrice(
     );
     for (const file of files) {
       setConfirmed.run(counts ? (counts.get(file.id) ?? null) : null, file.id, orderId);
+    }
+    db.prepare('DELETE FROM order_band_words WHERE order_id = ?').run(orderId);
+    if (bands) {
+      const insert = db.prepare(
+        'INSERT INTO order_band_words (order_id, tgt_lang, band, words) VALUES (?, ?, ?, ?)',
+      );
+      for (const [tgtLang, words] of Object.entries(bands.byTarget)) {
+        const entries = Object.entries(words);
+        // A target of no words keeps one empty row, or it would read back as not priced by band.
+        if (entries.length === 0) insert.run(orderId, tgtLang, 'no_match', 0);
+        for (const [band, n] of entries) insert.run(orderId, tgtLang, band, n);
+      }
     }
     appendAuditEvent(db, {
       actor: options.actor,
@@ -513,6 +546,11 @@ export function setWordCountAndPrice(
         ...(rushPercent !== null || current.rushPercent !== null
           ? { rush_percent: rushPercent }
           : {}),
+        // The words per band, named when the order is or was priced by band (issue #159): counts
+        // and band names only, never a sentence.
+        ...(bands !== null || previousBands !== null
+          ? { bands: bands?.byTarget ?? null }
+          : {}),
       },
     });
     enqueuePortalWebhook(db, {
@@ -530,6 +568,74 @@ export function setWordCountAndPrice(
  * The checks on a per-file confirmation that no route may skip: whole
  * non-negative numbers, exactly the order's files, and a total that is their sum.
  */
+/**
+ * Band counts in one shape: targets in code-unit order, bands best first, bands of no words left out.
+ *
+ * @throws RangeError for an unknown band or a count that is not a non-negative whole number.
+ */
+function sortedBands(counts: BandWordCounts): BandWordCounts {
+  const byTarget: Record<string, Partial<Record<PriceBand, number>>> = {};
+  for (const tgtLang of Object.keys(counts.byTarget).sort()) {
+    const given = counts.byTarget[tgtLang]!;
+    for (const [band, n] of Object.entries(given)) {
+      if (!isPriceBand(band)) throw new RangeError(`no such band: ${band}`);
+      if (!Number.isSafeInteger(n) || n! < 0) {
+        throw new RangeError(
+          `the words of band ${band} for ${tgtLang} must be a non-negative whole number, got ${n}`,
+        );
+      }
+    }
+    const words: Partial<Record<PriceBand, number>> = {};
+    for (const band of PRICE_BANDS) {
+      if ((given[band] ?? 0) > 0) words[band] = given[band]!;
+    }
+    byTarget[tgtLang] = words;
+  }
+  return { byTarget };
+}
+
+/**
+ * Checks that the bands name every target of the order and no other, and that each target's bands
+ * split the order's words: the bands share the words out, they never change how many there are.
+ */
+function assertBandWords(
+  tgtLangs: readonly string[],
+  bands: BandWordCounts,
+  wordCount: number,
+): void {
+  const given = Object.keys(bands.byTarget);
+  if (given.length !== tgtLangs.length || tgtLangs.some((t) => !(t in bands.byTarget))) {
+    throw new RangeError(
+      "the words per band must name every target language of the order, and only the order's own",
+    );
+  }
+  for (const [tgtLang, words] of Object.entries(bands.byTarget)) {
+    const total = bandWordsTotal(words);
+    if (total !== wordCount) {
+      throw new RangeError(
+        `the bands for ${tgtLang} add up to ${total} words, not the order's ${wordCount}`,
+      );
+    }
+  }
+}
+
+/**
+ * The words per band the order was priced with (issue #159, spec §4c), or `null` for an order
+ * priced on its total or per file. Targets in code-unit order, bands best first.
+ */
+export function getOrderBandWords(
+  db: Database.Database,
+  orderId: number,
+): BandWordCounts | null {
+  const rows = db
+    .prepare('SELECT tgt_lang, band, words FROM order_band_words WHERE order_id = ?')
+    .all(orderId) as Array<{ tgt_lang: string; band: PriceBand; words: number }>;
+  if (rows.length === 0) return null;
+  const raw: Record<string, Partial<Record<PriceBand, number>>> = {};
+  for (const row of rows) (raw[row.tgt_lang] ??= {})[row.band] = row.words;
+  return sortedBands({ byTarget: raw });
+}
+
 function assertFileCounts(
   fileIds: readonly number[],
   counts: ReadonlyMap<number, number>,

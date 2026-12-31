@@ -15,6 +15,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
 
+import { PRICE_BAND_LABELS, PRICE_BANDS } from '@cat-tool/portal-core';
 import { describe, expect, it } from 'vitest';
 
 const publicDir = join(dirname(fileURLToPath(import.meta.url)), 'public');
@@ -23,6 +24,20 @@ const publicDir = join(dirname(fileURLToPath(import.meta.url)), 'public');
 const PWN = (field: string) => `<i data-pwn="${field}">x</i>`;
 
 type Canned = Record<string, { status?: number; json: unknown }>;
+
+/**
+ * What the server answers whatever the test: the match bands (issue #159), the server's own list,
+ * which every rates screen asks for. A test may still override it.
+ */
+const ALWAYS: Canned = {
+  '/api/admin/price-bands': {
+    json: PRICE_BANDS.map((band) => ({
+      band,
+      label: PRICE_BAND_LABELS[band],
+      discountable: band !== 'no_match',
+    })),
+  },
+};
 
 /** Loads `file` as a browser would and returns every HTML string it assigned, plus its context. */
 async function loadPage(
@@ -95,7 +110,7 @@ async function loadPage(
     console,
     fetch: async (path: string, init?: { method?: string; body?: unknown }) => {
       requests.push({ path, method: init?.method ?? 'GET', body: init?.body });
-      const hit = canned[path.split('?')[0]!];
+      const hit = canned[path.split('?')[0]!] ?? ALWAYS[path.split('?')[0]!];
       const status = hit?.status ?? (hit ? 200 : 404);
       return { ok: status < 400, status, json: async () => hit?.json ?? {} };
     },
@@ -968,5 +983,86 @@ describe('a client’s contacts screen (issue #318)', () => {
     await (context.renderClients as () => Promise<void>)();
     expect(renders.at(-1)).toContain('data-client-contacts="3"');
     expect(renders.at(-1)).toContain('data-link-switch="3" data-enabled="true"');
+  });
+});
+
+describe('pricing by match band (issue #159)', () => {
+  const tgt = order.tgtLangs[0]!;
+  const bandDetail = {
+    ...detail,
+    pricesByBand: true,
+    hasClientMemory: true,
+    priceBands: ALWAYS['/api/admin/price-bands']!.json,
+    bandWords: null,
+    memoryAnalysis: {
+      analysedAt: '2026-12-31T09:30:00.000Z',
+      files: [{ fileId: 1, bands: { [tgt]: { exact: 9, no_match: 6 } } }],
+      suggested: { byTarget: { [tgt]: { exact: 9, no_match: 6 } } },
+    },
+  };
+
+  it('pre-fills the words per band from the count against the memory, as text', async () => {
+    const { renders, context } = await loadPage(
+      'admin.js',
+      { '/api/admin/orders/1': { json: bandDetail } },
+      { portal_admin_token: 't' },
+    );
+    await (context.renderOrderDetail as (id: number) => Promise<void>)(1);
+    const page = renders.join('\n');
+    expect(page).toMatch(/data-band="exact" value="9"/);
+    expect(page).toMatch(/data-band="no_match" value="6"/);
+    expect(page).toMatch(/data-band="fuzzy_95_99" value="0"/);
+    expect(page).toContain('Count against the client’s memory');
+    expect(page).toContain('Exact match: 9; New words: 6');
+    expectOnlyText(renders, ['file', 'tgt']);
+  });
+
+  it('asks for the count when there is none, and offers nothing without a memory', async () => {
+    const none = await loadPage(
+      'admin.js',
+      { '/api/admin/orders/1': { json: { ...bandDetail, memoryAnalysis: null } } },
+      { portal_admin_token: 't' },
+    );
+    await (none.context.renderOrderDetail as (id: number) => Promise<void>)(1);
+    expect(none.renders.join('\n')).toContain('No count against the client’s memory yet');
+    const noMemory = await loadPage(
+      'admin.js',
+      {
+        '/api/admin/orders/1': {
+          json: { ...bandDetail, hasClientMemory: false, memoryAnalysis: null },
+        },
+      },
+      { portal_admin_token: 't' },
+    );
+    await (noMemory.context.renderOrderDetail as (id: number) => Promise<void>)(1);
+    expect(noMemory.renders.join('\n')).toContain('No memory is linked to this client');
+    expect(noMemory.renders.join('\n')).not.toContain('id="memory-analysis"');
+  });
+
+  it('shows a rate’s band percentages and a field for each band that can be discounted', async () => {
+    const { renders, context } = await loadPage(
+      'admin.js',
+      {
+        '/api/admin/rates': {
+          json: [
+            {
+              srcLang: 'en',
+              tgtLang: 'fr',
+              ratePerWord: 0.2,
+              minimumPrice: 10,
+              minWordsPerFile: 0,
+              bandPercents: { exact: 30 },
+            },
+          ],
+        },
+        '/api/admin/rush': { json: { defaultPercent: null, maxPercent: 300 } },
+      },
+      { portal_admin_token: 't' },
+    );
+    await (context.renderRates as () => Promise<void>)();
+    const page = renders.at(-1)!;
+    expect(page).toContain('Exact match: 30%');
+    expect(page).toContain('name="band_fuzzy_50_74"');
+    expect(page).not.toContain('name="band_no_match"');
   });
 });

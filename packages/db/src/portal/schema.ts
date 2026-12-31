@@ -729,6 +729,70 @@ const v17: Migration = {
   },
 };
 
+/**
+ * Pricing by match band against a client's memory (issue #159, portal-v0-spec.md §4c). A frozen
+ * snapshot of `PRICE_BANDS` and `DISCOUNT_BANDS` (`portal-core`), as every list in a migration is.
+ */
+const V18_PRICE_BANDS = [
+  'exact',
+  'fuzzy_95_99',
+  'fuzzy_85_94',
+  'fuzzy_75_84',
+  'fuzzy_50_74',
+  'no_match',
+] as const;
+const V18_DISCOUNT_BANDS = V18_PRICE_BANDS.filter((b) => b !== 'no_match');
+
+/**
+ * v18: a rate's percentage per band, a client's rate's own, the analysis of each upload against the
+ * client's memory per target language (advice, replaced whole on each run), and the words per band
+ * the admin confirmed in pricing. All absence-based and additive: no row is the full rate, no
+ * analysis and a pricing on the total.
+ */
+const v18: Migration = {
+  version: 18,
+  description:
+    'match-band percentages on rates, memory analysis and band words (issue #159)',
+  up(db) {
+    db.exec(`
+      CREATE TABLE rate_band (
+        rate_id INTEGER NOT NULL REFERENCES rate(id) ON DELETE CASCADE,
+        band    TEXT    NOT NULL CHECK (band IN (${sqlList(V18_DISCOUNT_BANDS)})),
+        percent INTEGER NOT NULL CHECK (percent BETWEEN 0 AND 100),
+        PRIMARY KEY (rate_id, band)
+      );
+
+      CREATE TABLE client_rate_band (
+        client_rate_id INTEGER NOT NULL REFERENCES client_rate(id) ON DELETE CASCADE,
+        band           TEXT    NOT NULL CHECK (band IN (${sqlList(V18_DISCOUNT_BANDS)})),
+        percent        INTEGER NOT NULL CHECK (percent BETWEEN 0 AND 100),
+        PRIMARY KEY (client_rate_id, band)
+      );
+
+      CREATE TABLE order_memory_analysis (
+        order_id    INTEGER PRIMARY KEY REFERENCES translation_order(id),
+        analysed_at TEXT    NOT NULL
+      );
+
+      CREATE TABLE source_file_band (
+        source_file_id INTEGER NOT NULL REFERENCES source_file(id),
+        tgt_lang       TEXT    NOT NULL,
+        band           TEXT    NOT NULL CHECK (band IN (${sqlList(V18_PRICE_BANDS)})),
+        words          INTEGER NOT NULL CHECK (words >= 0),
+        PRIMARY KEY (source_file_id, tgt_lang, band)
+      );
+
+      CREATE TABLE order_band_words (
+        order_id INTEGER NOT NULL REFERENCES translation_order(id),
+        tgt_lang TEXT    NOT NULL,
+        band     TEXT    NOT NULL CHECK (band IN (${sqlList(V18_PRICE_BANDS)})),
+        words    INTEGER NOT NULL CHECK (words >= 0),
+        PRIMARY KEY (order_id, tgt_lang, band)
+      );
+    `);
+  },
+};
+
 export const PORTAL_MIGRATIONS: readonly Migration[] = [
   v1,
   v2,
@@ -747,4 +811,5 @@ export const PORTAL_MIGRATIONS: readonly Migration[] = [
   v15,
   v16,
   v17,
+  v18,
 ];

@@ -5013,6 +5013,29 @@ the first in any file this product writes (`sqlite_sequence` appears beside the 
   through the routes, including a foreign file, a missing comment, an admin's attempt and a whole second round;
   removing the actor check fails three tests. Not verified: the pages in a browser by a client, and an email
   through a real SMTP server.
+- **Issue #159 · ~~A portal quote that reflects the client's own memory~~ · DONE — `PRICE_BANDS`, band pricing and `bandLineTotal` in `portal-core/src/pricing.ts`, band lines in `quote.ts`, portal v18 in `db/src/portal/schema.ts`, `db/src/portal/memory-bands.ts` (`analyseOrderAgainstMemory`), band percentages in `rates.ts`, `bandWords` in `setWordCountAndPrice`, `POST /api/admin/orders/:id/memory-analysis` in `portal-server/src/app.ts`, the band form in `public/admin.js`**
+  (2026-12-31, `portal-v0-spec.md` §4c.) Louis chose the scope before any code: the admin counts an order's uploads
+  against the client's linked memory by match band, as advice; a rate may carry a percentage per band, set by the
+  admin, and with none every band is the full rate, so no existing price moves; the quote shows a line per band;
+  and no public calculator, so the rate card stays private. TypeScript, since the matching is the existing exact and
+  FS-2 lookups and nothing measured points at the language. The bands are the vendor tiers' names without `ice`
+  (a test ties the two lists), so a band means the same in a vendor's pay and a client's price. The analysis opens
+  the `.ctm` read-only as the client's export does, segments each DOCX with `core`'s rules, looks each sentence up
+  by hash and then by FS-2 score from 50, and for an update order skips the sentences of the version it replaces, so
+  the bands split the same changed words the update is quoted on. The bands split the order's words and never change
+  them: every target's bands must add up to the confirmed word count, a rate cannot price by band and carry a
+  per-file minimum (nobody has said which words a minimum counts), and an order is priced by band or per file, not
+  both. Each band's amount is rounded to the cent before the line is summed, so a quote's band rows add up to its line.
+  The PR review caught two gaps, both fixed with a test that fails without them: the analysis went straight to
+  `assembleFile`, which reads a package whole, so a small upload that inflates past the word counter's cap could
+  stall the request thread (it now asks `countDocxWords` first, as `countChangedDocxWords` does); and an update
+  order's file whose earlier version had gone missing was counted as all new, where it is now not counted.
+  Verified: the pricing and quote arithmetic in `portal-core`; the analysis against a real `.ctm` (exact, fuzzy, new,
+  a target the memory has nothing for, a file it cannot count, an update order, a rerun, an unreadable memory), the
+  memory's bytes unchanged afterwards; the routes, including a client's 401, the client's order showing no band; a
+  broken exact lookup fails three tests; the admin's order and rates screens in Chromium against a running portal,
+  from the count to a band price and a quote whose band rows add up to it. Not verified: a real client memory, a real
+  Word file, and the quote printed.
 
 ### Epic 14 — Tenancy (spec'd 2026-10-23, not started)
 

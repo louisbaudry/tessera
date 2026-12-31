@@ -5,6 +5,8 @@
  * server. A form makes these checks necessary: a typo should be a clear 400, never a database error.
  */
 
+import { DISCOUNT_BANDS, isBandPercent, type DiscountBand } from '@cat-tool/portal-core';
+
 /** A language tag as the portal uses it: `en`, `pt-BR`, `zh-Hant`. Not a full BCP-47 grammar on purpose. */
 const LANGUAGE_TAG = /^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8}){0,3}$/;
 
@@ -62,6 +64,8 @@ export function checkRateInput(body: unknown):
       minimumPrice: number;
       /** Words a file counts as at least when priced; absent is off (portal-v0-spec.md §4b). */
       minWordsPerFile?: number;
+      /** A percentage of the rate per match band; absent is the full rate (spec §4c). */
+      bandPercents?: Partial<Record<DiscountBand, number>>;
     }
   | { problem: string } {
   const b = (body ?? {}) as Record<string, unknown>;
@@ -97,11 +101,36 @@ export function checkRateInput(body: unknown):
   ) {
     return { problem: 'minWordsPerFile must be a non-negative whole number' };
   }
+  // A percentage per band (issue #159, spec §4c): an object of band to whole percentage, only the
+  // bands that may be discounted. An empty object or none is the full rate in every band.
+  const { bandPercents } = b;
+  const bands: Partial<Record<DiscountBand, number>> = {};
+  if (bandPercents !== undefined && bandPercents !== null) {
+    if (typeof bandPercents !== 'object' || Array.isArray(bandPercents)) {
+      return { problem: 'bandPercents must be an object of band to percentage' };
+    }
+    for (const [band, percent] of Object.entries(bandPercents)) {
+      if (!(DISCOUNT_BANDS as readonly string[]).includes(band)) {
+        return { problem: `bandPercents names no band that can be discounted: ${band}` };
+      }
+      if (!isBandPercent(percent)) {
+        return { problem: "a band's percentage must be a whole number from 0 to 100" };
+      }
+      bands[band as DiscountBand] = percent;
+    }
+  }
+  const byBand = Object.keys(bands).length > 0;
+  if (byBand && (minWordsPerFile ?? 0) > 0) {
+    return {
+      problem: 'a rate prices by match band or with a per-file minimum, not both',
+    };
+  }
   return {
     srcLang: src,
     tgtLang: tgt,
     ratePerWord,
     minimumPrice,
     ...(minWordsPerFile === undefined ? {} : { minWordsPerFile }),
+    ...(byBand ? { bandPercents: bands } : {}),
   };
 }

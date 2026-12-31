@@ -8,7 +8,7 @@
  * carries no script: the admin opens it from a blob on the portal's origin.
  */
 
-import type { Quote } from '@cat-tool/portal-core';
+import { PRICE_BAND_LABELS, type Quote } from '@cat-tool/portal-core';
 
 import { escapeHtml } from './page.js';
 
@@ -54,7 +54,22 @@ export function renderQuoteHtml(input: QuotePageInput): string {
               `<td class="n">${escapeHtml(money.format(line.ratePerWord))}${
                 line.minimumApplied ? ' (minimum price)' : ''
               }</td>` +
-              `<td class="n">${escapeHtml(money.format(line.price))}</td></tr>`,
+              `<td class="n">${escapeHtml(money.format(line.price))}</td></tr>` +
+              // An order priced by match band (issue #159, spec §4c): each band under its line,
+              // at its share of the rate. The amounts add up to the line unless a minimum priced it.
+              (line.bands ?? [])
+                .map(
+                  (band) =>
+                    `<tr class="band"><td>${escapeHtml(PRICE_BAND_LABELS[band.band])}${
+                      band.percent === 100 ? '' : ` (${band.percent}% of the rate)`
+                    }</td>` +
+                    `<td class="n">${words.format(band.words)}</td>` +
+                    `<td class="n">${escapeHtml(
+                      money.format((line.ratePerWord * band.percent) / 100),
+                    )}</td>` +
+                    `<td class="n">${escapeHtml(money.format(band.amount))}</td></tr>`,
+                )
+                .join(''),
           )
           .join('');
   // Rush is its own line after the breakdown, only when the lines and it add up to the total
@@ -86,6 +101,8 @@ export function renderQuoteHtml(input: QuotePageInput): string {
   table { width: 100%; border-collapse: collapse; }
   th, td { text-align: left; padding: .4rem .5rem; border-bottom: 1px solid #ddd; }
   .n { text-align: right; font-variant-numeric: tabular-nums; }
+  tr.band td { color: #444; font-size: 0.9em; }
+  tr.band td:first-child { padding-left: 1.5em; }
   tfoot td { font-weight: 600; border-bottom: none; }
   .note { color: #555; font-size: .85rem; margin-top: 2rem; }
   @media print { body { margin: 0 auto; } .noprint { display: none; } }

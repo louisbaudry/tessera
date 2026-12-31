@@ -462,6 +462,68 @@ A rate can now say "a file counts as at least N words".
   minimum per file type, and a client-side per-file estimate screen (the
   estimate route accepts counts; the screen does not ask for them).
 
+## 4c. A quote by match band against the client's memory (issue #159, 2026-12-31)
+
+Until now an order was priced on its words at one rate per pair, whatever the client's own memory
+already held. Louis decided on 2026-12-31, asked before any code: the admin can have an order's uploads
+counted against the client's linked memory (§9), band by band, as advice; a rate may carry a
+percentage per band, which only the admin sets; with none set every band is full price, so no price
+that exists today moves; and the quote shows a line per band. The stack is TypeScript: the matching
+is the existing exact and FS-2 fuzzy lookups, and no measurement points at the language. Declined: a
+public price calculator with no sign-in (it publishes the rate card, and what range to show is a
+commercial choice not made), the calculator alone, and bands shown with no effect on price.
+
+- **The bands are the vendor tiers' names, without the context tier.** `PRICE_BANDS`
+  (`portal-core/src/pricing.ts`): `exact`, `fuzzy_95_99`, `fuzzy_85_94`, `fuzzy_75_84`, `fuzzy_50_74`
+  and `no_match`, each named as in `RATE_TIERS` (`vendor-core`, a test in `db` ties the two lists) so a
+  band means the same in a vendor's pay and a client's price. `ice` is left out: a portal upload is
+  matched against a memory, not placed in a project, and its neighbours' hashes are not compared. A
+  repeat inside the upload is not a band either (it is counted as whatever the memory says); a
+  repetitions band is not built.
+- **The analysis is the admin's, run on request, and only advice.** `POST
+  /api/admin/orders/:id/memory-analysis` opens the client's linked `.ctm` read-only (`openReadOnly`, as
+  the client's export does: the CAT server may have it open), segments each DOCX upload with `core`'s
+  rules (`assembleFile`, the update order's path), and for each requested target language puts each
+  countable sentence's words in a band: `exact` when the memory has the sentence by hash
+  (`retrievePair`), else the band of the best FS-2 score (`retrieveFuzzy`, floor 50, only for a
+  language that spaces its words), else `no_match`. A semantic match is never consulted (spec
+  `semantic-matching-spec.md` §4). The counts are stored per file and target
+  (`source_file_band`, portal v18), replaced whole on each run with the run's time, and shown to the
+  admin per target. A client with no linked memory is a 409; a file that is not a DOCX, a language
+  with no segmentation rules, a package the word counter declines (past its inflation cap), and an
+  update order's file whose earlier version can no longer be read are listed as not counted, never
+  counted as all new. It runs on the request thread like the word
+  count (§4): one admin's request, one order. Nothing here is logged: reading is not a change, and the
+  counts decide nothing until the admin confirms them.
+- **A rate's percentage per band, absence-based.** `rate_band` and `client_rate_band` (portal v18) hold,
+  for a pair, a whole percentage from 0 to 100 of the per-word rate for each band but `no_match`, which
+  is always the full rate. No row is 100. The percentages are part of the rate: they are saved with it,
+  replaced with it whole, and a client's own rate brings its own (none is all 100, never the default's,
+  §3a). **A rate may price by band or carry a per-file minimum, not both** (a 400): whether a minimum
+  counts raw or discounted words is a rule nobody has set.
+- **Pricing by band is a confirmation, like the per-file counts.** The admin's pricing may carry
+  `bandWords`, the words per band for each requested target language, pre-filled from the analysis.
+  Every target's bands must add up to the same total, which is the order's `word_count` (the bands
+  split the words; they never change them), and `fileWordCounts` cannot come with it. Each target's
+  line is `max(minimum price, sum of words x rate x percent / 100)`, rounded to the cent
+  (`estimateOrder` with band counts); rush is on top as always (§2b). The counts are stored in
+  `order_band_words` (portal v18) by `setWordCountAndPrice`, in `order.priced`'s detail (`bands`), and
+  cleared by a pricing that names none: every pricing states its terms. A pair whose rate has no
+  percentages prices the same from bands as from the total.
+- **The quote shows the bands.** `quoteFor` given the band counts recomputes the lines from them, and
+  each target's line carries a sub-line per band with words, percentage and amount, shown only when they
+  add up to the stored price, as before. Bands with no words are left out.
+- **What the client sees.** The client's rates (`GET /api/client/rates`) carry the percentages of their
+  own rates: they are the client's prices. The client's own estimate before pricing is still on the
+  total at the full rate, an upper bound; the confirmed price is the binding one, approved as before.
+  The analysis and the band counts are not on any client route.
+- **Margins are the admin's call.** A client discount lowers the price, never a vendor's pay, which locks
+  from the vendor's own rates (`vendor-spec.md`); nothing warns when a band price falls below what a
+  vendor is paid for it.
+- **Not built:** the public calculator, an `ice` or repetitions band, analysis of a `.txt` or another
+  format, analysis at upload, a client's view of the band split, and a warning on a band price under a
+  vendor's rate.
+
 ## 5. Notification
 
 `NotificationService` interface (`packages/portal-core/src/notify.ts`) with
@@ -580,6 +642,16 @@ are the model, and the portal shares their rules rather than copying them.
   operator's absolute path, never sent to a client), name, linked_at; unique
   per (client_id, kind) (v6, backlog `#127`, §9). Paths, not translation
   content: the files stay where their owner keeps them.
+- `rate_band` and `client_rate_band` — a rate's (or a client's own rate's)
+  whole percentage from 0 to 100 per match band but `no_match`; no row is
+  the full rate; removed with the rate (v18, issue #159, §4c)
+- `order_memory_analysis` and `source_file_band` — when an order's uploads
+  were last counted against the client's memory, and each file's words per
+  band for each target language; advice, replaced whole on each run, never
+  on a client route (v18, §4c)
+- `order_band_words` — the admin's confirmed words per band for each target,
+  written with the price of an order priced by band and cleared by a pricing
+  that names none (v18, §4c)
 
 Files are stored on local disk under a configurable storage root
 (mirrors the existing `account.storage_root` pattern in
