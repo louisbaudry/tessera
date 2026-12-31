@@ -8,7 +8,9 @@
  * was checked, so what was vetted is what is dialled (a name that resolves
  * differently a moment later cannot redirect the call). Redirects are never
  * followed, TLS is verified against the host name, the request times out, and
- * at most a few KiB of the answer is read and none of it is kept.
+ * at most a few KiB of the answer is read and none of it is kept. The port is
+ * 443 unless the operator lists another (issue #457), and the list in force at
+ * each attempt is the one checked, so a port taken off it stops deliveries.
  */
 import { lookup as dnsLookup } from 'node:dns/promises';
 import { request as httpsRequest } from 'node:https';
@@ -57,6 +59,8 @@ export interface SenderDeps {
   readonly timeoutMs?: number;
   /** Extra `ca` certificates to trust. Only a test uses it. */
   readonly ca?: string | Buffer;
+  /** The operator's ports besides 443 (`WEBHOOK_EXTRA_PORTS`); absent is 443 only. */
+  readonly allowedPorts?: readonly number[];
 }
 
 const fail = (error: string, httpStatus: number | null = null): WebhookAttempt => ({
@@ -99,7 +103,10 @@ export function createWebhookSender(deps: SenderDeps = {}): WebhookSender {
   return async (delivery, now = new Date()) => {
     // The URL was checked when it was registered and is checked again: a stored
     // value is not trusted just because it was once valid.
-    const checked = validateWebhookUrl(delivery.url);
+    const checked = validateWebhookUrl(
+      delivery.url,
+      deps.allowedPorts ? { allowedPorts: deps.allowedPorts } : {},
+    );
     if (!checked.ok) return fail('url');
     const vetted = await vetHost(checked.host, deps);
     if (!vetted.ok) return fail(vetted.error);
@@ -119,6 +126,7 @@ export function createWebhookSender(deps: SenderDeps = {}): WebhookSender {
         {
           method: 'POST',
           hostname: checked.host,
+          port: checked.port,
           path: `${checked.url.pathname}${checked.url.search}`,
           headers: {
             'content-type': 'application/json',

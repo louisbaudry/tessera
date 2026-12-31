@@ -113,6 +113,31 @@ describe('registering an endpoint', () => {
     expect(() => endpoint('https://h9.example.com/')).toThrow(/at most/);
   });
 
+  it('takes a port the operator allows, and stores the URL with it (issue #457)', () => {
+    const url = 'https://hooks.example.com:8443/in';
+    const made = addWebhookEndpoint(db, {
+      url,
+      actor: owner,
+      now: NOW,
+      allowedPorts: [8443],
+    });
+    expect(made.host).toBe('hooks.example.com:8443');
+    expect(
+      (
+        db.prepare('SELECT url FROM webhook_endpoint WHERE id = ?').get(made.id) as {
+          url: string;
+        }
+      ).url,
+    ).toBe(url);
+    expect(() =>
+      addWebhookEndpoint(db, {
+        url: 'https://hooks.example.com:9000/',
+        actor: owner,
+        allowedPorts: [8443],
+      }),
+    ).toThrow(/443 or one this server allows \(8443\)/);
+  });
+
   it('is removed with its queue, logged, and a second removal says there was none', () => {
     const made = endpoint();
     enqueueWebhookPing(db, made.id, NOW);

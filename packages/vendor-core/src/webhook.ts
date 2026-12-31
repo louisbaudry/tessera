@@ -7,8 +7,9 @@
  * the request are `db`'s and the server's.
  *
  * The server calls a URL a person typed, so every rule here is deliberately
- * narrower than what would merely work: https only, the default port, a host
- * name and never an IP literal, and an address that must be public.
+ * narrower than what would merely work: https only, the default port unless the
+ * operator lists another (issue #457), a host name and never an IP literal, and
+ * an address that must be public.
  */
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { isIP } from 'node:net';
@@ -145,15 +146,74 @@ export function nextAttemptDelayMs(attempts: number): number | null {
 
 /** Why a URL cannot be an endpoint, or the parsed URL when it can. */
 export type UrlCheck =
-  | { readonly ok: true; readonly url: URL; readonly host: string }
+  | {
+      readonly ok: true;
+      readonly url: URL;
+      readonly host: string;
+      /** 443, or one of the operator's extra ports. */
+      readonly port: number;
+    }
   | { readonly ok: false; readonly reason: string };
+
+/** The default https port, always allowed. */
+export const DEFAULT_WEBHOOK_PORT = 443;
+/**
+ * The lowest extra port an operator may allow (issue #457, Louis 2026-12-31): the ports below it
+ * are the well-known services (SSH, mail, DNS and the like), which a webhook never needs.
+ */
+export const MIN_EXTRA_WEBHOOK_PORT = 1024;
+export const MAX_WEBHOOK_PORT = 65535;
+
+/** What a URL is checked against beyond the fixed rules. */
+export interface WebhookUrlOptions {
+  /**
+   * Ports besides 443 the operator allows (`WEBHOOK_EXTRA_PORTS`, read by
+   * {@link parseWebhookPorts}). Absent or empty is 443 only.
+   */
+  readonly allowedPorts?: readonly number[];
+}
+
+/**
+ * The operator's extra webhook ports, from `WEBHOOK_EXTRA_PORTS`: a comma-separated list of
+ * integers from {@link MIN_EXTRA_WEBHOOK_PORT} to {@link MAX_WEBHOOK_PORT}. Unset or blank is
+ * none, so 443 alone. Both servers read the same variable, so one deployment has one list.
+ *
+ * @param raw The variable's value.
+ * @returns The ports, sorted and without repeats; never 443, which needs no listing.
+ * @throws Error naming the entry that is not a port in the range, so a server refuses to start
+ *   on a list it would otherwise read wrongly.
+ */
+export function parseWebhookPorts(raw: string | undefined): readonly number[] {
+  const text = raw?.trim() ?? '';
+  if (text === '') return [];
+  const ports = new Set<number>();
+  for (const entry of text.split(',')) {
+    const value = entry.trim();
+    const port = /^\d{1,5}$/.test(value) ? Number(value) : NaN;
+    if (port === DEFAULT_WEBHOOK_PORT) continue;
+    if (!(port >= MIN_EXTRA_WEBHOOK_PORT && port <= MAX_WEBHOOK_PORT)) {
+      throw new Error(
+        `WEBHOOK_EXTRA_PORTS: "${value}" is not a port from ${MIN_EXTRA_WEBHOOK_PORT} to ${MAX_WEBHOOK_PORT}`,
+      );
+    }
+    ports.add(port);
+  }
+  return [...ports].sort((a, b) => a - b);
+}
 
 /**
  * The shape rules, before any address is looked at: `https` only, no user info,
- * no fragment, the default port, a host name and never an IP literal. A
- * deployment that needs another port is a later, deliberate change.
+ * no fragment, the default port or one the operator listed, a host name and never
+ * an IP literal. The sender runs this again on every attempt with the list in force
+ * then, so a port taken off the list stops deliveries to it.
+ *
+ * @param raw The URL as typed or stored.
+ * @param options The operator's extra ports.
  */
-export function validateWebhookUrl(raw: string): UrlCheck {
+export function validateWebhookUrl(
+  raw: string,
+  options: WebhookUrlOptions = {},
+): UrlCheck {
   if (raw.length === 0 || raw.length > MAX_WEBHOOK_URL_LENGTH) {
     return { ok: false, reason: `a URL is 1 to ${MAX_WEBHOOK_URL_LENGTH} characters` };
   }
@@ -168,8 +228,18 @@ export function validateWebhookUrl(raw: string): UrlCheck {
     return { ok: false, reason: 'the URL must not carry a user name or password' };
   }
   if (url.hash !== '') return { ok: false, reason: 'the URL must not have a fragment' };
-  if (url.port !== '')
-    return { ok: false, reason: 'only the default https port is allowed' };
+  // The URL parser drops an explicit :443 for https, so an empty port is 443.
+  const port = url.port === '' ? DEFAULT_WEBHOOK_PORT : Number(url.port);
+  if (port !== DEFAULT_WEBHOOK_PORT && !(options.allowedPorts ?? []).includes(port)) {
+    const extra = options.allowedPorts ?? [];
+    return {
+      ok: false,
+      reason:
+        extra.length === 0
+          ? 'only the default https port is allowed'
+          : `the port must be 443 or one this server allows (${extra.join(', ')})`,
+    };
+  }
   const host = url.hostname.toLowerCase();
   const bare = host.replace(/^\[|\]$/g, '');
   if (isIP(bare) !== 0 || /^[0-9.]+$/.test(bare)) {
@@ -181,7 +251,7 @@ export function validateWebhookUrl(raw: string): UrlCheck {
   if (/\.(local|localhost|internal|lan|home|corp|intranet)$/.test(host)) {
     return { ok: false, reason: 'the host must be a public domain name' };
   }
-  return { ok: true, url, host };
+  return { ok: true, url, host, port };
 }
 
 /** The four bytes of a dotted IPv4 address, or null. */

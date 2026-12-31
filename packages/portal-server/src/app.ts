@@ -390,7 +390,11 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
 
   const dispatcher = new PortalWebhookDispatcher({
     db,
-    send: options.webhooks?.send ?? createWebhookSender(),
+    send:
+      options.webhooks?.send ??
+      createWebhookSender(
+        config.webhookPorts ? { allowedPorts: config.webhookPorts } : {},
+      ),
     ...(options.webhooks?.now ? { now: options.webhooks.now } : {}),
     ...(options.webhooks?.tickMs === undefined
       ? {}
@@ -1448,6 +1452,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     dispatcher,
     ...(options.webhooks?.resolve ? { resolve: options.webhooks.resolve } : {}),
     ...(options.webhooks?.isPublic ? { isPublic: options.webhooks.isPublic } : {}),
+    ...(config.webhookPorts ? { allowedPorts: config.webhookPorts } : {}),
   });
 
   app.get('/api/admin/rush', async () => ({

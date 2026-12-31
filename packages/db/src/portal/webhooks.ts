@@ -45,12 +45,13 @@ export class PortalWebhookError extends Error {
 /** A registered endpoint as the admin sees it: never the secret, never the path or query. */
 export interface PortalWebhookEndpointView extends EndpointCounts {
   readonly id: number;
+  /** The URL's host, with its port when that is not 443. */
   readonly host: string;
   readonly createdAt: string;
 }
 
 /**
- * Registers an endpoint. The URL must pass `validateWebhookUrl` (https, the default port, a public
+ * Registers an endpoint. The URL must pass `validateWebhookUrl` (https, 443 or a port the operator lists, a public
  * host name); the addresses it resolves to are checked by the caller before this and again on
  * every attempt. Logged as `webhook.created` with the host as detail.
  *
@@ -59,10 +60,22 @@ export interface PortalWebhookEndpointView extends EndpointCounts {
  */
 export function addPortalWebhook(
   db: Database.Database,
-  options: { readonly url: string; readonly actor: AuditActor; readonly now?: Date },
+  options: {
+    readonly url: string;
+    readonly actor: AuditActor;
+    readonly now?: Date;
+    /** The operator's ports besides 443 (issue #457); absent is 443 only. */
+    readonly allowedPorts?: readonly number[];
+  },
 ): { readonly id: number; readonly host: string; readonly secret: string } {
-  const checked = validateWebhookUrl(options.url.trim());
+  const checked = validateWebhookUrl(
+    options.url.trim(),
+    options.allowedPorts ? { allowedPorts: options.allowedPorts } : {},
+  );
   if (!checked.ok) throw new PortalWebhookError(checked.reason);
+  // What the list and the log show: the host, with its port when it is not 443 (issue #457), so
+  // two receivers on one host can be told apart. `URL.host` omits the default port.
+  const shown = checked.url.host;
   const secret = generateWebhookSecret();
   const at = (options.now ?? new Date()).toISOString();
   return db.transaction(() => {
@@ -77,16 +90,16 @@ export function addPortalWebhook(
         .prepare(
           `INSERT INTO webhook_endpoint (url, host, secret, created_at) VALUES (?, ?, ?, ?)`,
         )
-        .run(checked.url.toString(), checked.host, secret, at).lastInsertRowid,
+        .run(checked.url.toString(), shown, secret, at).lastInsertRowid,
     );
     appendAuditEvent(db, {
       actor: options.actor,
       action: 'webhook.created',
       subjectType: 'webhook_endpoint',
       subjectId: String(id),
-      detail: { host: checked.host },
+      detail: { host: shown },
     });
-    return { id, host: checked.host, secret };
+    return { id, host: shown, secret };
   })();
 }
 

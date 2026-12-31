@@ -72,6 +72,23 @@ describe('portal webhook endpoints (issue #425)', () => {
     expect(JSON.parse(event.detail)).toEqual({ host: 'hooks.example.com' });
   });
 
+  it('takes a port the operator allows (issue #457)', () => {
+    const made = addPortalWebhook(db, {
+      url: 'https://hooks.example.com:8443/in',
+      actor: TEST_ACTOR,
+      allowedPorts: [8443],
+    });
+    expect(made.host).toBe('hooks.example.com:8443');
+    expect(listPortalWebhooks(db)[0]!.host).toBe('hooks.example.com:8443');
+    expect(() =>
+      addPortalWebhook(db, {
+        url: 'https://hooks.example.com:9000/',
+        actor: TEST_ACTOR,
+        allowedPorts: [8443],
+      }),
+    ).toThrow(PortalWebhookError);
+  });
+
   it('refuses another port, plain http, an address and a fourth endpoint', () => {
     for (const url of [
       'https://hooks.example.com:8443/x',

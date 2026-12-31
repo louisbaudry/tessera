@@ -5036,6 +5036,20 @@ the first in any file this product writes (`sqlite_sequence` appears beside the 
   broken exact lookup fails three tests; the admin's order and rates screens in Chromium against a running portal,
   from the count to a band price and a quote whose band rows add up to it. Not verified: a real client memory, a real
   Word file, and the quote printed.
+- **Issue #457 · ~~Webhook ports other than 443~~ · DONE — `parseWebhookPorts` and `validateWebhookUrl` in `vendor-core/src/webhook.ts`, the port in `webhook-http/src/index.ts`, `webhookPorts` in both servers' `config.ts`**
+  (2026-12-31.) Louis chose an operator's list, ports 1024 and up, and TypeScript. `WEBHOOK_EXTRA_PORTS` is one
+  comma-separated list that both servers read, so a deployment has one answer; a tenant cannot widen it, and an
+  entry outside 1024 to 65535 (or not a number) stops the server at start, naming the entry, rather than being
+  read as something else. `validateWebhookUrl` takes the list and every other rule stays (https, a host name, a
+  public address); the sender checks it again on every attempt with the list in force then, so a port taken off
+  stops deliveries to it, and it now dials the port it checked. The stored and shown host carries a port that is not
+  443 (`URL.host`), so two receivers on one host can be told apart in the list and the audit detail. What it
+  taught: the request never set a port, so 443 was a property of the HTTPS client's default and not of the code;
+  the port is now passed explicitly and a test asserts 443 when none is named. Verified: the parser and the URL
+  check, the sender (8443 dialled, refused once off the list), both servers' registration routes and config,
+  removing the port from the request or the list from the portal's route fails a test. Not verified: a delivery
+  to a real receiver on another port. The CAT SPA's form has no port hint to change; the portal's tab now says the
+  operator may allow another.
 
 ### Epic 14 — Tenancy (spec'd 2026-10-23, not started)
 

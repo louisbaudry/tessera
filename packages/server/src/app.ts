@@ -2885,7 +2885,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
   const dispatcher = new WebhookDispatcher({
     storageRoot: config.storageRoot,
     platform,
-    send: webhookOptions.send ?? defaultWebhookSender(),
+    send: webhookOptions.send ?? defaultWebhookSender(config.webhookPorts),
     ...(webhookOptions.tickMs !== undefined ? { tickMs: webhookOptions.tickMs } : {}),
     ...(webhookOptions.now ? { now: webhookOptions.now } : {}),
     onError: (err) => app.log.error({ err }, 'a webhook pass failed'),
@@ -2912,6 +2912,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     dispatcher,
     ...(webhookOptions.resolve ? { resolve: webhookOptions.resolve } : {}),
     ...(webhookOptions.isPublic ? { isPublic: webhookOptions.isPublic } : {}),
+    ...(config.webhookPorts ? { allowedPorts: config.webhookPorts } : {}),
   });
   dispatcher.start();
 

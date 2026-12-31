@@ -161,4 +161,16 @@ describe('loadConfig', () => {
       );
     }
   });
+
+  it('reads the extra webhook ports, none by default, and refuses a bad entry (issue #457)', () => {
+    expect(loadConfig({}).webhookPorts).toBeUndefined();
+    expect(loadConfig({ WEBHOOK_EXTRA_PORTS: '' }).webhookPorts).toBeUndefined();
+    expect(loadConfig({ WEBHOOK_EXTRA_PORTS: '443' }).webhookPorts).toBeUndefined();
+    expect(loadConfig({ WEBHOOK_EXTRA_PORTS: '9000,8443' }).webhookPorts).toEqual([
+      8443, 9000,
+    ]);
+    expect(() => loadConfig({ WEBHOOK_EXTRA_PORTS: '22' })).toThrow(
+      /WEBHOOK_EXTRA_PORTS/,
+    );
+  });
 });

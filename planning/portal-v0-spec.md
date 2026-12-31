@@ -598,7 +598,9 @@ are the model, and the portal shares their rules rather than copying them.
 - **A client's review is two more events** (issue #177, §2c, portal v17): `order.changes_requested` and
   `order.accepted`, through the same `insertOrderEvent`, with the same body: never the comment or the
   file it names.
-- **Not built:** ports other than 443 (issue #457), a per-event filter, a manual redelivery of a failed row, and a list
+- **Ports other than 443** (issue #457, Louis 2026-12-31): the operator's `WEBHOOK_EXTRA_PORTS`, the CAT server's
+  list (vendor-spec #125 note), 1024 and up, shared by every tenant of the gateway.
+- **Not built:** a per-event filter, a manual redelivery of a failed row, and a list
   of failed deliveries. Each is the CAT server's design when it is wanted.
 
 ## 6. Data model (`packages/db/src/portal/schema.ts`, new `.sqlite` file,
