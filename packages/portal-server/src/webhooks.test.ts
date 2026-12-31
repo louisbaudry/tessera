@@ -21,6 +21,7 @@ import type { TenantPortalConfig } from './tenants.js';
 
 let dir: string;
 let app: FastifyInstance;
+let config: TenantPortalConfig;
 let sent: OutgoingWebhook[];
 let answer: WebhookAttempt;
 // The dispatcher's clock, a minute ahead of the real one: an order's move queues its delivery at the
@@ -39,7 +40,7 @@ const resolve: Resolver = async (host) => {
 
 beforeEach(async () => {
   dir = mkdtempSync(join(tmpdir(), 'cat-portal-webhooks-'));
-  const config: TenantPortalConfig = {
+  config = {
     port: 0,
     dbPath: join(dir, 'portal.sqlite'),
     storageRoot: join(dir, 'storage'),
@@ -55,8 +56,12 @@ beforeEach(async () => {
   answer = { ok: true, httpStatus: 204, error: null };
   clock = NOW;
   hold = null;
-  app = await buildApp({
-    config,
+  app = await open();
+});
+
+async function open(extra: Partial<TenantPortalConfig> = {}): Promise<FastifyInstance> {
+  return buildApp({
+    config: { ...config, ...extra },
     logger: false,
     webhooks: {
       tickMs: 0,
@@ -69,7 +74,7 @@ beforeEach(async () => {
       },
     },
   });
-});
+}
 
 afterEach(async () => {
   await app.close();
@@ -131,6 +136,21 @@ describe('portal webhooks (issue #425)', () => {
     expect(list.body).toContain('hooks.example.com');
     expect(list.body).not.toContain(secret);
     expect(list.body).not.toContain('key=abc');
+  });
+
+  it('takes a port the operator lists, shown with the host, and no other (issue #457)', async () => {
+    await app.close();
+    app = await open({ webhookPorts: [8443] });
+    const token = await admin();
+    const made = await register(token, 'https://hooks.example.com:8443/in');
+    expect(made.statusCode, made.body).toBe(201);
+    expect((made.json() as { webhook: { host: string } }).webhook.host).toBe(
+      'hooks.example.com:8443',
+    );
+    const other = await register(token, 'https://hooks.example.com:9000/in');
+    expect(other.json()).toEqual({
+      error: 'the port must be 443 or one this server allows (8443)',
+    });
   });
 
   it('refuses another port, a name that does not resolve and one that resolves privately', async () => {

@@ -277,10 +277,17 @@ export interface WebhookRouteDeps {
   readonly dispatcher: WebhookDispatcher;
   readonly resolve?: Resolver;
   readonly isPublic?: (address: string) => boolean;
+  /** The operator's ports besides 443 (`WEBHOOK_EXTRA_PORTS`, issue #457). */
+  readonly allowedPorts?: readonly number[];
 }
 
-/** The sender the app uses unless a test injects one. */
-export const defaultWebhookSender = (): WebhookSender => createWebhookSender();
+/**
+ * The sender the app uses unless a test injects one.
+ *
+ * @param allowedPorts The operator's ports besides 443, checked again on every attempt.
+ */
+export const defaultWebhookSender = (allowedPorts?: readonly number[]): WebhookSender =>
+  createWebhookSender(allowedPorts ? { allowedPorts } : {});
 
 /** The tenant's own endpoints: register, list, remove, test. A vendor reaches none of it. */
 export function registerWebhookRoutes(
@@ -310,7 +317,8 @@ export function registerWebhookRoutes(
       const url = req.body?.url;
       if (typeof url !== 'string')
         return reply.code(400).send({ error: 'url must be text' });
-      const shape = validateWebhookUrl(url.trim());
+      const ports = deps.allowedPorts ? { allowedPorts: deps.allowedPorts } : {};
+      const shape = validateWebhookUrl(url.trim(), ports);
       if (!shape.ok) return reply.code(400).send({ error: shape.reason });
       const filter = parseEventFilter(req.body?.events);
       if (!filter.ok) return reply.code(400).send({ error: filter.reason });
@@ -332,6 +340,7 @@ export function registerWebhookRoutes(
       const roster = openOrCreateRoster(storageRoot, tenant);
       try {
         const made = addWebhookEndpoint(roster, {
+          ...ports,
           url,
           events: filter.events,
           actor: deps.sessionActor(req),

@@ -1120,9 +1120,12 @@ rules below are the design, not the detail.
   the signed text so a replay outside the receiver's window (we document five minutes) fails.
 - **The server never trusts a URL it was given.** Two checks, both repeated on **every attempt**
   because DNS can change between registration and delivery (rebinding):
-  1. *Shape* (`validateWebhookUrl`, pure): `https` only, no userinfo, no fragment, the default port
-     only (443), a host name and never an IP literal, at most 2,048 characters. A deployment that
-     needs another port is a later, deliberate change.
+  1. *Shape* (`validateWebhookUrl`, pure): `https` only, no userinfo, no fragment, port 443 or one
+     the operator lists, a host name and never an IP literal, at most 2,048 characters. The list is
+     `WEBHOOK_EXTRA_PORTS` (issue #457, Louis 2026-12-31): comma-separated, each from 1024 to 65535,
+     read by both servers at start (a bad entry stops the server), never set by a tenant. Checked at
+     registration and on every attempt with the list in force then, so a port taken off stops its
+     deliveries; the sender dials the port it checked, and the shown host carries it when not 443.
   2. *Address* (`isPublicAddress`, pure, and a resolver): the name is resolved once, **every**
      address it resolves to must be public, and the connection is made to the address that was
      checked (the `lookup` hook of the HTTPS request), so what was vetted is what is dialled. Not

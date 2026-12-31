@@ -7,6 +7,7 @@ import {
   nextAttemptDelayMs,
   serializeWebhookBody,
   signWebhook,
+  parseWebhookPorts,
   validateWebhookUrl,
   verifyWebhookSignature,
   WEBHOOK_EVENT_TYPES,
@@ -124,6 +125,77 @@ describe('validateWebhookUrl', () => {
 
   it('refuses a URL over the length limit', () => {
     expect(ok('https://hooks.example.com/' + 'a'.repeat(2100))).toBe(false);
+  });
+
+  it('reads an explicit :443 as the default port', () => {
+    expect(validateWebhookUrl('https://hooks.example.com:443/in')).toMatchObject({
+      ok: true,
+      port: 443,
+    });
+  });
+
+  it('accepts a port only when the operator lists it (issue #457)', () => {
+    const allowedPorts = [8443, 9000];
+    expect(
+      validateWebhookUrl('https://hooks.example.com:8443/in', { allowedPorts }),
+    ).toMatchObject({ ok: true, host: 'hooks.example.com', port: 8443 });
+    expect(
+      validateWebhookUrl('https://hooks.example.com/in', { allowedPorts }),
+    ).toMatchObject({
+      ok: true,
+      port: 443,
+    });
+    const other = validateWebhookUrl('https://hooks.example.com:8080/', { allowedPorts });
+    expect(other).toEqual({
+      ok: false,
+      reason: 'the port must be 443 or one this server allows (8443, 9000)',
+    });
+    expect(validateWebhookUrl('https://hooks.example.com:8443/')).toEqual({
+      ok: false,
+      reason: 'only the default https port is allowed',
+    });
+  });
+
+  it('keeps every other rule for a URL on an allowed port', () => {
+    const allowedPorts = [8443];
+    for (const url of [
+      'http://hooks.example.com:8443/',
+      'https://127.0.0.1:8443/',
+      'https://localhost:8443/',
+      'https://user@hooks.example.com:8443/',
+    ]) {
+      expect(validateWebhookUrl(url, { allowedPorts }).ok).toBe(false);
+    }
+  });
+});
+
+describe('parseWebhookPorts', () => {
+  it('is no extra port when unset or blank', () => {
+    expect(parseWebhookPorts(undefined)).toEqual([]);
+    expect(parseWebhookPorts('  ')).toEqual([]);
+  });
+
+  it('reads a list, sorted, without repeats, and drops 443', () => {
+    expect(parseWebhookPorts(' 9000, 8443,443 ,8443')).toEqual([8443, 9000]);
+    expect(parseWebhookPorts('1024,65535')).toEqual([1024, 65535]);
+  });
+
+  it.each([
+    '22',
+    '1023',
+    '0',
+    '65536',
+    '8443x',
+    '-8443',
+    '8443.0',
+    '',
+    '8443,,9000',
+    'all',
+  ])('refuses %j as an entry, naming it', (entry) => {
+    const raw = entry === '' ? '8443, ' : entry;
+    expect(() => parseWebhookPorts(raw)).toThrow(
+      /WEBHOOK_EXTRA_PORTS: ".*" is not a port/,
+    );
   });
 });
 

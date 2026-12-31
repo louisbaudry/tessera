@@ -44,6 +44,7 @@ import { VendorError } from './error.js';
 /** A registered endpoint as the owner sees it: never the secret, never the path or query. */
 export interface WebhookEndpointView {
   readonly id: number;
+  /** The URL's host, with its port when that is not 443. */
   readonly host: string;
   readonly createdAt: string;
   readonly pending: number;
@@ -100,6 +101,7 @@ function checkedEvents(
  * with the host as detail, and the event filter when one is given (issue #206).
  *
  * @param options.events The events the endpoint is sent; absent or null is every one.
+ * @param options.allowedPorts The operator's ports besides 443 the URL may name.
  * @throws VendorError for a URL that is not acceptable, an event filter that is
  *   not (empty, unknown, `ping`), or a fourth endpoint.
  */
@@ -110,10 +112,18 @@ export function addWebhookEndpoint(
     readonly actor: AuditActor;
     readonly now?: Date;
     readonly events?: readonly WebhookFilterableEvent[] | null;
+    /** The operator's ports besides 443 (issue #457); absent is 443 only. */
+    readonly allowedPorts?: readonly number[];
   },
 ): { readonly id: number; readonly host: string; readonly secret: string } {
-  const checked = validateWebhookUrl(options.url.trim());
+  const checked = validateWebhookUrl(
+    options.url.trim(),
+    options.allowedPorts ? { allowedPorts: options.allowedPorts } : {},
+  );
   if (!checked.ok) throw new VendorError(checked.reason);
+  // What the list and the log show: the host, with its port when it is not 443 (issue #457), so
+  // two receivers on one host can be told apart. `URL.host` omits the default port.
+  const shown = checked.url.host;
   const events = checkedEvents(options.events);
   const secret = generateWebhookSecret();
   const at = (options.now ?? new Date()).toISOString();
@@ -129,7 +139,7 @@ export function addWebhookEndpoint(
         .prepare(
           `INSERT INTO webhook_endpoint (url, host, secret, created_at) VALUES (?, ?, ?, ?)`,
         )
-        .run(checked.url.toString(), checked.host, secret, at).lastInsertRowid,
+        .run(checked.url.toString(), shown, secret, at).lastInsertRowid,
     );
     writeEndpointEvents(db, id, events);
     appendAuditEvent(db, {
@@ -137,12 +147,9 @@ export function addWebhookEndpoint(
       action: 'webhook.created',
       subjectType: 'webhook_endpoint',
       subjectId: String(id),
-      detail:
-        events === null
-          ? { host: checked.host }
-          : { host: checked.host, events: [...events] },
+      detail: events === null ? { host: shown } : { host: shown, events: [...events] },
     });
-    return { id, host: checked.host, secret };
+    return { id, host: shown, secret };
   })();
 }
 

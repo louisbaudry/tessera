@@ -203,6 +203,11 @@ front of the server (1 for the Caddy of `deploy/`, which sets it), so the addres
 client's and not the proxy's. Leave it unset on a server reached directly: the forwarded address
 is then ignored, as it must be.
 
+Webhooks go to `https` on port 443 only. To let a receiver use another port, set
+`WEBHOOK_EXTRA_PORTS` to a comma-separated list (each from 1024 to 65535, for example `8443`) on
+both the CAT server and the portal (issue #457). A bad entry stops the server at start. Taking a
+port off the list stops deliveries to endpoints that name it.
+
 Signing in with Microsoft 365 or Google (backlog #214, `planning/sso-spec.md`) is off until the
 operator registers an app with each provider and sets `GOOGLE_OAUTH_CLIENT_ID` and
 `GOOGLE_OAUTH_CLIENT_SECRET`, and `MICROSOFT_OAUTH_CLIENT_ID` and `MICROSOFT_OAUTH_CLIENT_SECRET`

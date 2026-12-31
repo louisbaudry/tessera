@@ -7,6 +7,7 @@ import { resolve } from 'node:path';
 
 import { isCurrencyCode } from '@cat-tool/portal-core';
 import { callbackOrigin, ssoProvidersOf, type SsoProviders } from '@cat-tool/sso-http';
+import { parseWebhookPorts } from '@cat-tool/vendor-core/webhook';
 
 /**
  * The currency a portal's prices are in when nothing names one: what every price showed before
@@ -60,9 +61,15 @@ export interface PortalConfig {
   // to fall back to ConsoleNotificationService (portal-v0-spec.md §5),
   // same "no real email adapter yet" default v0 shipped with.
   readonly smtp: SharedSmtpConfig | undefined;
+  /**
+   * Ports besides 443 a webhook URL may name (`WEBHOOK_EXTRA_PORTS`, issue #457), the same
+   * variable the CAT server reads, shared by every tenant of the gateway. Absent is 443 only.
+   */
+  readonly webhookPorts?: readonly number[];
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): PortalConfig {
+  const webhookPorts = parseWebhookPorts(env.WEBHOOK_EXTRA_PORTS);
   return {
     port: Number(env.PORTAL_PORT ?? 3300),
     dbPath: resolve(env.PORTAL_DB_PATH ?? './data/portal.sqlite'),
@@ -74,6 +81,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): PortalConfig {
     currency: loadCurrency(env),
     ...loadSso(env),
     smtp: loadSmtpConfig(env),
+    ...(webhookPorts.length > 0 ? { webhookPorts } : {}),
   };
 }
 

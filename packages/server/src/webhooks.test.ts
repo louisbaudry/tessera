@@ -207,6 +207,27 @@ describe('registering an endpoint', () => {
     expect(await list(a)).toEqual([]);
   });
 
+  it('takes a port the operator lists, shown with the host, and no other (issue #457)', async () => {
+    await app.close();
+    app = await buildApp({
+      config: { ...config, webhookPorts: [8443] },
+      logger: false,
+      webhooks: { send, resolve, tickMs: 10, now: clockNow },
+    });
+    const a = await login('alice');
+    const res = await register(a, 'https://hooks.example.com:8443/in');
+    expect(res.statusCode, res.body).toBe(201);
+    expect(res.json<{ webhook: { host: string } }>().webhook.host).toBe(
+      'hooks.example.com:8443',
+    );
+    expect((await list(a)).map((w) => w.host)).toEqual(['hooks.example.com:8443']);
+    const other = await register(a, 'https://hooks.example.com:9000/in');
+    expect(other.statusCode).toBe(400);
+    expect(other.json()).toEqual({
+      error: 'the port must be 443 or one this server allows (8443)',
+    });
+  });
+
   it('allows three endpoints, refuses a fourth, and removes one (404 the second time)', async () => {
     const a = await login('alice');
     const ids: number[] = [];
@@ -827,6 +848,28 @@ describe('the HTTPS sender', () => {
     }
     expect(resolver).not.toHaveBeenCalled();
     expect(client.calls).toHaveLength(0);
+  });
+
+  it('calls an operator-allowed port, and stops once it is off the list (issue #457)', async () => {
+    const client = fakeClient();
+    const url = 'https://hooks.example.com:8443/in';
+    const allowed = createWebhookSender({ ...deps(client), allowedPorts: [8443] });
+    expect(await allowed(delivery({ url }))).toEqual({
+      ok: true,
+      httpStatus: 200,
+      error: null,
+    });
+    expect(client.calls[0]).toMatchObject({ hostname: 'hooks.example.com', port: 8443 });
+    const after = fakeClient();
+    const narrowed = createWebhookSender({ ...deps(after), allowedPorts: [9000] });
+    expect(await narrowed(delivery({ url }))).toMatchObject({ ok: false, error: 'url' });
+    expect(after.calls).toHaveLength(0);
+  });
+
+  it('calls 443 when no port is named', async () => {
+    const client = fakeClient();
+    await createWebhookSender(deps(client))(delivery());
+    expect(client.calls[0]).toMatchObject({ port: 443 });
   });
 
   it('says dns when the name does not resolve', async () => {

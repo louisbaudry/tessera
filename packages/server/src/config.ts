@@ -7,6 +7,7 @@ import { resolve } from 'node:path';
 
 import { normaliseHost } from '@cat-tool/core';
 import { callbackOrigin, ssoProvidersOf, type SsoProviders } from '@cat-tool/sso-http';
+import { parseWebhookPorts } from '@cat-tool/vendor-core/webhook';
 
 import { MAX_TRUSTED_PROXIES } from './rate-limit.js';
 
@@ -85,6 +86,12 @@ export interface ServerConfig {
    * the tier, and the id is recorded in every draft's provenance either way.
    */
   readonly draftModel?: string;
+  /**
+   * Ports besides 443 a webhook URL may name (`WEBHOOK_EXTRA_PORTS`, issue #457): the operator's
+   * list, each from 1024 to 65535, the same variable the portal reads. Absent is 443 only. Checked
+   * at registration and again on every attempt, so a port taken off stops deliveries to it.
+   */
+  readonly webhookPorts?: readonly number[];
 }
 
 /** The mid tier, until the D7 benchmark says otherwise (D13). */
@@ -188,6 +195,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
   const sso = ssoOf(env, baseDomain ?? undefined);
   const publicOrigin = publicOriginOf(env.CAT_PUBLIC_ORIGIN, baseDomain ?? undefined);
   const trustedProxies = trustedProxiesOf(env.CAT_TRUSTED_PROXIES);
+  const webhookPorts = parseWebhookPorts(env.WEBHOOK_EXTRA_PORTS);
   return {
     port: Number(env.CAT_PORT ?? 3400),
     dbPath: resolve(env.CAT_DB_PATH ?? './data/platform.sqlite'),
@@ -204,5 +212,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
     ...(env.ANTHROPIC_API_KEY ? { anthropicApiKey: env.ANTHROPIC_API_KEY } : {}),
     ...(env.DEEPL_API_KEY ? { deeplApiKey: env.DEEPL_API_KEY } : {}),
     draftModel: env.CAT_DRAFT_MODEL || DEFAULT_DRAFT_MODEL,
+    ...(webhookPorts.length > 0 ? { webhookPorts } : {}),
   };
 }

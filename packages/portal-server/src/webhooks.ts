@@ -144,6 +144,8 @@ export interface PortalWebhookRouteDeps {
   readonly dispatcher: PortalWebhookDispatcher;
   readonly resolve?: Resolver;
   readonly isPublic?: (address: string) => boolean;
+  /** The operator's ports besides 443 (`WEBHOOK_EXTRA_PORTS`, issue #457). */
+  readonly allowedPorts?: readonly number[];
 }
 
 /**
@@ -162,7 +164,8 @@ export function registerPortalWebhookRoutes(
     const url = ((req.body ?? {}) as { url?: unknown }).url;
     if (typeof url !== 'string')
       return reply.code(400).send({ error: 'url must be text' });
-    const shape = validateWebhookUrl(url.trim());
+    const ports = deps.allowedPorts ? { allowedPorts: deps.allowedPorts } : {};
+    const shape = validateWebhookUrl(url.trim(), ports);
     if (!shape.ok) return reply.code(400).send({ error: shape.reason });
     // A courtesy at registration: a typo or a private name is refused now, not discovered as six
     // failed deliveries. The address is checked again on every attempt, which is the check that
@@ -180,7 +183,7 @@ export function registerPortalWebhookRoutes(
       });
     }
     try {
-      const made = addPortalWebhook(db, { url, actor: deps.actor(req) });
+      const made = addPortalWebhook(db, { url, actor: deps.actor(req), ...ports });
       // The secret is in this response and no other.
       return reply
         .code(201)

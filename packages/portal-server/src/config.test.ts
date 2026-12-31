@@ -89,4 +89,12 @@ describe('loadConfig', () => {
       'Example Portal',
     );
   });
+
+  it('reads the same extra webhook ports as the CAT server (issue #457)', () => {
+    expect(loadConfig({}).webhookPorts).toBeUndefined();
+    expect(loadConfig({ WEBHOOK_EXTRA_PORTS: '8443' }).webhookPorts).toEqual([8443]);
+    expect(() => loadConfig({ WEBHOOK_EXTRA_PORTS: '80' })).toThrow(
+      /WEBHOOK_EXTRA_PORTS/,
+    );
+  });
 });

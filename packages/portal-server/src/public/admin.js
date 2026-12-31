@@ -1217,7 +1217,7 @@ async function renderWebhooks(made) {
     <h2>Webhooks</h2>
     <p class="muted">Each endpoint is sent a signed POST when an order is placed, priced or changes
       status. The body holds the order's number and its statuses, never a client, a price, a file or
-      a note. Only https on the default port is accepted.</p>
+      a note. Only https is accepted, on port 443 unless the server's operator allows another.</p>
     ${
       made
         ? `<div class="card">
