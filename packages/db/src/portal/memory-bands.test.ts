@@ -9,7 +9,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { writeDocx, type TmToken } from '@cat-tool/core';
+import { MAX_COUNT_INFLATED_BYTES, writeDocx, type TmToken } from '@cat-tool/core';
 import type Database from 'better-sqlite3';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
@@ -206,6 +206,40 @@ describe('analyseOrderAgainstMemory', () => {
       },
     ]);
     expect(analysis.files[0]!.bands).toEqual({ fr: { exact: 9 } });
+  });
+
+  it('leaves an update order’s file not counted when its earlier version cannot be read', () => {
+    const tm = memory();
+    const { order: o, files } = order(['fr'], [['a.docx', null]]);
+    const analysis = analyseOrderAgainstMemory(db, o.id, tm, o, [
+      {
+        fileId: files[0]!.id,
+        filename: 'a.docx',
+        bytes: docx(KNOWN, NEW),
+        baseBytes: null,
+      },
+    ]);
+    expect(analysis.files[0]!.bands).toBeNull();
+    expect(analysis.suggested).toBeNull();
+  });
+
+  it('declines a package that would inflate past the word counter’s cap', () => {
+    const tm = memory();
+    const { order: o, files } = order(['fr'], [['a.docx', null]]);
+    const bytes = writeDocx({
+      parts: [
+        { name: '[Content_Types].xml', data: u8('<Types/>') },
+        {
+          name: 'word/document.xml',
+          data: new Uint8Array(MAX_COUNT_INFLATED_BYTES + 1).fill(0x20),
+        },
+      ],
+    });
+    expect(bytes.length).toBeLessThan(1024 * 1024);
+    const analysis = analyseOrderAgainstMemory(db, o.id, tm, o, [
+      { fileId: files[0]!.id, filename: 'a.docx', bytes },
+    ]);
+    expect(analysis.files[0]!.bands).toBeNull();
   });
 
   it('replaces the earlier run whole', () => {

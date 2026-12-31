@@ -12,6 +12,7 @@
 
 import {
   assembleFile,
+  countDocxWords,
   FUZZY_FLOOR,
   fuzzyOrigin,
   hasSpacedWords,
@@ -42,8 +43,10 @@ export interface BandUpload {
   readonly filename: string;
   readonly bytes: Uint8Array;
   /**
-   * The earlier order's version of this file (§4a), when there is one: its sentences are left out,
-   * so the bands split the changed words the update is quoted on.
+   * The earlier order's version of this file (§4a): its sentences are left out, so the bands split
+   * the changed words the update is quoted on. Absent when there is no earlier version; `null` when
+   * there is one that cannot be read, which leaves the file not counted rather than all new, as the
+   * changed-word count does.
    */
   readonly baseBytes?: Uint8Array | null;
 }
@@ -60,6 +63,9 @@ function sentences(
   srcLang: string,
 ): readonly AssembledSegment[] | null {
   if (!/\.docx$/i.test(filename) || !hasSpacedWords(srcLang)) return null;
+  // The word counter first, as `countChangedDocxWords` does: it declines a package that would
+  // inflate past its cap without inflating it, and `assembleFile` reads a package whole.
+  if (countDocxWords(bytes, srcLang) === null) return null;
   try {
     return assembleFile(bytes, rulesFor(srcLang)).segments.filter(isCountable);
   } catch {
@@ -120,7 +126,8 @@ export function countBands(
     const segments = sentences(upload.filename, upload.bytes, srcLang);
     if (segments === null) return null;
     let known = new Set<string>();
-    if (upload.baseBytes) {
+    if (upload.baseBytes === null) return null;
+    if (upload.baseBytes !== undefined) {
       const base = sentences(upload.filename, upload.baseBytes, srcLang);
       // An earlier version that cannot be read leaves no figure, as the changed-word count does.
       if (base === null) return null;

@@ -1302,15 +1302,24 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
         return reply.code(500).send({ error: 'stored file is missing from storage' });
       }
       // An update order's file is counted on what changed since the version it replaces (§4a).
-      const earlier =
-        file.comparedToFileId !== null && order.previousOrderId !== null
-          ? getSourceFile(db, order.previousOrderId, file.comparedToFileId)
-          : null;
+      // A version that was compared but can no longer be read is `null`: the file is then not
+      // counted, never counted as all new.
+      let baseBytes: Uint8Array | null | undefined;
+      if (file.comparedToFileId !== null) {
+        const earlier =
+          order.previousOrderId === null
+            ? null
+            : getSourceFile(db, order.previousOrderId, file.comparedToFileId);
+        baseBytes = earlier ? read(earlier) : null;
+        if (baseBytes === null) {
+          app.log.error({ fileId: file.comparedToFileId }, 'earlier source file missing');
+        }
+      }
       uploads.push({
         fileId: file.id,
         filename: displayFilename(file.filename),
         bytes,
-        ...(earlier ? { baseBytes: read(earlier) } : {}),
+        ...(baseBytes === undefined ? {} : { baseBytes }),
       });
     }
     try {

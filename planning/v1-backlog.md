@@ -5026,6 +5026,10 @@ the first in any file this product writes (`sqlite_sequence` appears beside the 
   them: every target's bands must add up to the confirmed word count, a rate cannot price by band and carry a
   per-file minimum (nobody has said which words a minimum counts), and an order is priced by band or per file, not
   both. Each band's amount is rounded to the cent before the line is summed, so a quote's band rows add up to its line.
+  The PR review caught two gaps, both fixed with a test that fails without them: the analysis went straight to
+  `assembleFile`, which reads a package whole, so a small upload that inflates past the word counter's cap could
+  stall the request thread (it now asks `countDocxWords` first, as `countChangedDocxWords` does); and an update
+  order's file whose earlier version had gone missing was counted as all new, where it is now not counted.
   Verified: the pricing and quote arithmetic in `portal-core`; the analysis against a real `.ctm` (exact, fuzzy, new,
   a target the memory has nothing for, a file it cannot count, an update order, a rerun, an unreadable memory), the
   memory's bytes unchanged afterwards; the routes, including a client's 401, the client's order showing no band; a

@@ -489,8 +489,10 @@ commercial choice not made), the calculator alone, and bands shown with no effec
   language that spaces its words), else `no_match`. A semantic match is never consulted (spec
   `semantic-matching-spec.md` §4). The counts are stored per file and target
   (`source_file_band`, portal v18), replaced whole on each run with the run's time, and shown to the
-  admin per target. A client with no linked memory is a 409; a file that is not a DOCX, or a language
-  with no segmentation rules, is listed as not counted. It runs on the request thread like the word
+  admin per target. A client with no linked memory is a 409; a file that is not a DOCX, a language
+  with no segmentation rules, a package the word counter declines (past its inflation cap), and an
+  update order's file whose earlier version can no longer be read are listed as not counted, never
+  counted as all new. It runs on the request thread like the word
   count (§4): one admin's request, one order. Nothing here is logged: reading is not a change, and the
   counts decide nothing until the admin confirms them.
 - **A rate's percentage per band, absence-based.** `rate_band` and `client_rate_band` (portal v18) hold,
