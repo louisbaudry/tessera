@@ -1280,6 +1280,11 @@ log, never translation data) and the storage volume, with `core` and
   are Tessera's and nothing may claim conformance. A file's bilingual revision table (issue #448, §7.13,
   `revisionTableDocx`) is an export like any other: `manage`, logged as `project.exported` and
   `file.downloaded`, hidden tags never shown, and read by people, never parsed back in.
+- **A segment hold refuses the second person, and is never an access rule** (issue #173,
+  `v1-spec.md` §7.15, `core/model/hold.ts`, `server/src/holds.ts`). It lives in server memory only
+  (60 s unrenewed), refuses by account but is kept per tab (one tab's release never frees another's),
+  and is not needed to write: only another account's hold refuses one. A new route that writes one segment's target or status asks `refuseHeld` first;
+  the version check stays. Who holds it is named to the tenant's staff only, never to a grantee.
 - **What a segment edit means is `db`'s** (`editSegmentTarget`,
   `v1-spec.md` §7.2): hidden tags carried, status and origin derived, a
   visible no-change written as nothing, a stale version refused, QA
@@ -1362,7 +1367,7 @@ or state library until a screen needs one. Three things to keep true:
 - **Logic worth testing is a `.ts` module, not a component.** The root
   vitest config runs `*.test.ts` in node; `route.ts`, `pieces.ts`,
   `gutter.ts`, `layout.ts` and the editor's `target-doc.ts`, `tags.ts`,
-  `tag-label.ts`, `save-queue.ts`, `drafts.ts`, `tm-order.ts`, `qa-panel.ts`, `filter.ts`, `glossary-panel.ts`, `payables.ts`, `resources.ts`, `stale-scan.ts`, `vendor-record.ts`, `webhooks.ts`, `staff.ts`, `commands.ts`, `add-term.ts`, `concordance.ts`, `find-replace.ts`, `shortcuts.ts`, `shortcut-settings.ts`, `qa-mode.ts`, `focus-trap.ts`, `grid-entry.ts`, `screen-access.ts`, `announce.ts`, `suggestions.ts`, `reading-view.ts`, `margins-view.ts`, `offer-view.ts`, `statements-view.ts`, `revision.ts`, `revision-errors.ts` and `process-record-view.ts` and `competence-view.ts` are pure and tested there. A
+  `tag-label.ts`, `save-queue.ts`, `drafts.ts`, `tm-order.ts`, `qa-panel.ts`, `filter.ts`, `glossary-panel.ts`, `payables.ts`, `resources.ts`, `stale-scan.ts`, `vendor-record.ts`, `webhooks.ts`, `staff.ts`, `commands.ts`, `add-term.ts`, `concordance.ts`, `find-replace.ts`, `shortcuts.ts`, `shortcut-settings.ts`, `qa-mode.ts`, `focus-trap.ts`, `grid-entry.ts`, `screen-access.ts`, `announce.ts`, `suggestions.ts`, `reading-view.ts`, `margins-view.ts`, `offer-view.ts`, `statements-view.ts`, `revision.ts`, `revision-errors.ts`, `holds.ts` and `process-record-view.ts` and `competence-view.ts` are pure and tested there. A
   component holds rendering and nothing that needs a DOM to prove.
 - **The editor's keys are bindings, not literals** (issue #193, `web/src/shortcuts.ts`, `loadShortcuts`
   in `prefs.ts`). `Grid.tsx` resolves a key press through one listener (`resolveKey`) and

@@ -571,6 +571,13 @@ export interface PretranslateSummary {
   readonly skipped: number;
 }
 
+/** A held segment as the editor is told of it (issue #173): the holder's address for staff, else null. */
+export interface SegmentHoldView {
+  readonly segmentId: number;
+  readonly mine: boolean;
+  readonly by: string | null;
+}
+
 /** What a merge or split changed (`v1-spec.md` §7.4). */
 export interface Restructured {
   /** The segments now standing in place of the ones asked about, in order. */
@@ -1510,6 +1517,22 @@ export const api = {
    * Splits a segment at a plain-text offset of its source (§7.4). The
    * answer lists the segments now standing and the ones gone.
    */
+  /** The segments of a project open in someone's editor (issue #173); `by` only for staff. */
+  holds: (token: string, name: string, signal?: AbortSignal) =>
+    call<{ holds: SegmentHoldView[] }>(projectUrl(name, '/holds'), token, { signal }),
+  /** Takes or renews the hold of the segment this editor opens; a 409 when someone else has it. */
+  claimHold: (token: string, name: string, segmentId: number, tab: string) =>
+    call<{ segmentId: number; expiresAt: string }>(
+      projectUrl(name, `/holds/${segmentId}`),
+      token,
+      { method: 'PUT', body: { tab } },
+    ),
+  /** Releases a hold this account has; releasing one it has not changes nothing. */
+  releaseHold: (token: string, name: string, segmentId: number, tab: string) =>
+    call<{ released: boolean }>(projectUrl(name, `/holds/${segmentId}`), token, {
+      method: 'DELETE',
+      body: { tab },
+    }),
   split: (
     token: string,
     name: string,

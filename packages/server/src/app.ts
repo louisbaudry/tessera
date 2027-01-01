@@ -44,6 +44,7 @@ import {
   tenantRoleAllows,
   GlossarySessionError,
   SegmentEditError,
+  SegmentHolds,
   TokenShapeError,
   UnsupportedGlossaryLanguage,
   verifyPassword,
@@ -104,6 +105,7 @@ import {
   listSegments,
   listTmRefs,
   mergeSegmentWithNext,
+  nextInParagraph,
   nextGlossaryPriority,
   nextTmPriority,
   openGlossary,
@@ -188,6 +190,7 @@ import { FixedWindowLimiter } from './rate-limit.js';
 import { openOrCreateRoster, openRoster } from './roster.js';
 import { registerQaModeRoutes } from './qa-mode.js';
 import { registerReplaceRoutes } from './replace.js';
+import { heldRefusal, holdKey, registerHoldRoutes } from './holds.js';
 import { registerSuggestionRoutes } from './suggestions.js';
 import type { Resolver, WebhookSender } from '@cat-tool/webhook-http';
 import {
@@ -727,6 +730,34 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     return { db, project, path, tenant: projectTenant, scope: granted };
   }
 
+  // Segment holds (issue #173, v1-spec.md §7.15): one registry for the process, in memory
+  // only. Every segment write asks `refuseHeld` before it goes.
+  const holds = new SegmentHolds();
+  registerHoldRoutes(app, { openProject, sessionAccount, holds });
+  /**
+   * Answers a 409 and returns true when any of `segmentIds` is open in someone else's editor;
+   * who holds it is named to the project's tenant's staff only (`opened.scope === null`).
+   */
+  const refuseHeld = (
+    req: FastifyRequest,
+    reply: FastifyReply,
+    opened: { tenant: Tenant; scope: ProjectScope | null },
+    name: string,
+    segmentIds: readonly number[],
+  ): boolean => {
+    const refusal = heldRefusal(
+      holds,
+      holdKey(opened.tenant, name),
+      segmentIds,
+      sessionAccount(req),
+      opened.scope === null,
+      Date.now(),
+    );
+    if (refusal === null) return false;
+    void reply.code(409).send(refusal);
+    return true;
+  };
+
   /**
    * The memory or glossary slug a stored path names, **in the session's own tenant**, or
    * null: a path in another tenant's directory (a grantee's view of a project) and any
@@ -1128,6 +1159,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
       if (!segment) {
         return reply.code(404).send({ error: `no segment #${req.params.segmentId}` });
       }
+      if (refuseHeld(req, reply, opened, req.params.name, [id])) return reply;
       const body = req.body ?? {};
       if (typeof body !== 'object' || Array.isArray(body)) {
         return reply.code(400).send({ error: 'the body must be a JSON object' });
@@ -1194,6 +1226,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
       if (!Number.isInteger(id) || !getSegment(db, id)) {
         return reply.code(404).send({ error: `no segment #${req.params.segmentId}` });
       }
+      if (refuseHeld(req, reply, opened, req.params.name, [id])) return reply;
       const body = req.body ?? {};
       if (typeof body !== 'object' || Array.isArray(body)) {
         return reply.code(400).send({ error: 'the body must be a JSON object' });
@@ -1467,6 +1500,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
       if (!Number.isInteger(id) || !getSegment(db, id)) {
         return reply.code(404).send({ error: `no segment #${req.params.segmentId}` });
       }
+      if (refuseHeld(req, reply, opened, req.params.name, [id])) return reply;
       const body = req.body ?? {};
       if (typeof body !== 'object' || Array.isArray(body)) {
         return reply.code(400).send({ error: 'the body must be a JSON object' });
@@ -1512,6 +1546,11 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
       const id = Number(req.params.segmentId);
       if (!Number.isInteger(id) || !getSegment(db, id)) {
         return reply.code(404).send({ error: `no segment #${req.params.segmentId}` });
+      }
+      {
+        const next = nextInParagraph(db, getSegment(db, id)!);
+        const involved = next ? [id, next.id] : [id];
+        if (refuseHeld(req, reply, opened, req.params.name, involved)) return reply;
       }
       const body = req.body ?? {};
       if (typeof body !== 'object' || Array.isArray(body)) {
@@ -2105,7 +2144,13 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     openProject,
     adapterFor,
   });
-  registerSuggestionRoutes(app, { platform, sessionActor, openProject, adapterFor });
+  registerSuggestionRoutes(app, {
+    platform,
+    sessionActor,
+    openProject,
+    adapterFor,
+    refuseHeld,
+  });
   registerConcordanceRoutes(app, { openProject, sessionActor });
   registerReferenceFileRoutes(app, {
     openProject,

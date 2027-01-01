@@ -4907,6 +4907,26 @@ the first in any file this product writes (`sqlite_sequence` appears beside the 
   `e2e/revision-errors.spec.ts` (recorded, kept across a reload and withdrawn from the panel; the admin's form).
   Not verified: errors in the bilingual revision table (not built), and how a reviser reads the panel in a screen
   reader.
+- **Issue #173 · ~~Real-time presence and per-segment locks~~ · DONE — `core/model/hold.ts`, `server/src/holds.ts`, `web/src/holds.ts`**
+  (`v1-spec.md` §7.15). A segment open in one person's editor is **held**: another person's editor
+  will not open it, and their target write, confirm, draft acceptance, split and merge of it are a 409
+  naming the holder to the tenant's staff and "someone else" to a person on a grant (Louis, 2027-01-01:
+  TypeScript, a hold that refuses, staff see who). Taken up before a real job showed a collision (the
+  card's "not before"), at Louis's choice. Holds live in the server's memory, 60 s unrenewed; the
+  editor renews every 20 s and polls the rows every 10 s, so no socket and no new dependency. Kept
+  true: a hold is not needed to write and never replaces the version check; it refuses by account,
+  so one person in two tabs is never refused by themselves; leaving a segment releases it only once its
+  writes have landed (`whenIdle`), or the segment could be taken between a keystroke and its save. A
+  merge asks for both its segments, so the next-segment read moved into `db` (`nextInParagraph`)
+  instead of a second copy in the route. Caught on the way: the hold routes read the clock as a
+  `Date.now` reference captured at startup, which a faked clock in the expiry test did not reach.
+  The PR review found two more: a grid left for another file kept its segment held for a minute
+  (it now releases what it held once its writes land), and one tab's release freed a segment another
+  tab of the same person still had open (a hold is now kept per tab, refused by account).
+  Verified: 6 rule tests, 6 route tests (every write refused while held; a removed guard fails
+  them), 3 SPA tests and a two-browser functional test (`e2e/segment-holds.spec.ts`). Not built: the
+  bulk jobs do not ask for holds (the version check and the replace preview guard them), and no
+  screen shows where others are beyond the held rows.
 - **Issue #335 · ~~A per-job process record an auditor can read~~ · DONE — `db/vendor/process-record.ts`, `GET /api/assignments/:id/process-record`, `web/src/ProjectJobs.tsx`**
   (2026-12-25; `vendor-spec.md` #335 note, `standards-register.md` §1 and §3.) Louis chose TypeScript. For one job,
   what it went through, read from the roster (its steps, the QA count frozen at delivery, the revision errors frozen

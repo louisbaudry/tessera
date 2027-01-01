@@ -2061,3 +2061,18 @@ button.chip-button:hover {
     overflow: visible;
   }
 }
+
+/* A segment open in someone else's editor (issue #173): its target does not open here. */
+.row.held .cell.target {
+  cursor: not-allowed;
+}
+.row .held-note {
+  display: block;
+  margin-bottom: 0.2rem;
+  color: var(--chip-text);
+  background: var(--chip-bg);
+  border-radius: 0.25rem;
+  padding: 0 0.35rem;
+  font-size: 0.8rem;
+  width: fit-content;
+}

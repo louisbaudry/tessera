@@ -2626,6 +2626,47 @@ weights are Tessera's own, and nothing may call this MQM or ISO 5060 conformant.
   a reviser's own record, and any gate on the score. A score is one reviser's reading of one job: the
   screen says so beside it.
 
+### 7.15 Segment holds (`@cat-tool/core`, `@cat-tool/server`, `@cat-tool/web`; issue #173)
+
+Two people can already share a project (staff and a vendor on a grant), and until now a clash was
+caught, not prevented: the version check (`baseUpdatedAt`, §7.2) refuses the second of two writes
+over one version, after the second person has typed. A **hold** prevents it: the segment open in one
+person's editor does not open in another's, and a write to it from anyone else is refused. Louis
+decided on 2027-01-01: TypeScript; the hold refuses the second person's open and write (not merely a
+warning); and who holds a segment is shown to the project's tenant's own staff only, while someone on
+a grant is told "someone else", so a vendor learns no staff address from it.
+
+- **A hold is a warning made firm, never an access rule.** It does not replace the version check,
+  which still guards every write; it is not needed to write (a page going away sends its last write
+  after its editor has closed), and only another account's hold refuses one. It refuses by account,
+  so one person in two tabs is never refused by themselves, but it is kept per tab (each grid sends
+  its own random `tab` id with a claim and a release): one tab leaving a segment never frees it
+  under another tab of the same person, and the hold lasts while any of them renews it.
+- **In the server's memory only** (`SegmentHolds`, `core/model/hold.ts`, the one definition; one
+  registry per process in `server/src/holds.ts`), like a glossary session: nothing is stored or
+  audited, and a restart forgets every hold, losing nothing the version check does not still catch.
+  The registry is keyed by the project's tenant and slug. The holder's label is the account's
+  address, held in memory and never logged.
+- **Timings:** a hold lasts 60 s unrenewed (`HOLD_TTL_MS`), so a closed tab frees its segment within a
+  minute; the editor renews the open one every 20 s (`HOLD_RENEW_MS`) and asks which rows are held
+  every 10 s (`HOLD_POLL_MS`). Polling, not a socket: no new dependency, and ten seconds is soon
+  enough to see a colleague arrive.
+- **Routes:** `GET /api/projects/:name/holds` (`read`: each held segment, whether it is the caller's,
+  and `by`, the holder's address for staff, else null); `PUT /api/projects/:name/holds/:segmentId`
+  (`edit`, body `{ tab }`: take or renew; a 409 `{ error, heldBy }` when another has it) and `DELETE` (`edit`:
+  release one's own; `{ released }`). The target write, confirm, draft acceptance, split and merge
+  each ask `heldRefusal` first and answer the same 409; a merge asks for both of its segments
+  (`nextInParagraph`, `db/project/restructure.ts`).
+- **The editor** (`web/src/Grid.tsx`, `holds.ts`): opening a segment claims it; a refusal closes the
+  editor and says whose it is. A row held by someone else shows "In use by ..." and does not open.
+  Leaving a segment releases it only once every write of it has landed (`whenIdle`), so no one can
+  open it between the last keystroke and its save; a grid left for another file or screen with a
+  segment open releases it the same way.
+- **Not covered:** the bulk writes (pre-translate, find-and-replace's apply, a draft run) do not ask
+  for holds; they are `manage` jobs, and the version check and the replace preview's skip of a changed
+  segment are what guard them. A revision mark, a revision error and a QA dismissal write no target
+  and do not ask either. No screen shows where in the file others are beyond the held rows.
+
 ## 8. Risks
 
 | Risk | Mitigation |
