@@ -3,7 +3,8 @@
  *
  * Deliberately simple: a per-word rate by language pair, a per-pair
  * minimum price, an optional per-file minimum in words, a client's own rate
- * in place of the default (§3a), no discounts/retainers/POs. Pure functions, no DB/HTTP — same headless
+ * in place of the default (§3a), no discounts or POs; a client plan prices its orders in `plan.ts`
+ * (§10). Pure functions, no DB/HTTP — same headless
  * discipline `@cat-tool/core` follows, provable by a test with nothing
  * else in the loop.
  */

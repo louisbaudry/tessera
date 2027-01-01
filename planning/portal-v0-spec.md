@@ -221,7 +221,7 @@ nothing to measure). Two other options were declined: a comment that leaves the 
 ## 3. Pricing
 
 Simple and isolated on purpose (explicitly out of scope for v0: discounts,
-retainers (a client plan is designed in §10, not built), POs, payment
+retainers (a client plan, built in §10, prices its own orders), POs, payment
 integration):
 
 ```
@@ -887,19 +887,20 @@ For a solo translator, and useful to any tenant: a printable quote for a priced 
 order's stored price, and an admin-only due date per order (`due_at`, portal v13) with a Deadlines screen. Neither
 reaches a client route. Decisions, and what waits for Epic 13, are in `solo-translator-spec.md`.
 
-## 10. A client plan: a monthly word allowance (idea #220, designed, not built)
+## 10. A client plan: a monthly word allowance (issue #220, built 2027-01-01)
 
 Decided 2026-10-11 (Louis): this feature is written down now and built when
 the time comes. It is generic on purpose. Nothing in it names a client, and the
 terms of any particular agreement (rate, allowance, term, rollover) are set by
-the operator per client, never shipped as defaults.
+the operator per client, never shipped as defaults. Built 2027-01-01 with the open
+questions settled by Louis the same day (below).
 
 **What.** An operator can give a portal client a *plan*: an allowance of words
 per month at a stated per-word rate, for a term, with unused words carried over
 for a stated number of months. An approved order draws its confirmed word count
 from the allowance. The client's page shows the plan and the balance. The portal
-charges nothing: the monthly fee is invoiced outside it (§3 and idea `#178`
-keep payment out of scope), and the portal only says what was drawn.
+charges nothing for covered words: the monthly fee is invoiced outside it (§3 and
+idea `#178` keep payment out of scope), and the portal only says what was drawn.
 
 **Why it is a separate design.** §3 prices one order at a time:
 `max(wordCount * ratePerWord, minimumPrice)`. A plan is a fact about *several*
@@ -908,67 +909,101 @@ the balance, so most of the design is about keeping the balance honest.
 
 ### Rules
 
-- **A draw is a row, never an edit.** `plan_draw` (append-only by trigger, actor
-  required, the same shape as `order_event` and `assignment_payable`) records
-  `(plan_id, order_id, words, kind, month, created_at, actor)` with `kind` one of
-  `draw` or `release`. The balance is **derived** from the plan and its rows when
-  read and never stored, so it cannot disagree with the history that produced it.
-  A cancelled order writes a `release` row that reverses its draw; nothing is
-  deleted or updated.
+- **A draw is a row, never an edit.** `plan_draw` (portal v19, append-only by
+  trigger, actor required, the same shape as `order_event` and `assignment_payable`)
+  records `(plan_id, order_id, tgt_lang, words, kind, month, created_at, actor)`
+  with `kind` one of `draw` or `release`. The balance is **derived** from the plan
+  and its rows when read and never stored, so it cannot disagree with the history
+  that produced it. A cancelled order writes a `release` row that reverses its
+  draw; nothing is deleted or updated. One draw and one release per order and
+  target at most, held by a unique index, so approving twice or cancelling twice
+  can never count twice.
 - **A draw is frozen when the client approves.** It is written in the transaction
-  of the approval, from the order's confirmed word count. Recomputing coverage
-  later from a changing set of orders would change what an earlier approval
-  covered after the client agreed to it. This is the §2 rule again: approval is
-  consent to the figure that was shown, so the figure is fixed at that moment.
+  of the approval (`setStatus`), from the words the pricing covered. Recomputing
+  coverage later from a changing set of orders would change what an earlier
+  approval covered after the client agreed to it. This is the §2 rule again:
+  approval is consent to the figure that was shown, so the figure is fixed at that
+  moment.
+- **A pricing states what the plan covers, and an approval must find it still
+  true.** Pricing an order of a client whose plan is in force stores, per target,
+  the words and the words covered (`order_plan_quote`, replaced on each pricing
+  like the band words), read against the balance of that moment. Other priced
+  orders reserve nothing: only an approval draws. At approval the coverage is read
+  again; if the plan now covers a different number of words for any target (another
+  order was approved first, the plan ended, a month began), the approval is refused
+  (`PlanCoverageChangedError`, a 409) and the admin prices again. An order priced
+  with no plan in force draws nothing, whatever holds at approval.
 - **The price shown to the client does not change meaning.** `translation_order`
   still carries a price and `assertCanApprove` still compares it with what the
-  client's page showed. A plan adds a second, derived statement beside it ("covered
-  by your plan: N words, M remaining") and changes neither the price nor the
-  transition table.
+  client's page showed. For a plan order that price is what the client pays on top
+  of the plan: the overage and the rush surcharge (below), and 0 when neither.
+  The plan adds a derived statement beside it ("covered by your plan: N words,
+  M remaining") and changes neither the transition table nor the approval rule.
 - **Carry-over is first in, first out.** A month's unused words stay usable for
   the plan's carry-over months and then expire. A draw takes from the oldest
-  usable month first. Both rules are pure functions in `portal-core`
-  (`planBalance(plan, draws, at)`), provable with no database, like `pricing.ts`.
+  usable month first, and a release gives the words back to the months they were
+  taken from, so words released after their month expired stay expired. Both
+  rules are pure functions in `portal-core` (`planBalance(plan, events, at)`,
+  `plan.ts`), provable with no database, like `pricing.ts`.
 - **Words beyond the allowance** are priced at the plan's rate unless the plan
   names an overage rate. The balance never goes negative: the part of an order
   that exceeds it is the order's overage, stated, not hidden.
 - **A plan ends, it is not edited.** Changing terms means ending the plan and
   creating a new one, so a past month is always read under the terms that held
-  in it. Renewal is a new plan row. Notice periods and exit terms are contractual
-  and are not enforced by the software.
-- **Operator-written only.** Plans are created and ended through admin routes.
-  No client route can write one, and another client's plan is the same 404 as a
-  plan that does not exist.
-- **Audited.** `plan.created`, `plan.ended`, `plan.draw` and `plan.release` are
-  new `audit_event` actions. Each is a migration that widens the `CHECK` with
+  in it. `client_plan` and `client_plan_end` are immutable by trigger. An end
+  date is the first day the plan is no longer in force, never before today and
+  never before the plan began, so no month already granted is taken back.
+  Renewal is a new plan row; two plans of one client may not be in force on the
+  same day. Notice periods and exit terms are contractual and are not enforced by
+  the software.
+- **Operator-written only.** Plans are created and ended through admin routes
+  (`/api/admin/clients/:id/plans`). No client route can write one, and a client's
+  own route (`GET /api/client/plan`) reads only the plan in force for the link's
+  client, with no other client's id anywhere to name.
+- **Audited.** `plan.created`, `plan.ended`, `plan.draw`, `plan.release` and
+  `plan.exported` are `audit_event` actions, widened in portal v19 with
   `rebuildTable` as a literal, never an import of a live list (the snapshot
-  invariant in `CLAUDE.md`), and `db/check-lists.test.ts` must pass.
-- **One currency per plan, never converted**, as in the vendor ledger. A monthly
-  statement (orders, words drawn, balance) can be exported as CSV through the
-  shared cell guard in `core/model/csv.ts`, and logs a `resource.exported`-style
-  event with a count and a digest.
+  invariant in `CLAUDE.md`), and `db/check-lists.test.ts` ties it to
+  `PORTAL_AUDIT_ACTIONS`. A detail carries ids, words and terms, never a note or a
+  client's name.
+- **One currency per plan, never converted**, as in the vendor ledger: the
+  portal's own (§9c), recorded on the plan when it is made. The plan's history
+  (every draw and release with the balance after it, optionally one month) is
+  exported as CSV through the shared cell guard in `core/model/csv.ts` and logs
+  `plan.exported` with a count and a digest. It is called a history, not a
+  statement, because "plan statement" already names the chat connector's D15
+  statement (`GLOSSARY.md`).
 
-### Open questions (settle before building)
+### Decisions (Louis, 2027-01-01)
 
-- **Several target languages.** Does an order with two target languages draw its
-  word count once or twice? Proposal: once per target language it covers, since
-  the work is done per language, and the plan names the pairs it covers.
-- **Month boundaries.** Calendar months in UTC, or months counted from the plan's
-  start date? Proposal: from the start date, so a term is always whole months.
-- **Money type.** The portal's `rate` table stores `REAL`; the vendor ledger
-  stores integer micros. A plan should store integer micros, which means pricing
-  a plan order needs a conversion at one named place.
-- **The per-file minimum** (`#222`, built, §4b): the portal now stores a
-  confirmed count per file for an order a per-file rate applies to
-  (`source_file.confirmed_word_count`). Open here: whether a plan draws a file's
-  billed words (the minimum applied) or its actual words, and what an order with
-  no per-file rate draws.
-- **Rush** (`#160`, built as a percentage on top of the computed price, §2b): does a plan draw
-  the rush surcharge, or only the words while the surcharge is charged on top?
+- **Several target languages.** An order with two target languages draws its words
+  once per target language, since the work is done per language, taken in the
+  order's target order.
+- **Month boundaries.** Months count from the plan's start date, so a term is
+  always whole months. A plan starts on day 1 to 28 of a month, so every month of
+  it begins on the same day number and none is clamped.
+- **Money type.** A plan stores integer micros (`rate_micros`,
+  `overage_rate_micros`), as the vendor ledger does. The one conversion to the
+  portal's price, a decimal number, is `microsToAmount` in `plan.ts`, to the cent,
+  half up; the admin types a rate as a decimal and `parseAmountMicros` reads it.
+- **The per-file minimum** (`#222`, §4b). A file under the minimum draws the
+  minimum: a target's plan words are `billableWords` under that pair's rate when
+  the rate has a per-file minimum, and the confirmed total otherwise. A pair with
+  no rate is still covered, at its confirmed words.
+- **Pairs.** A plan covers every language pair the client orders; it names none.
+- **Covered words cost nothing on the order**, since the monthly fee is invoiced
+  outside the portal; neither the rate's per-word price nor its minimum price
+  applies to a plan order.
+- **Rush** (`#160`, §2b). The surcharge is charged on top: its percentage of what
+  all the order's plan words would cost at the plan's rate, covered words included,
+  shown as its own line. The plan draws only words, never money.
+- **Match bands** (`#159`, §4c). A plan order is priced from the plan, not by band:
+  pricing one by band is refused (a 400), since a covered word costs nothing whatever
+  its band and a band would only move the overage by an arbitrary split.
 - **Orders created by an admin** (`#221`): the draw is written at approval, so
   the actor on the draw is whoever recorded that approval.
 
-### Tests it will need (test first, per `CODING.md`)
+### Tests (test first, per `CODING.md`)
 
 - The balance equals allowance minus draws plus releases, for any order of rows.
 - Cancelling an approved order restores its words exactly once (idempotent).

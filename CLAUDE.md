@@ -1105,6 +1105,15 @@ accepted` and `delivered → changes_requested` are refused from any actor but t
   percentage, so `rush_setting` (absence-based) is only the form's default. An approval names the
   date it saw (`assertCanApprove`): a page that showed a price and no date saw none. Nothing computes
   a date or does anything about a missed one.
+- **A client plan's balance is replayed, never stored, and an approval draws only what the pricing
+  said it covers** (issue #220, `portal-v0-spec.md` §10, portal v19). `plan_draw` is append-only (one draw
+  and one release per order and target), `planBalance` (`portal-core/src/plan.ts`) is the one reading of
+  it, first in first out, and a plan is never edited: it ends and a new one is made. A pricing stores what
+  the plan covers (`order_plan_quote`) and reserves nothing; `setStatus` writes the draw at approval and
+  refuses one whose coverage changed (`PlanCoverageChangedError`, a 409), and gives it back at cancellation.
+  Covered words cost nothing on the order, rush is its percentage of all the words at the plan's rate, and
+  money is micros converted once, by `microsToAmount`. Its CSV is the plan's _history_: "plan statement"
+  is the chat connector's.
 - **A price is set only while `submitted`, and approval is consent to
   that price** (backlog `#63`, `portal-v0-spec.md` §2–§3). The rules
   are `assertCanPrice`/`assertCanApprove` in `portal-core`, run by

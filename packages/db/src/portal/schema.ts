@@ -793,6 +793,99 @@ const v18: Migration = {
   },
 };
 
+/** `audit_event.action` since v19: v16's list and a client plan's (issue #220). */
+const V19_AUDIT_ACTIONS = [
+  ...V16_AUDIT_ACTIONS,
+  'plan.created',
+  'plan.ended',
+  'plan.draw',
+  'plan.release',
+  'plan.exported',
+] as const satisfies readonly PortalAuditAction[];
+
+const DATE_GLOB = "'[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'";
+
+/**
+ * v19 — a client plan: a monthly word allowance (issue #220, `planning/portal-v0-spec.md` §10).
+ *
+ * `client_plan` holds the terms and `client_plan_end` an early end, both immutable by trigger: a
+ * change of terms is a new plan. `plan_draw` is the plan's history, append-only by trigger like
+ * `order_event` (the actor's label alone may be erased), one draw and one release per order and
+ * target at most. `order_plan_quote` is what a pricing said the plan covers, replaced while the order
+ * can be priced, as `order_band_words` is; the approval checks it and writes the draw.
+ */
+const v19: Migration = {
+  version: 19,
+  description: 'client_plan, client_plan_end, plan_draw, order_plan_quote (issue #220)',
+  up(db) {
+    db.exec(`
+      CREATE TABLE client_plan (
+        id                  INTEGER PRIMARY KEY,
+        client_id           INTEGER NOT NULL REFERENCES client(id),
+        starts_on           TEXT    NOT NULL CHECK (starts_on GLOB ${DATE_GLOB}
+                              AND CAST(substr(starts_on, 9, 2) AS INTEGER) BETWEEN 1 AND 28),
+        months              INTEGER NOT NULL CHECK (months BETWEEN 1 AND 120),
+        monthly_words       INTEGER NOT NULL CHECK (monthly_words >= 1),
+        carry_over_months   INTEGER NOT NULL CHECK (carry_over_months BETWEEN 0 AND 120),
+        rate_micros         INTEGER NOT NULL CHECK (rate_micros >= 0),
+        overage_rate_micros INTEGER CHECK (overage_rate_micros IS NULL OR overage_rate_micros >= 0),
+        currency            TEXT    NOT NULL,
+        created_at          TEXT    NOT NULL
+      );
+      CREATE INDEX client_plan_client ON client_plan(client_id);
+      CREATE TRIGGER client_plan_no_update BEFORE UPDATE ON client_plan
+      BEGIN SELECT RAISE(ABORT, 'a plan is never edited: end it and make a new one'); END;
+      CREATE TRIGGER client_plan_no_delete BEFORE DELETE ON client_plan
+      BEGIN SELECT RAISE(ABORT, 'a plan is never deleted'); END;
+
+      CREATE TABLE client_plan_end (
+        plan_id    INTEGER PRIMARY KEY REFERENCES client_plan(id),
+        ended_on   TEXT    NOT NULL CHECK (ended_on GLOB ${DATE_GLOB}),
+        created_at TEXT    NOT NULL
+      );
+      CREATE TRIGGER client_plan_end_no_update BEFORE UPDATE ON client_plan_end
+      BEGIN SELECT RAISE(ABORT, 'a plan''s end is never edited'); END;
+      CREATE TRIGGER client_plan_end_no_delete BEFORE DELETE ON client_plan_end
+      BEGIN SELECT RAISE(ABORT, 'a plan''s end is never deleted'); END;
+
+      CREATE TABLE plan_draw (
+        id          INTEGER PRIMARY KEY,
+        plan_id     INTEGER NOT NULL REFERENCES client_plan(id),
+        order_id    INTEGER NOT NULL REFERENCES translation_order(id),
+        tgt_lang    TEXT    NOT NULL,
+        kind        TEXT    NOT NULL CHECK (kind IN ('draw', 'release')),
+        words       INTEGER NOT NULL CHECK (words >= 0),
+        month       INTEGER NOT NULL CHECK (month >= 0),
+        created_at  TEXT    NOT NULL,
+        actor       TEXT    NOT NULL,
+        actor_label TEXT,
+        UNIQUE (order_id, tgt_lang, kind)
+      );
+      CREATE INDEX plan_draw_plan ON plan_draw(plan_id, id);
+      CREATE TRIGGER plan_draw_no_delete BEFORE DELETE ON plan_draw
+      BEGIN SELECT RAISE(ABORT, 'plan_draw is append-only'); END;
+      CREATE TRIGGER plan_draw_no_update BEFORE UPDATE ON plan_draw
+      WHEN NEW.id IS NOT OLD.id OR NEW.plan_id IS NOT OLD.plan_id
+        OR NEW.order_id IS NOT OLD.order_id OR NEW.tgt_lang IS NOT OLD.tgt_lang
+        OR NEW.kind IS NOT OLD.kind OR NEW.words IS NOT OLD.words
+        OR NEW.month IS NOT OLD.month OR NEW.created_at IS NOT OLD.created_at
+        OR NEW.actor IS NOT OLD.actor
+        OR NEW.actor_label IS NOT '[erased]'
+      BEGIN SELECT RAISE(ABORT, 'plan_draw is append-only'); END;
+
+      CREATE TABLE order_plan_quote (
+        order_id INTEGER NOT NULL REFERENCES translation_order(id),
+        plan_id  INTEGER NOT NULL REFERENCES client_plan(id),
+        tgt_lang TEXT    NOT NULL,
+        words    INTEGER NOT NULL CHECK (words >= 0),
+        covered  INTEGER NOT NULL CHECK (covered >= 0 AND covered <= words),
+        PRIMARY KEY (order_id, tgt_lang)
+      );
+    `);
+    rebuildTable(db, 'audit_event', auditEventDdl(V19_AUDIT_ACTIONS));
+  },
+};
+
 export const PORTAL_MIGRATIONS: readonly Migration[] = [
   v1,
   v2,
@@ -812,4 +905,5 @@ export const PORTAL_MIGRATIONS: readonly Migration[] = [
   v16,
   v17,
   v18,
+  v19,
 ];

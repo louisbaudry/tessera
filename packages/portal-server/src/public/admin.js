@@ -332,6 +332,26 @@ function termsLine(order) {
   return parts.join(', ');
 }
 
+/**
+ * What the client's plan covers of an order (issue #220, §10), as the pricing stored it: per target,
+ * the words and the words covered. A client on a plan with an unpriced order gets a line saying
+ * the price will come from the plan.
+ */
+function planNote(plan, planInForce) {
+  if (plan) {
+    const lines = plan.lines
+      .map(
+        (l) =>
+          `<li>${escapeHtml(l.tgtLang)}: ${escapeHtml(l.covered)} of ${escapeHtml(l.words)} words covered by the plan${l.overage > 0 ? `, ${escapeHtml(l.overage)} over it` : ''}</li>`,
+      )
+      .join('');
+    return `<div class="card"><p>Priced from the client's plan. The price is what is charged on top of it: the overage and any rush surcharge.</p><ul>${lines}</ul></div>`;
+  }
+  return planInForce
+    ? `<p class="muted">This client has a plan in force: the price will come from the plan, not the rates.</p>`
+    : '';
+}
+
 async function renderOrderDetail(id) {
   const {
     order,
@@ -349,9 +369,12 @@ async function renderOrderDetail(id) {
     memoryAnalysis,
     bandWords,
     priceBands,
+    plan,
+    planInForce,
   } = await api(`/api/admin/orders/${id}`);
-  // Pricing by band (issue #159, §4c), unless a pair needs counts per file: the two never mix.
-  const byBand = pricesByBand && !needsFileWordCounts;
+  // Pricing by band (issue #159, §4c), unless a pair needs counts per file: the two never mix. A
+  // client on a plan is priced from the plan, never by band (issue #220, §10).
+  const byBand = pricesByBand && !needsFileWordCounts && !planInForce;
   // Without mail the notice only reaches the server's log (issue #414). Anything but a plain
   // `true` reads as off: the form must not promise an email it cannot vouch for.
   const deliveredNote =
@@ -364,6 +387,7 @@ async function renderOrderDetail(id) {
     ${order.previousOrderId == null ? '' : `<p>Update of order <a href="#" id="previous-order">#${order.previousOrderId}</a>: the figure below counts only new or changed sentences.</p>`}
     <p class="muted">${escapeHtml(order.notes || '')}</p>
     ${openChangeRequest(order, events, deliveredFiles)}
+    ${planNote(plan, planInForce)}
 
     <div class="card">
       ${
@@ -864,7 +888,7 @@ async function renderClients(justMade) {
         : ''
     }
     <table>
-      <tr><th>#</th><th>Name</th><th>Email</th><th>Private link</th><th>Link</th><th>Rates</th><th>Contacts</th></tr>
+      <tr><th>#</th><th>Name</th><th>Email</th><th>Private link</th><th>Link</th><th>Rates</th><th>Plan</th><th>Contacts</th></tr>
       ${
         clients
           .map(
@@ -875,10 +899,11 @@ async function renderClients(justMade) {
           <td><button class="secondary" data-copy="${c.id}">Copy link</button></td>
           <td><button class="secondary" data-link-switch="${c.id}" data-enabled="${c.linkEnabled === false ? 'false' : 'true'}">${c.linkEnabled === false ? 'Off, turn on' : 'On, turn off'}</button></td>
           <td><button class="secondary" data-client-rates="${c.id}">Rates</button></td>
+          <td><button class="secondary" data-client-plans="${c.id}">Plan</button></td>
           <td><button class="secondary" data-client-contacts="${c.id}">Contacts</button></td>
         </tr>`,
           )
-          .join('') || '<tr><td colspan="7" class="muted">No clients yet.</td></tr>'
+          .join('') || '<tr><td colspan="8" class="muted">No clients yet.</td></tr>'
       }
     </table>
 
@@ -925,6 +950,11 @@ async function renderClients(justMade) {
   app.querySelectorAll('[data-client-contacts]').forEach((btn) => {
     btn.addEventListener('click', () =>
       renderContacts(clients.find((c) => String(c.id) === btn.dataset.clientContacts)),
+    );
+  });
+  app.querySelectorAll('[data-client-plans]').forEach((btn) => {
+    btn.addEventListener('click', () =>
+      renderPlans(clients.find((c) => String(c.id) === btn.dataset.clientPlans)),
     );
   });
   app.querySelectorAll('[data-client-rates]').forEach((btn) => {
@@ -1113,6 +1143,110 @@ async function renderRates(client) {
  * Google beside the private link. Signing in is not built yet, so adding one changes nothing for
  * the client today.
  */
+/**
+ * A client's plans (issue #220, portal-v0-spec.md §10): a monthly word allowance the admin makes
+ * and ends, never edits. Each shows its terms and the balance the server replayed; the history
+ * downloads as CSV. Every figure here is the server's: the screen subtracts nothing.
+ */
+async function renderPlans(client) {
+  const base = `/api/admin/clients/${encodeURIComponent(client.id)}/plans`;
+  let plans;
+  try {
+    ({ plans } = await api(base));
+  } catch (err) {
+    app.innerHTML = `<p class="error" role="alert">${escapeHtml(err.message)}</p>`;
+    return;
+  }
+  const words = (n) => Number(n).toLocaleString();
+  app.innerHTML = `
+    ${navHtml('clients')}
+    <h2>Plan for ${escapeHtml(client.name)}</h2>
+    <p class="muted">A plan is an allowance of words a month. An approved order draws its words
+    from it, oldest month first; covered words cost nothing on the order, because the monthly fee
+    is invoiced outside the portal. Words beyond the allowance are priced at the plan's overage
+    rate, or its rate. A plan is never edited: to change its terms, end it and make a new one.</p>
+    <table>
+      <tr><th>#</th><th>From</th><th>Until</th><th>Words a month</th><th>Carry-over</th><th>Rate</th><th>Overage rate</th><th>Available now</th><th></th><th></th></tr>
+      ${
+        plans
+          .map(
+            (p) => `<tr>
+          <td>${p.id}</td>
+          <td>${escapeHtml(p.startsOn)}</td>
+          <td>${escapeHtml(p.endsOn)}${p.endedOn ? ' (ended)' : ''}</td>
+          <td>${words(p.monthlyWords)}</td>
+          <td>${p.carryOverMonths} month(s)</td>
+          <td>${escapeHtml(String(p.rate))} ${escapeHtml(p.currency)}</td>
+          <td>${p.overageRate === null ? 'the rate' : `${escapeHtml(String(p.overageRate))} ${escapeHtml(p.currency)}`}</td>
+          <td>${p.balance.month === null ? '<span class="muted">not in force</span>' : words(p.balance.available)}</td>
+          <td><button class="secondary" data-history="${p.id}">History (CSV)</button></td>
+          <td>${p.endedOn ? '' : `<button class="secondary" data-end-plan="${p.id}">End</button>`}</td>
+        </tr>`,
+          )
+          .join('') || '<tr><td colspan="10" class="muted">No plan yet.</td></tr>'
+      }
+    </table>
+
+    <h3>Make a plan</h3>
+    <form id="new-plan" class="card" style="max-width:28rem">
+      <label>First day (day 1 to 28 of a month)<input type="date" name="startsOn" required /></label>
+      <label>Term in months<input type="number" name="months" min="1" max="120" step="1" required /></label>
+      <label>Words a month<input type="number" name="monthlyWords" min="1" step="1" required /></label>
+      <label>Months unused words carry over<input type="number" name="carryOverMonths" min="0" max="120" step="1" value="0" required /></label>
+      <label>Rate per word<input name="rate" inputmode="decimal" placeholder="0.10" required /></label>
+      <label>Overage rate per word (empty for the rate)<input name="overageRate" inputmode="decimal" /></label>
+      <button type="submit">Make plan</button>
+      <p class="error" role="alert" id="plan-error"></p>
+    </form>
+  `;
+  wireNav();
+  const errorEl = app.querySelector('#plan-error');
+  app.querySelectorAll('[data-history]').forEach((btn) => {
+    btn.addEventListener('click', () =>
+      downloadFile(
+        `${base}/${encodeURIComponent(btn.dataset.history)}/history`,
+        `plan-${btn.dataset.history}.csv`,
+      ).catch((err) => {
+        errorEl.textContent = err.message;
+      }),
+    );
+  });
+  app.querySelectorAll('[data-end-plan]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const endedOn = window.prompt(
+        'First day the plan is no longer in force (YYYY-MM-DD, today or later):',
+      );
+      if (!endedOn) return;
+      try {
+        await postJson(`${base}/${encodeURIComponent(btn.dataset.endPlan)}/end`, {
+          endedOn,
+        });
+        renderPlans(client);
+      } catch (err) {
+        errorEl.textContent = err.message;
+      }
+    });
+  });
+  app.querySelector('#new-plan').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    errorEl.textContent = '';
+    const f = e.target;
+    try {
+      await postJson(base, {
+        startsOn: f.startsOn.value,
+        months: Number(f.months.value),
+        monthlyWords: Number(f.monthlyWords.value),
+        carryOverMonths: Number(f.carryOverMonths.value),
+        rate: f.rate.value.trim(),
+        overageRate: f.overageRate.value.trim() || null,
+      });
+      renderPlans(client);
+    } catch (err) {
+      errorEl.textContent = err.message;
+    }
+  });
+}
+
 async function renderContacts(client) {
   const base = `/api/admin/clients/${encodeURIComponent(client.id)}/contacts`;
   let contacts;

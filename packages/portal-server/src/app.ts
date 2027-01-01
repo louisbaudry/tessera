@@ -78,6 +78,19 @@ import {
   type SourceFile,
   type StoredFile,
   type TranslationOrder,
+  createPlan,
+  endPlan,
+  exportPlanHistory,
+  getOrderPlanQuote,
+  getPlan,
+  listPlansForClient,
+  PlanCoverageChangedError,
+  PlanError,
+  planInForce,
+  priceOrderUnderPlan,
+  readPlanBalance,
+  type ClientPlan,
+  type OrderPlanQuote,
 } from '@cat-tool/db';
 import {
   assertCanUpdate,
@@ -115,6 +128,11 @@ import {
   type AuditActor,
   type LanguagePairRate,
   type NotificationService,
+  parseAmountMicros,
+  planEndsOn,
+  planTermsProblem,
+  type PlanBalance,
+  type PlanTerms,
 } from '@cat-tool/portal-core';
 import Fastify, {
   type FastifyInstance,
@@ -232,6 +250,67 @@ function serializeOrder(order: TranslationOrder) {
  * solo-translator-spec.md D4), which is planning and not a promise. Dropped by name, as
  * `clientFile` drops the advisory counts.
  */
+/**
+ * A plan as both the admin and the client see it (issue #220, spec §10): its terms, its rates as
+ * decimals, the day it stops and its balance now. The client's own plan only; nothing in it names
+ * another client.
+ */
+function planView(plan: ClientPlan, balance: PlanBalance) {
+  return {
+    id: plan.id,
+    startsOn: plan.startsOn,
+    months: plan.months,
+    monthlyWords: plan.monthlyWords,
+    carryOverMonths: plan.carryOverMonths,
+    // A per-word rate keeps its six decimals: it is a price per word, not an amount charged.
+    rate: plan.rateMicros / 1_000_000,
+    overageRate:
+      plan.overageRateMicros === null ? null : plan.overageRateMicros / 1_000_000,
+    currency: plan.currency,
+    endedOn: plan.endedOn,
+    endsOn: planEndsOn(plan),
+    balance,
+  };
+}
+
+/** What a plan covers of an order, for the client: the words per target and nothing else. */
+function clientPlanQuote(quote: OrderPlanQuote | null) {
+  return (
+    quote && {
+      lines: quote.lines.map(({ tgtLang, words, covered }) => ({
+        tgtLang,
+        words,
+        covered,
+      })),
+    }
+  );
+}
+
+/**
+ * A plan's terms from a request (issue #220): whole numbers for the months and words, and the
+ * rates as decimal strings read into micros, so no binary fraction is ever stored.
+ */
+function parsePlanInput(body: unknown): Omit<PlanTerms, 'endedOn'> | string {
+  const b = (body ?? {}) as Record<string, unknown>;
+  const rate = typeof b.rate === 'string' ? parseAmountMicros(b.rate) : null;
+  if (rate === null) return 'rate must be an amount written like 0.12';
+  let overage: number | null = null;
+  if (b.overageRate != null && b.overageRate !== '') {
+    overage = typeof b.overageRate === 'string' ? parseAmountMicros(b.overageRate) : null;
+    if (overage === null)
+      return 'overageRate must be an amount written like 0.12, or none';
+  }
+  const terms = {
+    startsOn: b.startsOn as string,
+    months: b.months as number,
+    monthlyWords: b.monthlyWords as number,
+    carryOverMonths: b.carryOverMonths as number,
+    rateMicros: rate,
+    overageRateMicros: overage,
+  };
+  return planTermsProblem(terms) ?? terms;
+}
+
 function clientOrder(order: TranslationOrder) {
   const { dueAt: _dueAt, ...rest } = order;
   return rest;
@@ -621,6 +700,16 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     return listRatesForClient(db, client.id);
   });
 
+  // The client's plan in force and its balance (issue #220, spec §10): read-only, and only the
+  // link's own client, so there is no other client's plan to name.
+  app.get('/api/client/plan', async (req, reply) => {
+    const client = requireClient(req);
+    if (!client)
+      return reply.code(401).send({ error: 'invalid or missing access token' });
+    const plan = planInForce(db, client.id);
+    return { plan: plan && planView(plan, readPlanBalance(db, plan)) };
+  });
+
   // Create an order plus its source files, multipart: fields srcLang,
   // tgtLangs (repeatable), notes; file parts are the uploads.
   /** An order form as it arrived, whoever sent it: the fields and the files. */
@@ -794,6 +883,8 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     }
     return {
       order: clientOrder(order),
+      // What the client's plan covers of this order, as priced (issue #220, §10): words only.
+      plan: clientPlanQuote(getOrderPlanQuote(db, id, order.tgtLangs)),
       sourceFiles: listSourceFiles(db, id).map(clientFile),
       deliveredFiles: listDeliveredFiles(db, id).map(clientFile),
       events: listOrderEvents(db, id).map(clientOrderEvent),
@@ -891,7 +982,12 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
         seenDeliveryDate: typeof deliveryDate === 'string' ? deliveryDate : null,
       });
     } catch (err) {
-      if (err instanceof InvalidTransitionError || err instanceof OrderPricingError) {
+      if (
+        err instanceof InvalidTransitionError ||
+        err instanceof OrderPricingError ||
+        // what the plan covers moved since the pricing the page showed (issue #220, §10)
+        err instanceof PlanCoverageChangedError
+      ) {
         return reply.code(409).send({ error: err.message });
       }
       throw err;
@@ -1055,6 +1151,10 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     const sourceFiles = listSourceFiles(db, id);
     return {
       order: serializeOrder(order),
+      // What the client's plan covers as this order was priced (issue #220, §10), or null.
+      plan: getOrderPlanQuote(db, id, order.tgtLangs),
+      // The plan in force now, so the pricing form says it prices from a plan.
+      planInForce: planInForce(db, order.clientId) !== null,
       sourceFiles: sourceFiles.map(serializeFile),
       // The counts' sum when every file has one: what the screen
       // pre-fills, and the admin's confirmation is what prices (§4).
@@ -1178,7 +1278,60 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
         .send({ error: 'a delivery date is set with the word count' });
     }
 
-    if (pricing) {
+    // A client with a plan in force is priced from the plan (issue #220, spec §10): by the
+    // confirmed total or per file, never by band.
+    const plan = pricing ? planInForce(db, order.clientId) : null;
+    if (plan && body.bandWords !== undefined) {
+      return reply
+        .code(400)
+        .send({ error: 'an order on a plan is priced from the plan, not by match band' });
+    }
+    if (plan) {
+      try {
+        let wordCount = body.wordCount;
+        let fileWordCounts: Map<number, number> | undefined;
+        if (body.fileWordCounts !== undefined) {
+          const parsed = parseFileWordCounts(
+            body.fileWordCounts,
+            listSourceFiles(db, id),
+          );
+          if (typeof parsed === 'string') return reply.code(400).send({ error: parsed });
+          const total = [...parsed.values()].reduce((sum, n) => sum + n, 0);
+          if (wordCount !== undefined && wordCount !== total) {
+            return reply.code(400).send({
+              error: `wordCount ${wordCount} is not the sum of fileWordCounts, ${total}`,
+            });
+          }
+          fileWordCounts = parsed;
+          wordCount = total;
+        }
+        if (
+          typeof wordCount !== 'number' ||
+          !Number.isInteger(wordCount) ||
+          wordCount < 0
+        ) {
+          return reply
+            .code(400)
+            .send({ error: 'wordCount must be a whole number of words' });
+        }
+        updated =
+          priceOrderUnderPlan(db, id, {
+            wordCount,
+            ...(fileWordCounts ? { fileWordCounts } : {}),
+            deliveryDate,
+            rushPercent,
+            actor: adminSessionActor(req),
+          })?.order ?? updated;
+      } catch (err) {
+        if (err instanceof FileWordCountsRequiredError) {
+          return reply.code(422).send({ error: err.message });
+        }
+        if (err instanceof OrderPricingError) {
+          return reply.code(409).send({ error: err.message });
+        }
+        throw err;
+      }
+    } else if (pricing) {
       try {
         const rates = listRatesForClient(db, order.clientId);
         let wordCount = body.wordCount;
@@ -1267,7 +1420,9 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
           err instanceof InvalidTransitionError ||
           err instanceof OrderPricingError ||
           // accepting a delivery or asking for changes: the client's moves (§2c)
-          err instanceof OrderActorError
+          err instanceof OrderActorError ||
+          // what the plan covers moved since this order was priced (issue #220, §10)
+          err instanceof PlanCoverageChangedError
         ) {
           return reply.code(409).send({ error: err.message });
         }
@@ -1642,6 +1797,78 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     if ('problem' in input) return reply.code(400).send({ error: input.problem });
     setClientRate(db, client.id, input);
     return clientRates(client.id);
+  });
+
+  // A client's plans (issue #220, spec §10): made and ended by the admin alone, never edited.
+  const clientPlans = (clientId: number) => ({
+    plans: listPlansForClient(db, clientId).map((p) =>
+      planView(p, readPlanBalance(db, p)),
+    ),
+  });
+  const ownPlan = (clientId: number, planId: string) => {
+    const plan = getPlan(db, Number(planId));
+    // Another client's plan is the 404 of a plan that does not exist.
+    return plan && plan.clientId === clientId ? plan : null;
+  };
+
+  app.get('/api/admin/clients/:id/plans', async (req, reply) => {
+    const client = getClient(db, Number((req.params as { id: string }).id));
+    if (!client) return reply.code(404).send({ error: 'client not found' });
+    return clientPlans(client.id);
+  });
+
+  app.post('/api/admin/clients/:id/plans', async (req, reply) => {
+    const client = getClient(db, Number((req.params as { id: string }).id));
+    if (!client) return reply.code(404).send({ error: 'client not found' });
+    const input = parsePlanInput(req.body);
+    if (typeof input === 'string') return reply.code(400).send({ error: input });
+    try {
+      createPlan(db, client.id, input, { actor: adminSessionActor(req) });
+    } catch (err) {
+      if (err instanceof PlanError) return reply.code(400).send({ error: err.message });
+      throw err;
+    }
+    return reply.code(201).send(clientPlans(client.id));
+  });
+
+  app.post('/api/admin/clients/:id/plans/:planId/end', async (req, reply) => {
+    const { id, planId } = req.params as { id: string; planId: string };
+    const plan = ownPlan(Number(id), planId);
+    if (!plan) return reply.code(404).send({ error: 'plan not found' });
+    const { endedOn } = (req.body ?? {}) as { endedOn?: unknown };
+    if (typeof endedOn !== 'string') {
+      return reply.code(400).send({ error: 'endedOn must be a date written YYYY-MM-DD' });
+    }
+    try {
+      endPlan(db, plan.id, endedOn, { actor: adminSessionActor(req) });
+    } catch (err) {
+      if (err instanceof PlanError) return reply.code(400).send({ error: err.message });
+      throw err;
+    }
+    return clientPlans(plan.clientId);
+  });
+
+  // A plan's history as CSV (spec §10), the whole plan or one month (`?month=`, from 0).
+  app.get('/api/admin/clients/:id/plans/:planId/history', async (req, reply) => {
+    const { id, planId } = req.params as { id: string; planId: string };
+    const plan = ownPlan(Number(id), planId);
+    if (!plan) return reply.code(404).send({ error: 'plan not found' });
+    const { month } = req.query as { month?: string };
+    if (month !== undefined && !/^\d{1,3}$/.test(month)) {
+      return reply
+        .code(400)
+        .send({ error: 'month must be a plan month, counted from 0' });
+    }
+    const history = exportPlanHistory(db, plan, {
+      actor: adminSessionActor(req),
+      ...(month === undefined ? {} : { month: Number(month) }),
+    });
+    const name = `plan-${plan.id}${month === undefined ? '' : `-month-${month}`}.csv`;
+    return reply
+      .header('content-type', 'text/csv; charset=utf-8')
+      .header('x-content-type-options', 'nosniff')
+      .header('content-disposition', attachmentDisposition(name))
+      .send(history.csv);
   });
 
   app.delete('/api/admin/clients/:id/rates/:srcLang/:tgtLang', async (req, reply) => {

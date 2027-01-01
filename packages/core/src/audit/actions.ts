@@ -93,6 +93,12 @@ export const PORTAL_AUDIT_ACTIONS = [
   // A portal webhook endpoint registered or removed (issue #425); the detail is the host alone.
   'webhook.created',
   'webhook.deleted',
+  // A client plan (issue #220, portal-v0-spec.md §10): made, ended, drawn on, released, exported.
+  'plan.created',
+  'plan.ended',
+  'plan.draw',
+  'plan.release',
+  'plan.exported',
 ] as const;
 
 /**
@@ -517,6 +523,37 @@ export interface AuditDetail {
     readonly count: number;
     readonly sha256: string;
   };
+  /**
+   * Subject: the plan. Its terms as written (issue #220, spec §10): a client's number and figures,
+   * never a name or a note.
+   */
+  'plan.created': {
+    readonly client_id: number;
+    readonly starts_on: string;
+    readonly months: number;
+    readonly monthly_words: number;
+    readonly carry_over_months: number;
+    readonly rate_micros: number;
+    readonly overage_rate_micros: number | null;
+    readonly currency: string;
+  };
+  /** Subject: the plan. The first day it is no longer in force. */
+  'plan.ended': { readonly ended_on: string };
+  /** Subject: the plan. The words an approved order drew for one target, and the plan month. */
+  'plan.draw': {
+    readonly order_id: number;
+    readonly tgt_lang: string;
+    readonly words: number;
+    readonly month: number;
+  };
+  /** Subject: the plan. A cancelled order's draw for one target given back. */
+  'plan.release': {
+    readonly order_id: number;
+    readonly tgt_lang: string;
+    readonly words: number;
+  };
+  /** Subject: the plan. Its statement left as CSV: the rows and the digest of the bytes. */
+  'plan.exported': { readonly rows: number; readonly sha256: string };
   // vendors.ctv (backlog #46). A name or an address is never in a detail:
   // it is hashed, so erasure could not reach it.
   'vendor.added': null;
