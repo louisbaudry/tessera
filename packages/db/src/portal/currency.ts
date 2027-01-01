@@ -55,6 +55,13 @@ export function settlePortalCurrency(db: Database.Database, code: string): strin
               `it cannot start in ${code}`,
           );
         }
+        // A plan records its currency when it is made (issue #220, spec §10), so a plan in
+        // another currency would be read in money nobody agreed to.
+        if (db.prepare('SELECT 1 FROM client_plan LIMIT 1').get()) {
+          throw new PortalCurrencyError(
+            `this portal's plans are in ${recorded}; it cannot start in ${code}`,
+          );
+        }
       }
       db.prepare(
         `INSERT INTO portal_currency (id, code) VALUES (1, ?)

@@ -25,3 +25,5 @@ export * from './rush-settings.js';
 export * from './contacts.js';
 export * from './contact-sso.js';
 export * from './webhooks.js';
+export * from './plans.js';
+export * from './plan-pricing.js';

@@ -275,6 +275,28 @@ function approvalOf(price, delivery) {
   return { price: Number(price), deliveryDate: delivery === '' ? null : delivery };
 }
 
+/**
+ * What the client's plan covers of a request (issue #220, portal-v0-spec.md §10): the words per
+ * target the price was worked out with. The price is what is charged on top of the plan.
+ */
+function planCoverageLine(plan) {
+  if (!plan) return '';
+  const parts = plan.lines.map(
+    (l) =>
+      `${escapeHtml(l.tgtLang)}: ${escapeHtml(l.covered)} of ${escapeHtml(l.words)} words`,
+  );
+  return `<p>Covered by your plan: ${parts.join('; ')}. The price is what is charged on top of your plan.</p>`;
+}
+
+/** The client's plan in force and what is left of it now, or nothing without one. */
+function planSection(plan) {
+  if (!plan) return '';
+  return `<h2>Your plan</h2>
+    <p>${escapeHtml(plan.monthlyWords)} words a month, from ${escapeHtml(plan.startsOn)} until
+    ${escapeHtml(plan.endsOn)}. Unused words carry over for ${escapeHtml(plan.carryOverMonths)}
+    month(s). Words available now: <strong>${escapeHtml(plan.balance.available)}</strong>.</p>`;
+}
+
 async function renderOrderDetail(id) {
   let detail;
   try {
@@ -283,7 +305,7 @@ async function renderOrderDetail(id) {
     app.innerHTML = `<p class="error" role="alert">${escapeHtml(err.message)}</p>`;
     return;
   }
-  const { order, sourceFiles, deliveredFiles, events } = detail;
+  const { order, sourceFiles, deliveredFiles, events, plan } = detail;
 
   app.innerHTML = `
     <button class="secondary" id="back">&larr; All requests</button>
@@ -292,6 +314,7 @@ async function renderOrderDetail(id) {
     ${order.previousOrderId == null ? '' : `<p class="muted">A new version of request #${order.previousOrderId}: only new or changed text is quoted.</p>`}
     <p class="muted">Words: ${order.wordCount ?? 'estimate pending'} · Price: ${money(order.price)}</p>
     ${termsLine(order) === '' ? '' : `<p>${termsLine(order)}</p>`}
+    ${planCoverageLine(plan)}
     ${order.notes ? `<p class="muted">${escapeHtml(order.notes)}</p>` : ''}
 
     <h2>Your translation</h2>
@@ -445,13 +468,14 @@ function langOptions(langs) {
 async function renderHome() {
   if (!token) return renderSignIn('');
 
-  let me, orders, rates, resources;
+  let me, orders, rates, resources, plan;
   try {
-    [me, orders, rates, resources] = await Promise.all([
+    [me, orders, rates, resources, { plan }] = await Promise.all([
       api('/api/client/me'),
       api('/api/client/orders'),
       api('/api/client/rates'),
       api('/api/client/resources'),
+      api('/api/client/plan'),
     ]);
   } catch (err) {
     // A link the admin turned off, or a session that ended: sign in again.
@@ -470,6 +494,7 @@ async function renderHome() {
 
   app.innerHTML = `
     <p>Welcome, ${escapeHtml(me.name)}.</p>
+    ${planSection(plan)}
 
     <h2>New translation request</h2>
     ${

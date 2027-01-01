@@ -45,8 +45,15 @@ describe('openPortalDb', () => {
     expect(triggers).toEqual([
       { name: 'audit_event_no_delete' },
       { name: 'audit_event_no_update' },
+      // A client plan's terms, end and history (issue #220, portal v19).
+      { name: 'client_plan_end_no_delete' },
+      { name: 'client_plan_end_no_update' },
+      { name: 'client_plan_no_delete' },
+      { name: 'client_plan_no_update' },
       { name: 'order_event_no_delete' },
       { name: 'order_event_no_update' },
+      { name: 'plan_draw_no_delete' },
+      { name: 'plan_draw_no_update' },
     ]);
     db.close();
   });

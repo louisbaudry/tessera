@@ -3128,8 +3128,7 @@ Rust/Wasm module would earn its build step on.
 - **Not on a client route.** `confirmedWordCount` is dropped from a client's file by
   name, with a test that fails if it appears; the client sees the setting through
   the rates they already see and the price as before.
-- **Not built.** A per-file minimum inside a client plan's allowance (#220's
-  design says what is left open), a different minimum by file type, and a
+- **Not built.** A different minimum by file type, and a
   client-side per-file estimate screen (the estimate route accepts counts; the
   client's form does not ask for them). The rates route still passes
   `srcLang`, `tgtLang`, `ratePerWord` and `minimumPrice` through unvalidated, as
@@ -5050,6 +5049,27 @@ the first in any file this product writes (`sqlite_sequence` appears beside the 
   removing the port from the request or the list from the portal's route fails a test. Not verified: a delivery
   to a real receiver on another port. The CAT SPA's form has no port hint to change; the portal's tab now says the
   operator may allow another.
+- **Issue #220 · ~~A retainer plan per portal client~~ · DONE — `portal-core/src/plan.ts` (`planBalance`, `planCoverage`, `planPrice`, `microsToAmount`), portal v19 in `db/src/portal/schema.ts`, `db/src/portal/plans.ts` (`createPlan`, `endPlan`, the draw and release `setStatus` calls), `db/src/portal/plan-pricing.ts` (`priceOrderUnderPlan`), the plan routes in `portal-server/src/app.ts`, the Plan screen in `public/admin.js` and the plan on `public/client.js`**
+  (2027-01-01, `portal-v0-spec.md` §10.) Designed 2026-10-11; Louis settled the open questions the day it was built,
+  taking the spec's proposals: each target draws its words, months count from the start date, a file under the
+  per-file minimum draws the minimum, a plan covers every pair the client orders, overage is at the plan's rate
+  unless it names an overage rate, and covered words cost nothing on the order, since the fee is invoiced outside the
+  portal. Rush is charged on top, as its percentage of what all the words would cost at the plan's rate. TypeScript.
+  The balance is never stored: `plan_draw` is append-only and `planBalance` replays it, first in first out, a release
+  giving back to the months its draw took from, so words released after they expired stay expired. What it taught:
+  the design froze the draw at approval but priced at pricing, and the two can disagree when another order is approved
+  in between. A pricing therefore stores what the plan covers (`order_plan_quote`), reserving nothing, and the approval
+  reads the coverage again and refuses a different one with a 409 (`PlanCoverageChangedError`), so an approval is
+  still consent to the figure shown. A plan starts on day 1 to 28, so no month is clamped, and today or later, so no
+  month is granted before the plan existed; an end is a calendar date after today, so no draw already made (all are
+  today or earlier) falls outside the plan (a PR review found both that and a `Date.parse` that rolled `2027-02-30` into
+  March). The export is a plan's **history**, not a
+  statement, because "plan statement" already names the chat connector's D15 statement. A plan order is not priced by
+  band: a covered word costs nothing whatever its band. Verified: the pure rules (31 tests), the repository (16,
+  including a competing approval, a cancel released once, the triggers and the audit chain), the routes (another
+  client's plan is a 404, the client reads only its own, a band pricing is a 400), the pages' markup; removing the
+  draw and release calls fails five tests. Not verified: the screens in a browser, and a plan over a real year of
+  orders.
 
 ### Epic 14 — Tenancy (spec'd 2026-10-23, not started)
 

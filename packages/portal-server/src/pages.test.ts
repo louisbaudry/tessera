@@ -369,6 +369,7 @@ describe('the client page', () => {
     '/api/client/orders': { json: [order] },
     '/api/client/rates': { json: [{ srcLang: 'en', tgtLang: 'es', ratePerWord: 0.1 }] },
     '/api/client/resources': { json: [] },
+    '/api/client/plan': { json: { plan: null } },
     '/api/client/orders/1': { json: detail },
   };
 
@@ -392,6 +393,63 @@ describe('the client page', () => {
       { portal_client_token: 't' },
     );
     expectOnlyText(renders, ['err']);
+  });
+});
+
+describe('a client plan on the pages (issue #220)', () => {
+  const plan = {
+    id: 3,
+    startsOn: '2027-01-15',
+    endsOn: '2028-01-15',
+    months: 12,
+    monthlyWords: 1000,
+    carryOverMonths: 1,
+    rate: 0.1,
+    overageRate: null,
+    currency: 'EUR',
+    endedOn: null,
+    balance: { month: 0, available: 400, months: [] },
+  };
+  const canned: Canned = {
+    '/api/client/me': { json: { id: 7, name: 'Client' } },
+    '/api/client/orders': { json: [order] },
+    '/api/client/rates': { json: [] },
+    '/api/client/resources': { json: [] },
+    '/api/client/plan': { json: { plan } },
+    '/api/client/orders/1': {
+      json: { ...detail, plan: { lines: [{ tgtLang: 'fr', words: 600, covered: 600 }] } },
+    },
+  };
+
+  it('shows the client its plan and what is left of it', async () => {
+    const { renders } = await loadPage('client.js', canned, { portal_client_token: 't' });
+    const home = renders.find((html) => html.includes('Welcome'))!;
+    expect(home).toContain('Your plan');
+    expect(home).toContain('<strong>400</strong>');
+  });
+
+  it('says on a request what the plan covers', async () => {
+    const { renders, context } = await loadPage('client.js', canned, {
+      portal_client_token: 't',
+    });
+    await (context.renderOrderDetail as (id: number) => Promise<void>)(1);
+    expect(renders.at(-1)).toContain('Covered by your plan: fr: 600 of 600 words');
+  });
+
+  it('lists a client’s plans for the admin, with the server’s balance', async () => {
+    const { renders, context } = await loadPage(
+      'admin.js',
+      { '/api/admin/clients/7/plans': { json: { plans: [plan] } } },
+      { portal_admin_token: 't' },
+    );
+    await (context.renderPlans as (c: unknown) => Promise<void>)({
+      id: 7,
+      name: 'Client',
+    });
+    const html = renders.at(-1)!;
+    expect(html).toContain('Plan for Client');
+    expect(html).toContain('data-end-plan="3"');
+    expect(html).toContain('<td>400</td>');
   });
 });
 
@@ -419,6 +477,7 @@ describe('the client’s order form offers only pairs that have a rate (issue #4
         '/api/client/orders': { json: orders },
         '/api/client/rates': { json: clientRates },
         '/api/client/resources': { json: [] },
+        '/api/client/plan': { json: { plan: null } },
       },
       { portal_client_token: 't' },
     );
@@ -741,6 +800,7 @@ describe('a delivery date and a rush surcharge (issue #160)', () => {
             json: [{ srcLang: 'en', tgtLang: 'es', ratePerWord: 0.1 }],
           },
           '/api/client/resources': { json: [] },
+          '/api/client/plan': { json: { plan: null } },
           '/api/client/orders/1': {
             json: { ...detail, order: orders[0], events: [] },
           },
@@ -819,6 +879,7 @@ describe('prices, in the portal’s currency (issue #327)', () => {
         '/api/client/orders': { json: [priced] },
         '/api/client/rates': { json: [] },
         '/api/client/resources': { json: [] },
+        '/api/client/plan': { json: { plan: null } },
         '/api/client/orders/1': { json: pricedDetail },
       },
       { portal_client_token: 't' },
@@ -879,6 +940,7 @@ describe('prices, in the portal’s currency (issue #327)', () => {
         '/api/client/orders': { json: [priced] },
         '/api/client/rates': { json: [] },
         '/api/client/resources': { json: [] },
+        '/api/client/plan': { json: { plan: null } },
       },
       { portal_client_token: 't' },
       null,

@@ -250,9 +250,11 @@ Rules specific to this half:
 - **A cancelled or re-priced order after issue is a credit note**, linked to
   the invoice; a new price is a new invoice. The order's price is frozen at
   approval, so the invoice and the order cannot silently differ.
-- **A client plan** (`portal-v0-spec.md` §10, idea `#220`) invoices its
-  monthly fee outside the order flow. Whether the same machinery issues that
-  invoice is open (§10.5); the per-order draw never produces a line here.
+- **A client plan** (`portal-v0-spec.md` §10, issue `#220`, built 2027-01-01)
+  invoices its monthly fee outside the order flow. Whether the same machinery
+  issues that invoice is open (§10.5); the per-order draw never produces a line
+  here. A plan order's own price (its overage and any rush surcharge) is an
+  order price like any other.
 - **Payment details are printed, not collected.** The seller's bank details
   and the due date appear on the invoice; recording that it was paid is a
   Ring 3 job (`#178`) and writes nothing in this spec.

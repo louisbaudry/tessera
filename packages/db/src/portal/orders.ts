@@ -40,6 +40,13 @@ import type Database from 'better-sqlite3';
 
 import { appendAuditEvent } from '../audit/events.js';
 import { listSourceFiles } from './files.js';
+import {
+  drawPlanForApproval,
+  getOrderPlanQuote,
+  releasePlanForCancel,
+  replaceOrderPlanQuote,
+  type OrderPlanQuote,
+} from './plans.js';
 import { enqueueOrderTransition, enqueuePortalWebhook } from './webhooks.js';
 
 export interface TranslationOrder {
@@ -333,6 +340,11 @@ export interface SetStatusOptions extends OrderWriteOptions {
  * client's (`OrderActorError`, `assertMoveBy`). A request for changes needs the
  * comment as `note` and may name one delivered file of this order; either missing
  * or wrong is an `OrderReviewError`.
+ *
+ * A client plan (issue #220, spec §10): an approval of an order priced with a plan writes its
+ * draws in this transaction and throws `PlanCoverageChangedError` if the plan no longer covers
+ * what the pricing said; a cancellation gives the order's draws back. Both are here so no route
+ * can move an order without its plan.
  */
 export function setStatus(
   db: Database.Database,
@@ -379,6 +391,8 @@ export function setStatus(
     }
 
     const now = new Date().toISOString();
+    if (toStatus === 'approved') drawPlanForApproval(db, current, now, options.actor);
+    if (toStatus === 'cancelled') releasePlanForCancel(db, orderId, now, options.actor);
     db.prepare(
       'UPDATE translation_order SET status = ?, updated_at = ? WHERE id = ?',
     ).run(toStatus, now, orderId);
@@ -421,6 +435,12 @@ export interface PriceOrderOptions extends OrderWriteOptions {
    * is not rush after this write.
    */
   readonly rushPercent?: number | null;
+  /**
+   * What the client's plan covers of this order, per target (issue #220, spec §10), when `price`
+   * was computed from a plan (`priceOrderUnderPlan`). Stored with the price for the approval to
+   * check; left out, any the order held is cleared. It cannot come with `bandWords`.
+   */
+  readonly planQuote?: OrderPlanQuote;
 }
 
 /**
@@ -473,6 +493,14 @@ export function setWordCountAndPrice(
     const files = listSourceFiles(db, orderId);
     const counts = options.fileWordCounts;
     const bands = options.bandWords ? sortedBands(options.bandWords) : null;
+    const planQuote = options.planQuote ?? null;
+    if (bands && planQuote) {
+      throw new RangeError(
+        'an order on a plan is priced from the plan, not by match band',
+      );
+    }
+    const previousPlan = getOrderPlanQuote(db, orderId, current.tgtLangs);
+    const samePlan = JSON.stringify(previousPlan) === JSON.stringify(planQuote);
     if (bands) {
       if (counts) {
         throw new RangeError('an order is priced by match band or per file, not both');
@@ -496,6 +524,7 @@ export function setWordCountAndPrice(
       current.price === price &&
       sameCounts &&
       sameBands &&
+      samePlan &&
       current.deliveryDate === deliveryDate &&
       current.rushPercent === rushPercent
     ) {
@@ -515,6 +544,7 @@ export function setWordCountAndPrice(
     for (const file of files) {
       setConfirmed.run(counts ? (counts.get(file.id) ?? null) : null, file.id, orderId);
     }
+    replaceOrderPlanQuote(db, orderId, planQuote);
     db.prepare('DELETE FROM order_band_words WHERE order_id = ?').run(orderId);
     if (bands) {
       const insert = db.prepare(
@@ -550,6 +580,18 @@ export function setWordCountAndPrice(
         // and band names only, never a sentence.
         ...(bands !== null || previousBands !== null
           ? { bands: bands?.byTarget ?? null }
+          : {}),
+        // What a plan covers, named when the order is or was priced with one (issue #220): the
+        // plan's id and words per target, never a name.
+        ...(planQuote !== null || previousPlan !== null
+          ? {
+              plan: planQuote && {
+                plan_id: planQuote.planId,
+                covered: Object.fromEntries(
+                  planQuote.lines.map((l) => [l.tgtLang, l.covered]),
+                ),
+              },
+            }
           : {}),
       },
     });

@@ -38,6 +38,7 @@ import {
   ORDER_STATUSES,
   PRICE_BANDS,
   PORTAL_WEBHOOK_EVENTS,
+  PLAN_DRAW_KINDS,
 } from '@cat-tool/portal-core';
 import {
   ASSIGNMENT_CHANNELS,
@@ -113,6 +114,7 @@ const DATABASES: Readonly<Record<string, Case>> = {
       'client_rate_band.band': DISCOUNT_BANDS,
       'source_file_band.band': PRICE_BANDS,
       'order_band_words.band': PRICE_BANDS,
+      'plan_draw.kind': PLAN_DRAW_KINDS,
     },
   },
   platform: {
