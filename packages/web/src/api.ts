@@ -1521,16 +1521,17 @@ export const api = {
   holds: (token: string, name: string, signal?: AbortSignal) =>
     call<{ holds: SegmentHoldView[] }>(projectUrl(name, '/holds'), token, { signal }),
   /** Takes or renews the hold of the segment this editor opens; a 409 when someone else has it. */
-  claimHold: (token: string, name: string, segmentId: number) =>
+  claimHold: (token: string, name: string, segmentId: number, tab: string) =>
     call<{ segmentId: number; expiresAt: string }>(
       projectUrl(name, `/holds/${segmentId}`),
       token,
-      { method: 'PUT' },
+      { method: 'PUT', body: { tab } },
     ),
   /** Releases a hold this account has; releasing one it has not changes nothing. */
-  releaseHold: (token: string, name: string, segmentId: number) =>
+  releaseHold: (token: string, name: string, segmentId: number, tab: string) =>
     call<{ released: boolean }>(projectUrl(name, `/holds/${segmentId}`), token, {
       method: 'DELETE',
+      body: { tab },
     }),
   split: (
     token: string,

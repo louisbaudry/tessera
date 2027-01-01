@@ -41,17 +41,27 @@ export type ClaimResult =
   | { readonly ok: true; readonly hold: SegmentHold }
   | { readonly ok: false; readonly hold: SegmentHold };
 
+/** A held segment as stored: its holder, and each of the holder's tabs with its own expiry. */
+interface StoredHold extends HoldHolder {
+  readonly tabs: Map<string, number>;
+}
+
 /**
  * Every project's holds, keyed by a project key the caller chooses (the server
  * uses the tenant id and the slug). Expired holds are dropped whenever the
  * project is read or written, so a closed tab's hold costs memory only until
  * someone next looks, and a project with none is forgotten.
+ *
+ * A hold is the account's, but it is kept per tab: each of the account's tabs
+ * that has the segment open renews and releases its own entry, and the hold
+ * lasts while any of them does, so one tab leaving a segment never frees it
+ * under another tab of the same person (a PR review found that).
  */
 export class SegmentHolds {
-  readonly #projects = new Map<string, Map<number, SegmentHold>>();
+  readonly #projects = new Map<string, Map<number, StoredHold>>();
 
   /**
-   * Takes or renews the hold of one segment. Renewing one's own hold moves its
+   * Takes or renews one tab's hold of one segment. Renewing moves that tab's
    * expiry; a segment another account holds is refused with that hold. An account
    * may hold several segments of a project at once (a segment just left keeps its
    * hold until its writes have landed and the editor releases it).
@@ -59,6 +69,7 @@ export class SegmentHolds {
    * @param project The project's key.
    * @param segmentId The segment to hold.
    * @param holder Who asks.
+   * @param tab The asking tab's own id, minted by the editor.
    * @param now The clock, in milliseconds since the epoch.
    * @returns The hold now the caller's, or the other person's.
    */
@@ -66,36 +77,45 @@ export class SegmentHolds {
     project: string,
     segmentId: number,
     holder: HoldHolder,
+    tab: string,
     now: number,
   ): ClaimResult {
     const holds = this.#live(project, now);
     const current = holds?.get(segmentId);
     if (current && current.accountId !== holder.accountId) {
-      return { ok: false, hold: current };
+      return { ok: false, hold: view(segmentId, current) };
     }
-    const hold: SegmentHold = {
-      segmentId,
+    const stored: StoredHold = current ?? {
       accountId: holder.accountId,
       label: holder.label,
-      expiresAt: now + HOLD_TTL_MS,
+      tabs: new Map(),
     };
-    const map = holds ?? new Map<number, SegmentHold>();
-    map.set(segmentId, hold);
+    stored.tabs.set(tab, now + HOLD_TTL_MS);
+    const map = holds ?? new Map<number, StoredHold>();
+    map.set(segmentId, stored);
     this.#projects.set(project, map);
-    return { ok: true, hold };
+    return { ok: true, hold: view(segmentId, stored) };
   }
 
   /**
-   * Releases a segment the account holds. Releasing a hold that is another's, or
-   * none, changes nothing.
+   * Releases one tab's hold of a segment the account holds; the hold lasts while
+   * another of its tabs still has it. Releasing a hold that is another's, or none,
+   * changes nothing.
    *
-   * @returns Whether a hold of this account was released.
+   * @returns Whether a tab of this account was released.
    */
-  release(project: string, segmentId: number, accountId: number, now: number): boolean {
+  release(
+    project: string,
+    segmentId: number,
+    accountId: number,
+    tab: string,
+    now: number,
+  ): boolean {
     const holds = this.#live(project, now);
     const current = holds?.get(segmentId);
     if (!holds || !current || current.accountId !== accountId) return false;
-    holds.delete(segmentId);
+    if (!current.tabs.delete(tab)) return false;
+    if (current.tabs.size === 0) holds.delete(segmentId);
     if (holds.size === 0) this.#projects.delete(project);
     return true;
   }
@@ -111,24 +131,40 @@ export class SegmentHolds {
     now: number,
   ): SegmentHold | null {
     const current = this.#live(project, now)?.get(segmentId);
-    return current && current.accountId !== accountId ? current : null;
+    return current && current.accountId !== accountId ? view(segmentId, current) : null;
   }
 
   /** Every live hold of a project, by segment id. */
   list(project: string, now: number): readonly SegmentHold[] {
     const holds = this.#live(project, now);
-    return holds ? [...holds.values()].sort((a, b) => a.segmentId - b.segmentId) : [];
+    return holds
+      ? [...holds].map(([id, h]) => view(id, h)).sort((a, b) => a.segmentId - b.segmentId)
+      : [];
   }
 
-  /** A project's holds with the expired ones dropped, or undefined when none is left. */
-  #live(project: string, now: number): Map<number, SegmentHold> | undefined {
+  /** A project's holds with the expired tabs dropped, or undefined when none is left. */
+  #live(project: string, now: number): Map<number, StoredHold> | undefined {
     const holds = this.#projects.get(project);
     if (!holds) return undefined;
-    for (const [id, hold] of holds) if (hold.expiresAt <= now) holds.delete(id);
+    for (const [id, hold] of holds) {
+      for (const [tab, expiresAt] of hold.tabs)
+        if (expiresAt <= now) hold.tabs.delete(tab);
+      if (hold.tabs.size === 0) holds.delete(id);
+    }
     if (holds.size === 0) {
       this.#projects.delete(project);
       return undefined;
     }
     return holds;
   }
+}
+
+/** A stored hold as callers see it: the holder and the latest of its tabs' expiries. */
+function view(segmentId: number, stored: StoredHold): SegmentHold {
+  return {
+    segmentId,
+    accountId: stored.accountId,
+    label: stored.label,
+    expiresAt: Math.max(...stored.tabs.values()),
+  };
 }

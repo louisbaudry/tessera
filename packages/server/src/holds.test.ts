@@ -112,11 +112,13 @@ async function seed(): Promise<number[]> {
 }
 
 const bobQuery = () => `?tenant=${tenantOf(config, alice).id}`;
-const claim = (token: string, id: number, query = '') =>
+const TAB = 'tab-one-0001';
+const claim = (token: string, id: number, query = '', tab = TAB) =>
   app.inject({
     method: 'PUT',
     url: `/api/projects/job/holds/${id}${query}`,
     headers: as(token),
+    payload: { tab },
   });
 const list = (token: string, query = '') =>
   app.inject({
@@ -238,6 +240,7 @@ describe('segment holds (issue #173)', () => {
       method: 'DELETE',
       url: `/api/projects/job/holds/${first}`,
       headers: as(aliceToken),
+      payload: { tab: TAB },
     });
     expect(stranger.json()).toEqual({ released: false });
     expect((await claim(aliceToken, first!)).statusCode).toBe(409);
@@ -245,6 +248,7 @@ describe('segment holds (issue #173)', () => {
       method: 'DELETE',
       url: `/api/projects/job/holds/${first}${bobQuery()}`,
       headers: as(bobToken),
+      payload: { tab: TAB },
     });
     expect(released.json()).toEqual({ released: true });
     expect((await claim(aliceToken, first!)).statusCode).toBe(200);
@@ -256,11 +260,31 @@ describe('segment holds (issue #173)', () => {
     expect((await claim(aliceToken, second!)).statusCode).toBe(200);
   });
 
-  it('answers a missing segment with a 404', async () => {
-    await seed();
+  it('answers a missing segment with a 404 and a missing tab with a 400', async () => {
+    const [first] = await seed();
     const aliceToken = await login('alice');
     expect((await claim(aliceToken, 9999)).statusCode).toBe(404);
     expect((await claim(aliceToken, 0)).statusCode).toBe(404);
+    expect((await claim(aliceToken, first!, '', 'x')).statusCode).toBe(400);
+  });
+
+  it('keeps a segment held while another tab of its holder still has it open', async () => {
+    const [first] = await seed();
+    const bobToken = await login('bob');
+    const aliceToken = await login('alice');
+    expect((await claim(bobToken, first!, bobQuery(), 'tab-bob-aaaa')).statusCode).toBe(
+      200,
+    );
+    expect((await claim(bobToken, first!, bobQuery(), 'tab-bob-bbbb')).statusCode).toBe(
+      200,
+    );
+    await app.inject({
+      method: 'DELETE',
+      url: `/api/projects/job/holds/${first}${bobQuery()}`,
+      headers: as(bobToken),
+      payload: { tab: 'tab-bob-aaaa' },
+    });
+    expect((await claim(aliceToken, first!)).statusCode).toBe(409);
   });
 });
 

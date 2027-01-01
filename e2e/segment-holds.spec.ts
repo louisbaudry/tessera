@@ -2,7 +2,7 @@
  * Segment holds in a real browser (issue #173, `v1-spec.md` §7.15): a vendor on a grant opens a
  * segment, and the owner, staff of the tenant, sees the row in use by them and cannot open it;
  * once the vendor leaves it, it opens for the owner, and the vendor then sees it in use by
- * "someone else", never the owner's address. The rules are tested through the API; this holds
+ * "someone else", never the owner's address; and a grid left with a segment open releases it. The rules are tested through the API; this holds
  * the editor's claim, release and poll together.
  */
 import { expect, test } from '@playwright/test';
@@ -63,5 +63,9 @@ test('a segment open in one editor is in use for the other, and opens once left'
   const theirs = vendor.locator('.row:not(.head)').first();
   await expect(theirs.getByText('In use by someone else')).toBeVisible(POLLED);
   await expect(vendor.getByText(account().email)).toHaveCount(0);
+
+  // The owner leaves the file with the segment still open: the grid that held it releases it.
+  await page.goto('/#/p/e2e-holds');
+  await expect(theirs.getByText(/^In use by/)).toHaveCount(0, POLLED);
   await context.close();
 });

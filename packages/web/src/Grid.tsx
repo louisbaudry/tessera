@@ -666,16 +666,26 @@ function SegmentGrid({
   // The open segment's hold (issue #173, §7.15): taken as it opens and renewed while it stays
   // open; refused, the editor closes and says who has it. It is released once every write of
   // the segment has landed, so no one else can open it between this editor's last keystroke
-  // and its save, and only if this editor has not opened it again meanwhile. A failure that
-  // is not a refusal (offline) leaves the editor open: the hold is a warning, the version
-  // check still guards the write.
+  // and its save, and only if this editor has not opened it again meanwhile, or has gone (a
+  // grid left for another file or screen releases what it held). Each grid is its own tab to
+  // the server (`holdTab`), so leaving a segment here never frees it under another tab of the
+  // same person. A failure that is not a refusal (offline) leaves the editor open: the hold is
+  // a warning, the version check still guards the write.
+  const [holdTab] = useState(() => crypto.randomUUID());
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   useEffect(() => {
     if (activeId === null) return;
     const id = activeId;
     let done = false;
     const claim = () => {
       const { token: bearer, project: name } = session.current;
-      api.claimHold(bearer, name, id).catch((err: unknown) => {
+      api.claimHold(bearer, name, id, holdTab).catch((err: unknown) => {
         const by = holdRefusal(err);
         if (by === undefined || done) return;
         setHeldOthers((was) => new Map(was).set(id, by));
@@ -689,14 +699,14 @@ function SegmentGrid({
       done = true;
       window.clearInterval(timer);
       void queue.whenIdle([id]).then(() => {
-        if (activeNow.current === id) return;
+        if (mounted.current && activeNow.current === id) return;
         const { token: bearer, project: name } = session.current;
-        api.releaseHold(bearer, name, id).catch(() => {
+        api.releaseHold(bearer, name, id, holdTab).catch(() => {
           // Expiry frees it in a minute (HOLD_TTL_MS).
         });
       });
     };
-  }, [activeId, queue]);
+  }, [activeId, queue, holdTab]);
   // Which rows someone else has open, asked every HOLD_POLL_MS while the file is open.
   useEffect(() => {
     const controller = new AbortController();

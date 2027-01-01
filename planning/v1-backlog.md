@@ -4914,13 +4914,16 @@ the first in any file this product writes (`sqlite_sequence` appears beside the 
   TypeScript, a hold that refuses, staff see who). Taken up before a real job showed a collision (the
   card's "not before"), at Louis's choice. Holds live in the server's memory, 60 s unrenewed; the
   editor renews every 20 s and polls the rows every 10 s, so no socket and no new dependency. Kept
-  true: a hold is not needed to write and never replaces the version check; it is the account's, so
-  one person in two tabs is never refused by themselves; leaving a segment releases it only once its
+  true: a hold is not needed to write and never replaces the version check; it refuses by account,
+  so one person in two tabs is never refused by themselves; leaving a segment releases it only once its
   writes have landed (`whenIdle`), or the segment could be taken between a keystroke and its save. A
   merge asks for both its segments, so the next-segment read moved into `db` (`nextInParagraph`)
   instead of a second copy in the route. Caught on the way: the hold routes read the clock as a
   `Date.now` reference captured at startup, which a faked clock in the expiry test did not reach.
-  Verified: 5 rule tests, 5 route tests (every write refused while held; a removed guard fails
+  The PR review found two more: a grid left for another file kept its segment held for a minute
+  (it now releases what it held once its writes land), and one tab's release freed a segment another
+  tab of the same person still had open (a hold is now kept per tab, refused by account).
+  Verified: 6 rule tests, 6 route tests (every write refused while held; a removed guard fails
   them), 3 SPA tests and a two-browser functional test (`e2e/segment-holds.spec.ts`). Not built: the
   bulk jobs do not ask for holds (the version check and the replace preview guard them), and no
   screen shows where others are beyond the held rows.

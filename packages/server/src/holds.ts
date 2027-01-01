@@ -89,6 +89,12 @@ export function registerHoldRoutes(app: FastifyInstance, deps: HoldRouteDeps): v
     const id = Number(raw);
     return Number.isSafeInteger(id) && id >= 1 ? id : null;
   };
+  // The editor's own id for its tab, so one tab's release never frees a segment another tab of
+  // the same person still has open. Opaque to the server and never logged.
+  const tabOf = (body: unknown): string | null => {
+    const tab = (body as { tab?: unknown } | null | undefined)?.tab;
+    return typeof tab === 'string' && /^[A-Za-z0-9_-]{8,64}$/.test(tab) ? tab : null;
+  };
 
   app.get<{ Params: { name: string } }>(
     '/api/projects/:name/holds',
@@ -110,7 +116,7 @@ export function registerHoldRoutes(app: FastifyInstance, deps: HoldRouteDeps): v
     },
   );
 
-  app.put<{ Params: { name: string; segmentId: string } }>(
+  app.put<{ Params: { name: string; segmentId: string }; Body: unknown }>(
     '/api/projects/:name/holds/:segmentId',
     async (req, reply) => {
       const opened = deps.openProject(req, reply, req.params.name, 'edit');
@@ -120,11 +126,16 @@ export function registerHoldRoutes(app: FastifyInstance, deps: HoldRouteDeps): v
         if (id === null || !getSegment(opened.db, id)) {
           return reply.code(404).send({ error: `no segment #${req.params.segmentId}` });
         }
+        const tab = tabOf(req.body);
+        if (tab === null) {
+          return reply.code(400).send({ error: 'tab must be the id of the editor tab' });
+        }
         const me = deps.sessionAccount(req);
         const claimed = deps.holds.claim(
           holdKey(opened.tenant, req.params.name),
           id,
           { accountId: me.id, label: me.email },
+          tab,
           now(),
         );
         if (!claimed.ok) {
@@ -140,7 +151,7 @@ export function registerHoldRoutes(app: FastifyInstance, deps: HoldRouteDeps): v
     },
   );
 
-  app.delete<{ Params: { name: string; segmentId: string } }>(
+  app.delete<{ Params: { name: string; segmentId: string }; Body: unknown }>(
     '/api/projects/:name/holds/:segmentId',
     async (req, reply) => {
       const opened = deps.openProject(req, reply, req.params.name, 'edit');
@@ -150,11 +161,16 @@ export function registerHoldRoutes(app: FastifyInstance, deps: HoldRouteDeps): v
       if (id === null) {
         return reply.code(404).send({ error: `no segment #${req.params.segmentId}` });
       }
+      const tab = tabOf(req.body);
+      if (tab === null) {
+        return reply.code(400).send({ error: 'tab must be the id of the editor tab' });
+      }
       return {
         released: deps.holds.release(
           holdKey(opened.tenant, req.params.name),
           id,
           deps.sessionAccount(req).id,
+          tab,
           now(),
         ),
       };

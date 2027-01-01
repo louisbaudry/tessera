@@ -1282,8 +1282,8 @@ log, never translation data) and the storage volume, with `core` and
   `file.downloaded`, hidden tags never shown, and read by people, never parsed back in.
 - **A segment hold refuses the second person, and is never an access rule** (issue #173,
   `v1-spec.md` §7.15, `core/model/hold.ts`, `server/src/holds.ts`). It lives in server memory only
-  (60 s unrenewed), is the account's, not the tab's, and is not needed to write: only another's
-  hold refuses one. A new route that writes one segment's target or status asks `refuseHeld` first;
+  (60 s unrenewed), refuses by account but is kept per tab (one tab's release never frees another's),
+  and is not needed to write: only another account's hold refuses one. A new route that writes one segment's target or status asks `refuseHeld` first;
   the version check stays. Who holds it is named to the tenant's staff only, never to a grantee.
 - **What a segment edit means is `db`'s** (`editSegmentTarget`,
   `v1-spec.md` §7.2): hidden tags carried, status and origin derived, a

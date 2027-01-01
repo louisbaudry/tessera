@@ -2638,8 +2638,10 @@ a grant is told "someone else", so a vendor learns no staff address from it.
 
 - **A hold is a warning made firm, never an access rule.** It does not replace the version check,
   which still guards every write; it is not needed to write (a page going away sends its last write
-  after its editor has closed), and only another account's hold refuses one. It is the account's, not
-  the tab's: one person in two tabs is never refused by themselves.
+  after its editor has closed), and only another account's hold refuses one. It refuses by account,
+  so one person in two tabs is never refused by themselves, but it is kept per tab (each grid sends
+  its own random `tab` id with a claim and a release): one tab leaving a segment never frees it
+  under another tab of the same person, and the hold lasts while any of them renews it.
 - **In the server's memory only** (`SegmentHolds`, `core/model/hold.ts`, the one definition; one
   registry per process in `server/src/holds.ts`), like a glossary session: nothing is stored or
   audited, and a restart forgets every hold, losing nothing the version check does not still catch.
@@ -2651,14 +2653,15 @@ a grant is told "someone else", so a vendor learns no staff address from it.
   enough to see a colleague arrive.
 - **Routes:** `GET /api/projects/:name/holds` (`read`: each held segment, whether it is the caller's,
   and `by`, the holder's address for staff, else null); `PUT /api/projects/:name/holds/:segmentId`
-  (`edit`: take or renew; a 409 `{ error, heldBy }` when another has it) and `DELETE` (`edit`:
+  (`edit`, body `{ tab }`: take or renew; a 409 `{ error, heldBy }` when another has it) and `DELETE` (`edit`:
   release one's own; `{ released }`). The target write, confirm, draft acceptance, split and merge
   each ask `heldRefusal` first and answer the same 409; a merge asks for both of its segments
   (`nextInParagraph`, `db/project/restructure.ts`).
 - **The editor** (`web/src/Grid.tsx`, `holds.ts`): opening a segment claims it; a refusal closes the
   editor and says whose it is. A row held by someone else shows "In use by ..." and does not open.
   Leaving a segment releases it only once every write of it has landed (`whenIdle`), so no one can
-  open it between the last keystroke and its save.
+  open it between the last keystroke and its save; a grid left for another file or screen with a
+  segment open releases it the same way.
 - **Not covered:** the bulk writes (pre-translate, find-and-replace's apply, a draft run) do not ask
   for holds; they are `manage` jobs, and the version check and the replace preview's skip of a changed
   segment are what guard them. A revision mark, a revision error and a QA dismissal write no target
