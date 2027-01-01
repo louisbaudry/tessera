@@ -157,13 +157,17 @@ describe('a plan’s terms', () => {
     );
   });
 
-  it('end once, from today on, and stop granting months from then', () => {
+  it('end once, after today, and stop granting months from then', () => {
     const plan = createPlan(db, clientId, terms, { actor: TEST_ACTOR });
     expect(() => endPlan(db, plan.id, '2027-01-09', { actor: TEST_ACTOR })).toThrow(
-      /past/,
+      /tomorrow/,
     );
     expect(() => endPlan(db, plan.id, '2028-02-01', { actor: TEST_ACTOR })).toThrow(
       /term/,
+    );
+    // A day that does not exist is refused, not normalised into another (PR review).
+    expect(() => endPlan(db, plan.id, '2027-02-30', { actor: TEST_ACTOR })).toThrow(
+      /date/,
     );
     const ended = endPlan(db, plan.id, '2027-03-01', { actor: TEST_ACTOR });
     expect(ended.endedOn).toBe('2027-03-01');
@@ -311,6 +315,19 @@ describe('an order priced under a plan', () => {
         .run(plan.id, id),
     ).toThrow(/UNIQUE/);
     expect(readPlanBalance(db, plan).available).toBe(1000);
+  });
+
+  it('cannot be ended on a day that already drew, so no approval loses its month', () => {
+    const { id } = priced(600);
+    approve(id);
+    const plan = planInForce(db, clientId)!;
+    expect(() => endPlan(db, plan.id, '2027-01-20', { actor: TEST_ACTOR })).toThrow(
+      PlanError,
+    );
+    endPlan(db, plan.id, '2027-01-21', { actor: TEST_ACTOR });
+    const ended = { ...plan, endedOn: '2027-01-21' };
+    expect(readPlanBalance(db, ended, '2027-01-20T23:00:00.000Z').available).toBe(400);
+    expect(exportPlanHistory(db, ended, { actor: TEST_ACTOR }).csv).toContain(',600,400');
   });
 
   it('keeps its history append-only', () => {

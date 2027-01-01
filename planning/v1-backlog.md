@@ -5061,9 +5061,11 @@ the first in any file this product writes (`sqlite_sequence` appears beside the 
   in between. A pricing therefore stores what the plan covers (`order_plan_quote`), reserving nothing, and the approval
   reads the coverage again and refuses a different one with a 409 (`PlanCoverageChangedError`), so an approval is
   still consent to the figure shown. A plan starts on day 1 to 28, so no month is clamped, and today or later, so no
-  month is granted before the plan existed; an end is never in the past. The export is a plan's **history**, not a
+  month is granted before the plan existed; an end is a calendar date after today, so no draw already made (all are
+  today or earlier) falls outside the plan (a PR review found both that and a `Date.parse` that rolled `2027-02-30` into
+  March). The export is a plan's **history**, not a
   statement, because "plan statement" already names the chat connector's D15 statement. A plan order is not priced by
-  band: a covered word costs nothing whatever its band. Verified: the pure rules (31 tests), the repository (15,
+  band: a covered word costs nothing whatever its band. Verified: the pure rules (31 tests), the repository (16,
   including a competing approval, a cancel released once, the triggers and the audit chain), the routes (another
   client's plan is a 404, the client reads only its own, a band pricing is a 400), the pages' markup; removing the
   draw and release calls fails five tests. Not verified: the screens in a browser, and a plan over a real year of

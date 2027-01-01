@@ -12,6 +12,7 @@ import { createHash } from 'node:crypto';
 
 import { csvCell, formatActor, type AuditActor } from '@cat-tool/core';
 import {
+  isCalendarDate,
   planBalance,
   planCoverage,
   planEndsOn,
@@ -194,8 +195,8 @@ export function createPlan(
 
 /**
  * Ends a plan early (spec §10): `endedOn` is the first day it is no longer in force. Logged as
- * `plan.ended`. Once only, never before today, never before the plan began and never after its
- * term, so no month already granted is taken back.
+ * `plan.ended`. Once only, after today, after the plan began and within its term, so no month
+ * already granted and no draw already made falls outside the plan.
  *
  * @throws PlanError for a missing plan, a second end, or a date outside those bounds.
  */
@@ -209,10 +210,18 @@ export function endPlan(
     const plan = getPlan(db, planId);
     if (!plan) throw new PlanError(`plan ${planId} not found`);
     if (plan.endedOn !== null) throw new PlanError('this plan has already been ended');
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(endedOn) || Number.isNaN(Date.parse(endedOn))) {
+    // A calendar date, never one `Date.parse` would roll into the next month: the end row is
+    // immutable and compared as written.
+    if (!isCalendarDate(endedOn)) {
       throw new PlanError('endedOn must be a date written YYYY-MM-DD');
     }
-    if (endedOn < today()) throw new PlanError('a plan cannot be ended in the past');
+    // After today, so every draw already written (all of them today or earlier) stays inside the
+    // plan and its replay keeps the balance that followed it.
+    if (endedOn <= today()) {
+      throw new PlanError(
+        'a plan ends tomorrow at the earliest, so no approval made today loses its month',
+      );
+    }
     if (endedOn <= plan.startsOn)
       throw new PlanError('a plan ends after the day it starts');
     if (endedOn >= planEndsOn(plan)) {

@@ -1214,7 +1214,7 @@ async function renderPlans(client) {
   app.querySelectorAll('[data-end-plan]').forEach((btn) => {
     btn.addEventListener('click', async () => {
       const endedOn = window.prompt(
-        'First day the plan is no longer in force (YYYY-MM-DD, today or later):',
+        'First day the plan is no longer in force (YYYY-MM-DD, tomorrow or later):',
       );
       if (!endedOn) return;
       try {

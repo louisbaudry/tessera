@@ -951,8 +951,9 @@ the balance, so most of the design is about keeping the balance honest.
 - **A plan ends, it is not edited.** Changing terms means ending the plan and
   creating a new one, so a past month is always read under the terms that held
   in it. `client_plan` and `client_plan_end` are immutable by trigger. An end
-  date is the first day the plan is no longer in force, never before today and
-  never before the plan began, so no month already granted is taken back.
+  date is the first day the plan is no longer in force, a calendar date after
+  today and after the plan began, so no month already granted and no draw already
+  made (all are today or earlier) falls outside the plan.
   Renewal is a new plan row; two plans of one client may not be in force on the
   same day. Notice periods and exit terms are contractual and are not enforced by
   the software.
