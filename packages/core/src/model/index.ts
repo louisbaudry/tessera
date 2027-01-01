@@ -16,6 +16,7 @@ export * from './lang.js';
 export * from './slug.js';
 export * from './segment.js';
 export * from './siblings.js';
+export * from './hold.js';
 export * from './revision.js';
 export * from './revision-error.js';
 export * from './file.js';

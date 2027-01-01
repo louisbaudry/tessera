@@ -12,6 +12,8 @@
  */
 import type { FormatEntry, QaIssue, Segment, SegmentStatus, Token } from '@cat-tool/core';
 import {
+  HOLD_POLL_MS,
+  HOLD_RENEW_MS,
   isBlankTarget,
   withoutHiddenTags,
   type ErrorCategory,
@@ -61,6 +63,7 @@ import { ConcordanceDialog } from './ConcordanceDialog.js';
 import { FindReplaceDialog } from './FindReplaceDialog.js';
 import { draftFromSelection, type TermDraft, type TermSide } from './add-term.js';
 import { nextUnconfirmed } from './advance.js';
+import { heldByOthers, heldLabel, holdNote, holdRefusal } from './holds.js';
 import { markVersions, nextUnrevised, revisedIds } from './revision.js';
 import { nextMarked } from './commands.js';
 import { isCursorKey, moveCursor, segmentToOpen } from './grid-entry.js';
@@ -460,7 +463,22 @@ function SegmentGrid({
     return () => window.removeEventListener('pagehide', onPageHide);
   }, [pageHide]);
 
+  // Segments open in someone else's editor (issue #173, §7.15), as the last poll or refusal
+  // said: such a row does not open here, and says it is in use.
+  const [heldOthers, setHeldOthers] = useState<ReadonlyMap<number, string | null>>(
+    new Map(),
+  );
+  const heldNow = useRef(heldOthers);
+  useEffect(() => {
+    heldNow.current = heldOthers;
+  });
   const activate = useCallback((id: number, at?: { x: number; y: number }) => {
+    const held = heldNow.current;
+    if (held.has(id)) {
+      const at = positionsNow.current.get(id);
+      setNote(holdNote(at === undefined ? undefined : at + 1, held.get(id) ?? null));
+      return;
+    }
     setClickAt(at);
     setActiveId(id);
   }, []);
@@ -644,6 +662,60 @@ function SegmentGrid({
   useEffect(() => {
     activeNow.current = activeId;
   });
+
+  // The open segment's hold (issue #173, §7.15): taken as it opens and renewed while it stays
+  // open; refused, the editor closes and says who has it. It is released once every write of
+  // the segment has landed, so no one else can open it between this editor's last keystroke
+  // and its save, and only if this editor has not opened it again meanwhile. A failure that
+  // is not a refusal (offline) leaves the editor open: the hold is a warning, the version
+  // check still guards the write.
+  useEffect(() => {
+    if (activeId === null) return;
+    const id = activeId;
+    let done = false;
+    const claim = () => {
+      const { token: bearer, project: name } = session.current;
+      api.claimHold(bearer, name, id).catch((err: unknown) => {
+        const by = holdRefusal(err);
+        if (by === undefined || done) return;
+        setHeldOthers((was) => new Map(was).set(id, by));
+        if (activeNow.current === id) setActiveId(null);
+        setNote(holdNote(numberOf(id), by));
+      });
+    };
+    claim();
+    const timer = window.setInterval(claim, HOLD_RENEW_MS);
+    return () => {
+      done = true;
+      window.clearInterval(timer);
+      void queue.whenIdle([id]).then(() => {
+        if (activeNow.current === id) return;
+        const { token: bearer, project: name } = session.current;
+        api.releaseHold(bearer, name, id).catch(() => {
+          // Expiry frees it in a minute (HOLD_TTL_MS).
+        });
+      });
+    };
+  }, [activeId, queue]);
+  // Which rows someone else has open, asked every HOLD_POLL_MS while the file is open.
+  useEffect(() => {
+    const controller = new AbortController();
+    const poll = () => {
+      const { token: bearer, project: name } = session.current;
+      api
+        .holds(bearer, name, controller.signal)
+        .then((answer) => setHeldOthers(heldByOthers(answer.holds)))
+        .catch(() => {
+          // A missed poll keeps the last answer; the server still refuses a held write.
+        });
+    };
+    poll();
+    const timer = window.setInterval(poll, HOLD_POLL_MS);
+    return () => {
+      controller.abort();
+      window.clearInterval(timer);
+    };
+  }, []);
   // A revision mark given or taken back (issue #171, §7.12): after every write of the
   // segment already asked for, over the version the last one returned, so a reviser who
   // confirms and then marks is not refused as stale. Marking moves on at once to the next
@@ -1389,6 +1461,11 @@ function SegmentGrid({
                       position={positions.get(segment.id)! + 1}
                       mark={marks.get(segment.id)}
                       revised={revised.has(segment.id)}
+                      heldBy={
+                        heldOthers.has(segment.id)
+                          ? heldOthers.get(segment.id)!
+                          : undefined
+                      }
                       active={segment.id === activeId}
                       cursor={activeId === null && segment.id === cursorId}
                       clickAt={segment.id === activeId ? clickAt : undefined}
@@ -1519,6 +1596,7 @@ const SegmentRow = memo(function SegmentRow({
   position,
   mark,
   revised,
+  heldBy,
   active,
   cursor,
   clickAt,
@@ -1542,6 +1620,11 @@ const SegmentRow = memo(function SegmentRow({
   mark: QaMark | undefined;
   /** A second person's mark holds on this segment (issue #171, §7.12). */
   revised: boolean;
+  /**
+   * Someone else has this segment open (issue #173): who, for staff, else null; undefined
+   * when no one else has.
+   */
+  heldBy: string | null | undefined;
   active: boolean;
   /** The row cursor is on this row (no segment is open). */
   cursor: boolean;
@@ -1575,6 +1658,7 @@ const SegmentRow = memo(function SegmentRow({
   if (active) classes.push('active');
   if (cursor) classes.push('cursor');
   if (revised) classes.push('revised');
+  if (heldBy !== undefined) classes.push('held');
   if (unsaved !== undefined) classes.push('unsaved');
   return (
     <div
@@ -1657,13 +1741,18 @@ const SegmentRow = memo(function SegmentRow({
             registerPageHide={registerPageHide}
           />
         ) : (
-          segment.targetTokens && (
-            <TokenText
-              tokens={segment.targetTokens}
-              formats={segment.formatTable}
-              groups={groups}
-            />
-          )
+          <>
+            {heldBy !== undefined && (
+              <span className="held-note">{heldLabel(heldBy)}</span>
+            )}
+            {segment.targetTokens && (
+              <TokenText
+                tokens={segment.targetTokens}
+                formats={segment.formatTable}
+                groups={groups}
+              />
+            )}
+          </>
         )}
       </div>
       {(segment.unitName || segment.unitNotes) && (

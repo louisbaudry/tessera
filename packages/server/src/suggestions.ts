@@ -12,7 +12,12 @@
  * `ai.requested` names the translator who asked, the accountable human.
  */
 
-import type { AuditActor, DraftEngineAdapter, ProjectAction } from '@cat-tool/core';
+import type {
+  AuditActor,
+  DraftEngineAdapter,
+  ProjectAction,
+  ProjectScope,
+} from '@cat-tool/core';
 import {
   acceptDraftSuggestion,
   draftSuggestions,
@@ -40,8 +45,21 @@ export interface SuggestionRouteDeps {
     reply: FastifyReply,
     name: string,
     action: ProjectAction,
-  ) => { db: ReturnType<typeof openProjectDb>; path: string; tenant: Tenant } | null;
+  ) => {
+    db: ReturnType<typeof openProjectDb>;
+    path: string;
+    tenant: Tenant;
+    scope: ProjectScope | null;
+  } | null;
   readonly adapterFor: AdapterFor;
+  /** `refuseHeld` of `app.ts`: answers the 409 of a segment open in someone else's editor. */
+  readonly refuseHeld: (
+    req: FastifyRequest,
+    reply: FastifyReply,
+    opened: { tenant: Tenant; scope: ProjectScope | null },
+    name: string,
+    segmentIds: readonly number[],
+  ) => boolean;
 }
 
 export function registerSuggestionRoutes(
@@ -131,6 +149,7 @@ export function registerSuggestionRoutes(
       if (id === null || !getSegment(db, id)) {
         return reply.code(404).send({ error: `no segment #${req.params.segmentId}` });
       }
+      if (deps.refuseHeld(req, reply, opened, req.params.name, [id])) return reply;
       const body = req.body ?? {};
       if (typeof body !== 'object' || Array.isArray(body)) {
         return reply.code(400).send({ error: 'the body must be a JSON object' });

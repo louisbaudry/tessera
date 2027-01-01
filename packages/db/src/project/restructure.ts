@@ -253,6 +253,29 @@ export function splitSegmentAt(
 }
 
 /**
+ * The segment after `segment` in its paragraph, or null when it is the last: the one
+ * a merge would take in. The server asks it before a merge, to refuse one whose second
+ * segment is open in someone else's editor (issue #173).
+ *
+ * @param db The project database.
+ * @param segment The segment a merge would start from.
+ * @returns The next segment of the same paragraph, or null.
+ */
+export function nextInParagraph(
+  db: Database.Database,
+  segment: Pick<Segment, 'fileId' | 'part' | 'paraKey' | 'paraOrd'>,
+): Segment | null {
+  const row = db
+    .prepare(
+      `SELECT id FROM segment
+       WHERE file_id = ? AND part = ? AND para_key = ? AND para_ord = ?`,
+    )
+    .get(segment.fileId, segment.part, segment.paraKey, segment.paraOrd + 1) as
+    { id: number } | undefined;
+  return row ? getSegment(db, row.id) : null;
+}
+
+/**
  * Merges a segment with the next one of its paragraph. Refuses the last
  * segment of a paragraph — a merge never crosses one (spec §7.4).
  */
@@ -264,14 +287,7 @@ export function mergeSegmentWithNext(
   return db.transaction((): RestructureResult => {
     const segment = getSegment(db, id);
     if (!segment) throw new SegmentRepoError(`no segment with id ${id}`);
-    const nextRow = db
-      .prepare(
-        `SELECT id FROM segment
-         WHERE file_id = ? AND part = ? AND para_key = ? AND para_ord = ?`,
-      )
-      .get(segment.fileId, segment.part, segment.paraKey, segment.paraOrd + 1) as
-      { id: number } | undefined;
-    const next = nextRow ? getSegment(db, nextRow.id) : null;
+    const next = nextInParagraph(db, segment);
     if (!next) {
       throw new SegmentRepoError(
         `segment ${id} is the last of its paragraph: there is nothing to merge it with`,
