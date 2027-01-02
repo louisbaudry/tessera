@@ -96,6 +96,9 @@ export function acceptDraftSuggestion(
         model: suggestion.model,
         prompt_version: suggestion.promptVersion,
         input_sha256: suggestion.inputSha256,
+        ...(suggestion.styleGuideVersion === null
+          ? {}
+          : { style_guide_version: suggestion.styleGuideVersion }),
       },
     });
     deleteDraftSuggestion(db, segmentId);

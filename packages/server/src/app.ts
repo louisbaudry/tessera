@@ -191,6 +191,7 @@ import { openOrCreateRoster, openRoster } from './roster.js';
 import { registerQaModeRoutes } from './qa-mode.js';
 import { registerReplaceRoutes } from './replace.js';
 import { heldRefusal, holdKey, registerHoldRoutes } from './holds.js';
+import { registerStyleGuideRoutes } from './style-guide.js';
 import { registerSuggestionRoutes } from './suggestions.js';
 import type { Resolver, WebhookSender } from '@cat-tool/webhook-http';
 import {
@@ -734,6 +735,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
   // only. Every segment write asks `refuseHeld` before it goes.
   const holds = new SegmentHolds();
   registerHoldRoutes(app, { openProject, sessionAccount, holds });
+  registerStyleGuideRoutes(app, { openProject, sessionActor });
   /**
    * Answers a 409 and returns true when any of `segmentIds` is open in someone else's editor;
    * who holds it is named to the project's tenant's staff only (`opened.scope === null`).

@@ -381,7 +381,7 @@ describe('accepting a draft', () => {
       provenance: {
         engine: 'tessera',
         model: 'm-secret-1',
-        prompt_version: 'tessera-draft-v2',
+        prompt_version: 'tessera-draft-v3',
       },
     });
     expect(getDraftSuggestion(db, id)).toBeNull();

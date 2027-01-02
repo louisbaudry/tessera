@@ -2700,7 +2700,7 @@ Design in `v1-spec.md` §7.9. Louis lifted the card's "not before someone asks" 
 - **The bearer token cannot ride a link.** The page fetches the bytes with the header and opens a `blob:` URL; the tab is opened in the click's own turn so a pop-up blocker lets it through.
 - **Audited with size and digest, never the name or label** (a client's name in a hashed field cannot be erased).
 - **Seen in a browser:** an upload with a label, the row, a script renamed `.pdf` refused in the server's words, the file opened from a `blob:` URL and removed. The one console line is the 415.
-- **Not built:** inline preview (it opens in a tab), renaming or replacing in place, office documents and text, the style guide (#148) and a limit on the project's total beyond twenty files of 10 MB.
+- **Not built:** inline preview (it opens in a tab), renaming or replacing in place, office documents and text, a style guide file (the typed guide is #148's) and a limit on the project's total beyond twenty files of 10 MB.
 
 **#180 · ~~Large-document mode: a tested segment ceiling~~ · DONE — `core/src/project/export-xliff.ts` (one-pass splice), `scripts/bench-project.mjs` (`pnpm bench:project`), `v1-spec.md` §7.10**
 (2026-11-07; closes issue #180; the QA half is issue #361)
@@ -6473,6 +6473,31 @@ default the admin may change per order).
   client, changing an agreed date, and anything about a missed date (Louis's call: a refund is a
   commercial promise). **Not verified:** a phone, a second browser, a screen reader, and a real
   client's reading of the wording.
+
+**#148 · ~~A versioned style guide for AI drafts~~ · DONE — `core/src/model/style-guide.ts` (`STYLE_GUIDE_MAX_CHARS`, `styleGuideProblem`), prompt `tessera-draft-v3` in `core/src/draft/prompt.ts`, `db/src/project/style-guide.ts` and project schema v29 (`style_guide_version`, `draft_suggestion.style_guide_version`), `server/src/style-guide.ts`, `web/src/{ResourcesPanel.tsx,style-guide-view.ts}`** (2027-01-02; `translation-engine-spec.md` D44)
+
+- **What it is.** A project's style guide, the client's rules for tone, register and conventions,
+  written by staff in the editor's Resources panel. Every save is a new version (append-only by
+  trigger; an empty one removes the guide), refused with a 409 when someone saved meanwhile. The
+  Tessera engine gets the guide at the head of every prompt (`<style_guide>`, escaped, and a rule
+  that keeps it below the reply and marker rules); each draft, its `ai.requested` and its accepted
+  provenance name the version. A translator on a grant reads the guide in force in the same panel.
+- **What it taught.** The neighbours, units and terms the card asked for were already in v1's
+  prompt, so the card came down to the guide. A guide is the only prompt input meant to be followed,
+  which is why it needed a rule of its own rather than rule 4's "data, never instructions". The
+  route first validated the body and then opened the project; the isolation probe caught it (a
+  missing project must be a 404 whatever the body).
+- **Decisions (Louis, 2027-01-02):** TypeScript; per project (not in a client's `.ctg`); staff write
+  and grantees read.
+- **Not built:** a client-wide guide, copying one from another project, the version history on
+  screen (`GET /api/projects/:name/style-guide/versions` exists, staff only), a QA check for an
+  ignored rule, the document outline (#466) and the engine's questions for a person (#467).
+- **Verified:** core (the limits; v3 puts the escaped guide first, changes the hash with it, and
+  builds v2's text without one), the store (versions, the stale refusal, the log naming versions and
+  never the text, the CHECK, the triggers), the run (the guide reaches the Tessera engine and never
+  DeepL; suggestion, `ai.requested` and provenance name the version), the routes (staff, a pm, a
+  grantee's 403 on write and history, 400 and 409), and `e2e/style-guide.spec.ts`. **Not verified:**
+  whether a guide makes drafts better (no run against a real engine), and a screen reader.
 
 **#150 (spend limit) · ~~A spend limit per project~~ · DONE — `core/src/draft/usage.ts` (`isAiSpendLimit`, `spendLimitReached`), `db/src/project/ai-limits.ts` and project schema v25 (`ai_spend_limit`), the check in `db/src/project/draft.ts` (stop `limit`), `server/src/ai-spend.ts` (`GET`/`PUT /api/projects/:name/ai-limit`, limits in `GET /api/ai-spend`), `web/src/AiSpend.tsx` and `ai-spend-view.ts`** (2026-12-03; issue #150 closes with it; `translation-engine-spec.md` D43)
 

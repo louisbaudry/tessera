@@ -572,6 +572,13 @@ export interface PretranslateSummary {
 }
 
 /** A held segment as the editor is told of it (issue #173): the holder's address for staff, else null. */
+/** A project's style guide as the routes send it; `version` null when none was saved. */
+export interface StyleGuideView {
+  readonly version: number | null;
+  readonly text: string;
+  readonly updatedAt: string | null;
+}
+
 export interface SegmentHoldView {
   readonly segmentId: number;
   readonly mine: boolean;
@@ -1252,6 +1259,20 @@ export const api = {
   projectMemories: (token: string, name: string, signal?: AbortSignal) =>
     call<{ refs: TmRefView[] }>(projectUrl(name, `/tms`), token, { signal }),
   /** What the project consults, without names: the one a grantee may read (backlog #124). */
+  /** The project's style guide in force (issue #148); every reader of the project may read it. */
+  styleGuide: (token: string, name: string, signal?: AbortSignal) =>
+    call<StyleGuideView>(projectUrl(name, `/style-guide`), token, { signal }),
+  /** Saves a new version of the guide; a 409 when `baseVersion` is no longer the newest. */
+  saveStyleGuide: (
+    token: string,
+    name: string,
+    text: string,
+    baseVersion: number | null,
+  ) =>
+    call<StyleGuideView>(projectUrl(name, `/style-guide`), token, {
+      method: 'PUT',
+      body: { text, baseVersion },
+    }),
   projectResources: (token: string, name: string, signal?: AbortSignal) =>
     call<ProjectResourcesView>(projectUrl(name, `/resources`), token, { signal }),
   referenceFiles: (token: string, name: string, signal?: AbortSignal) =>

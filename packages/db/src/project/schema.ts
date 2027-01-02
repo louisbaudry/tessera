@@ -935,6 +935,37 @@ const v28: Migration = {
 };
 
 /**
+ * v29 (issue #148, `translation-engine-spec.md` D44): `style_guide_version`, the project's
+ * style guide as a list of versions, never an edit (append-only by trigger), the newest being
+ * the guide in force; an empty text is the version that says there is none. A draft records
+ * the version it was made with (`draft_suggestion.style_guide_version`, null for none), so a
+ * suggestion is tied to the guide that produced it. The limit is a literal, as every
+ * migration's is (backlog #64), tied to `STYLE_GUIDE_MAX_CHARS` by a test. A change is logged
+ * as `project.setting_changed` with version numbers and never the text (client content in a
+ * hashed detail cannot be erased), so the log needs no new action.
+ */
+const v29: Migration = {
+  version: 29,
+  description:
+    'style_guide_version, and the guide version on draft_suggestion (issue #148)',
+  up: (db) => {
+    db.exec(`
+      CREATE TABLE style_guide_version (
+        id         INTEGER PRIMARY KEY AUTOINCREMENT,
+        text       TEXT    NOT NULL CHECK (length(text) <= 8000),
+        sha256     TEXT    NOT NULL,
+        created_at TEXT    NOT NULL
+      );
+      CREATE TRIGGER style_guide_version_no_update BEFORE UPDATE ON style_guide_version
+      BEGIN SELECT RAISE(ABORT, 'style_guide_version is append-only'); END;
+      CREATE TRIGGER style_guide_version_no_delete BEFORE DELETE ON style_guide_version
+      BEGIN SELECT RAISE(ABORT, 'style_guide_version is append-only'); END;
+      ALTER TABLE draft_suggestion ADD COLUMN style_guide_version INTEGER;
+    `);
+  },
+};
+
+/**
  * `origin` has no CHECK constraint: it is a deliberately open string
  * (`v1-spec.md` §4.3) so a future match kind — `tm_fuzzy_85`, `tm_ice` —
  * is just a new value, never a migration.
@@ -968,4 +999,5 @@ export const PROJECT_MIGRATIONS: readonly Migration[] = [
   v26,
   v27,
   v28,
+  v29,
 ];

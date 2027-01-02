@@ -41,3 +41,4 @@ export * from './draft.js';
 export * from './draft-accept.js';
 export * from './ai-usage.js';
 export * from './ai-limits.js';
+export * from './style-guide.js';

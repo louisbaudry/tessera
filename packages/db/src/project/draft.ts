@@ -43,6 +43,7 @@ import {
   type EngineDecision,
   type GlossaryTermEntry,
   type Segment,
+  hasStyleGuide,
 } from '@cat-tool/core';
 import Database from 'better-sqlite3';
 import { existsSync } from 'node:fs';
@@ -53,6 +54,7 @@ import { retrieveFuzzy } from '../tm/fuzzy.js';
 import { aiUnitsSpent, getAiSpendLimit } from './ai-limits.js';
 import { recordAiUsage } from './ai-usage.js';
 import { getDraftSuggestion, putDraftSuggestion } from './draft-suggestions.js';
+import { getStyleGuide } from './style-guide.js';
 import { listGlossaryRefs } from './glossary-refs.js';
 import { findExactTmMatch } from './pretranslate.js';
 import { getProject } from './project.js';
@@ -223,6 +225,11 @@ export async function draftSuggestions(
     for (const s of all) {
       if (s.status === 'confirmed' && s.targetTokens) donors.add(s.sourceHash);
     }
+    // The guide is read once: a run drafts every segment to one version, the one each
+    // suggestion and `ai.requested` name. A guide saved mid-run applies to the next run.
+    // Only the Tessera engine is sent it; DeepL gets the marked text alone (D40).
+    const guide = options.adapter.engine === 'tessera' ? getStyleGuide(db) : null;
+    const styleGuideVersion = hasStyleGuide(guide?.text) ? guide!.version : null;
     const exactCache = new Map<string, boolean>();
     const hasExact = (hash: string): boolean => {
       const hit = exactCache.get(hash);
@@ -347,6 +354,7 @@ export async function draftSuggestions(
               name: segment.unitName ?? null,
               notes: segment.unitNotes ? segment.unitNotes.split('\n') : [],
             },
+            styleGuide: styleGuideVersion === null ? null : guide!.text,
           },
           (prompt) => {
             appendAuditEvent(db, {
@@ -359,6 +367,9 @@ export async function draftSuggestions(
                 model: options.adapter.model,
                 prompt_version: prompt.version,
                 input_sha256: prompt.inputSha256,
+                ...(styleGuideVersion === null
+                  ? {}
+                  : { style_guide_version: styleGuideVersion }),
               },
             });
             summary.requested++;
@@ -409,6 +420,7 @@ export async function draftSuggestions(
           model: outcome.provenance.model,
           promptVersion: outcome.provenance.promptVersion,
           inputSha256: outcome.provenance.inputSha256,
+          styleGuideVersion,
           createdAt: now().toISOString(),
         });
         summary.stored++;

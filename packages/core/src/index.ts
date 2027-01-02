@@ -9,6 +9,7 @@ export * from './model/siblings.js';
 export * from './model/hold.js';
 export * from './model/revision.js';
 export * from './model/revision-error.js';
+export * from './model/style-guide.js';
 export * from './model/file.js';
 export * from './model/csv.js';
 export * from './model/calendar.js';

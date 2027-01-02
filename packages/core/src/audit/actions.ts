@@ -167,6 +167,8 @@ export interface AiProvenance {
   /** A named, versioned prompt template — never an inline string. */
   readonly prompt_version: string;
   readonly input_sha256: string;
+  /** The project's style guide version the prompt carried, when it carried one (issue #148). */
+  readonly style_guide_version?: number;
 }
 
 /** A segment's state after a change: the state before is the previous event. */
