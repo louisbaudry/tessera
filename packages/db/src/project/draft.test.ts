@@ -123,7 +123,7 @@ describe('draftSuggestions', () => {
     expect(saved[0]).toMatchObject({
       engine: 'tessera',
       model: 'fake-model'.replace('fake-model', 'm-1'),
-      promptVersion: 'tessera-draft-v2',
+      promptVersion: 'tessera-draft-v3',
       createdAt: NOW.toISOString(),
     });
 
@@ -135,7 +135,7 @@ describe('draftSuggestions', () => {
     expect(JSON.parse(first.detail as string)).toEqual({
       engine: 'tessera',
       model: 'm-1',
-      prompt_version: 'tessera-draft-v2',
+      prompt_version: 'tessera-draft-v3',
       input_sha256: engine.calls[0]!.prompt.inputSha256,
     });
     expect(verifyAudit(db)).toMatchObject({ brokenAt: null });
@@ -678,7 +678,7 @@ describe('acceptDraftSuggestion', () => {
       provenance: {
         engine: 'tessera',
         model: 'm-1',
-        prompt_version: 'tessera-draft-v2',
+        prompt_version: 'tessera-draft-v3',
         input_sha256: suggestion.inputSha256,
       },
     });

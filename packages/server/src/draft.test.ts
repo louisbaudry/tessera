@@ -490,6 +490,7 @@ describe('withdrawing a client’s consent purges what its engine drafted (D15)'
         model: 'm',
         promptVersion: 'v',
         inputSha256: 'h',
+        styleGuideVersion: null,
         createdAt: '2026-10-15T00:00:00.000Z',
       });
       db.close();

@@ -10,6 +10,10 @@
  *
  * Reference files (`v1-spec.md` §7.9, issue #203) sit under the two lists: the
  * owner attaches and removes them here, anyone with a grant opens them.
+ *
+ * The project's style guide (issue #148) comes last: staff edit it here, and anyone with a
+ * grant reads the version in force, since a guide is written for translators. What the form
+ * allows is `style-guide-view.ts`'s.
  */
 import { useCallback, useState } from 'react';
 
@@ -30,6 +34,7 @@ import {
   type ResourceRow,
 } from './resources.js';
 import { formatRoute } from './route.js';
+import { styleGuideCaption, styleGuideFormState } from './style-guide-view.js';
 import { useSession } from './session-context.js';
 import { useLoad } from './use-load.js';
 
@@ -109,6 +114,7 @@ function Body({
       <Group title="Memories" rows={memories} empty="No memory attached." />
       <Group title="Glossaries" rows={glossaries} empty="No glossary attached." />
       <ReferenceFiles project={project} manage={manage} />
+      <StyleGuide project={project} manage={manage} />
       {manage && (
         <p>
           <a href={formatRoute({ screen: 'project', project })}>
@@ -157,6 +163,96 @@ function Group({
  * need the bearer token a plain link cannot send. The owner also attaches (with
  * an optional label for whoever works on the project) and removes.
  */
+/**
+ * The project's style guide: read-only for a grantee, a form for staff. A save names the
+ * version it edited, so a change someone else made meanwhile is a refusal, not a loss.
+ */
+function StyleGuide({ project, manage }: { project: string; manage: boolean }) {
+  const { token, signOut } = useSession();
+  const [reload, setReload] = useState(0);
+  const [draft, setDraft] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const loaded = useLoad(
+    useCallback(
+      (t, signal) => api.styleGuide(t, project, signal),
+      // `reload` is how a save, or a refused one, reads the guide again.
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+      [project, reload],
+    ),
+  );
+  if (loaded.state === 'loading') return null;
+  if (loaded.state === 'error') return <p className="error">{loaded.message}</p>;
+  const guide = loaded.data;
+  const text = draft ?? guide.text;
+  const form = styleGuideFormState(guide.text, text);
+
+  const save = async () => {
+    setBusy(true);
+    setProblem(null);
+    try {
+      await api.saveStyleGuide(token, project, text, guide.version);
+      setDraft(null);
+      setReload((v) => v + 1);
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) return signOut();
+      setProblem(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <section className="rp-group" aria-label="Style guide">
+      <h2>Style guide</h2>
+      {!manage ? (
+        guide.text.trim() === '' ? (
+          <p className="muted">No style guide.</p>
+        ) : (
+          <p className="rp-style-guide">{guide.text}</p>
+        )
+      ) : (
+        <>
+          <p className="muted">{styleGuideCaption(guide.version, guide.updatedAt)}</p>
+          <label htmlFor="rp-style-guide-text">
+            Rules for tone, register and conventions. AI drafts follow them; translators
+            read them here.
+          </label>
+          <textarea
+            id="rp-style-guide-text"
+            rows={6}
+            value={text}
+            disabled={busy}
+            onChange={(e) => setDraft(e.target.value)}
+          />
+          <p className="muted">
+            {form.remaining >= 0
+              ? `${form.remaining} characters left`
+              : `${-form.remaining} characters over`}
+          </p>
+          <button
+            type="button"
+            disabled={busy || !form.canSave}
+            onClick={() => void save()}
+          >
+            Save style guide
+          </button>
+          {form.problem !== null && (
+            <p className="error" role="alert">
+              {form.problem}
+            </p>
+          )}
+        </>
+      )}
+      {problem !== null && (
+        <p className="error" role="alert">
+          {problem}
+        </p>
+      )}
+    </section>
+  );
+}
+
 function ReferenceFiles({ project, manage }: { project: string; manage: boolean }) {
   const { token, signOut } = useSession();
   const [version, setVersion] = useState(0);

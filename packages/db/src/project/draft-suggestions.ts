@@ -31,6 +31,8 @@ export interface DraftSuggestion {
   readonly promptVersion: string;
   /** SHA-256 of the prompt it was made from; the prompt itself is never stored. */
   readonly inputSha256: string;
+  /** The style guide version the prompt carried; null when it carried none (issue #148). */
+  readonly styleGuideVersion: number | null;
   readonly createdAt: string;
 }
 
@@ -42,6 +44,7 @@ interface Row {
   model: string;
   prompt_version: string;
   input_sha256: string;
+  style_guide_version: number | null;
   created_at: string;
 }
 
@@ -53,6 +56,7 @@ const fromRow = (row: Row): DraftSuggestion => ({
   model: row.model,
   promptVersion: row.prompt_version,
   inputSha256: row.input_sha256,
+  styleGuideVersion: row.style_guide_version,
   createdAt: row.created_at,
 });
 
@@ -93,9 +97,9 @@ export function putDraftSuggestion(db: Database.Database, s: DraftSuggestion): v
   db.prepare(
     `INSERT INTO draft_suggestion
        (segment_id, source_hash, target_tokens, engine, model, prompt_version,
-        input_sha256, created_at)
+        input_sha256, style_guide_version, created_at)
      VALUES (@segment_id, @source_hash, @target_tokens, @engine, @model,
-             @prompt_version, @input_sha256, @created_at)
+             @prompt_version, @input_sha256, @style_guide_version, @created_at)
      ON CONFLICT (segment_id) DO UPDATE SET
        source_hash = excluded.source_hash,
        target_tokens = excluded.target_tokens,
@@ -103,6 +107,7 @@ export function putDraftSuggestion(db: Database.Database, s: DraftSuggestion): v
        model = excluded.model,
        prompt_version = excluded.prompt_version,
        input_sha256 = excluded.input_sha256,
+       style_guide_version = excluded.style_guide_version,
        created_at = excluded.created_at`,
   ).run({
     segment_id: s.segmentId,
@@ -112,6 +117,7 @@ export function putDraftSuggestion(db: Database.Database, s: DraftSuggestion): v
     model: s.model,
     prompt_version: s.promptVersion,
     input_sha256: s.inputSha256,
+    style_guide_version: s.styleGuideVersion,
     created_at: s.createdAt,
   });
 }

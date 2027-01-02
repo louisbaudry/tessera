@@ -846,6 +846,12 @@ editor strip. The benchmark (slice 5) is not. Keep true:
   stored origin `mt_draft` does reach a translator's browser in segment JSON: it is one
   word for every engine and names none, and masking it was decided against (spec D3,
   D20, D41). Never add an origin that names an engine.
+- **A style guide is a project's, a list of versions, and a draft names the one it used**
+  (issue #148, spec D44, `db/project/style-guide.ts`, project v29). Saving is a new version (append-only
+  by trigger, an empty one removes the guide), refused when `baseVersion` is stale; the log names
+  versions, never the text. It opens the Tessera prompt in `<style_guide>` (v3) with its own rule,
+  below the reply and marker rules; DeepL never gets it. Staff write it (`manage`); a grantee reads
+  the version in force (`read`), and nothing they see names an engine.
 - **A research record, not a feature, for the numbers.** The spike and the
   benchmark follow the semantic-matching protocol in `research/translation-engine/`
   (hypothesis before the run, every run recorded, no client text).
@@ -1367,7 +1373,7 @@ or state library until a screen needs one. Three things to keep true:
 - **Logic worth testing is a `.ts` module, not a component.** The root
   vitest config runs `*.test.ts` in node; `route.ts`, `pieces.ts`,
   `gutter.ts`, `layout.ts` and the editor's `target-doc.ts`, `tags.ts`,
-  `tag-label.ts`, `save-queue.ts`, `drafts.ts`, `tm-order.ts`, `qa-panel.ts`, `filter.ts`, `glossary-panel.ts`, `payables.ts`, `resources.ts`, `stale-scan.ts`, `vendor-record.ts`, `webhooks.ts`, `staff.ts`, `commands.ts`, `add-term.ts`, `concordance.ts`, `find-replace.ts`, `shortcuts.ts`, `shortcut-settings.ts`, `qa-mode.ts`, `focus-trap.ts`, `grid-entry.ts`, `screen-access.ts`, `announce.ts`, `suggestions.ts`, `reading-view.ts`, `margins-view.ts`, `offer-view.ts`, `statements-view.ts`, `revision.ts`, `revision-errors.ts`, `holds.ts` and `process-record-view.ts` and `competence-view.ts` are pure and tested there. A
+  `tag-label.ts`, `save-queue.ts`, `drafts.ts`, `tm-order.ts`, `qa-panel.ts`, `filter.ts`, `glossary-panel.ts`, `payables.ts`, `resources.ts`, `stale-scan.ts`, `vendor-record.ts`, `webhooks.ts`, `staff.ts`, `commands.ts`, `add-term.ts`, `concordance.ts`, `find-replace.ts`, `shortcuts.ts`, `shortcut-settings.ts`, `qa-mode.ts`, `focus-trap.ts`, `grid-entry.ts`, `screen-access.ts`, `announce.ts`, `suggestions.ts`, `reading-view.ts`, `margins-view.ts`, `offer-view.ts`, `statements-view.ts`, `revision.ts`, `revision-errors.ts`, `holds.ts`, `style-guide-view.ts` and `process-record-view.ts` and `competence-view.ts` are pure and tested there. A
   component holds rendering and nothing that needs a DOM to prove.
 - **The editor's keys are bindings, not literals** (issue #193, `web/src/shortcuts.ts`, `loadShortcuts`
   in `prefs.ts`). `Grid.tsx` resolves a key press through one listener (`resolveKey`) and

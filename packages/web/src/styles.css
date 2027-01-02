@@ -1511,6 +1511,15 @@ button.chip-button:hover {
   font-size: 0.9rem;
   margin: 0 0 0.35rem;
 }
+.rp-style-guide {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.rp-group textarea {
+  width: 100%;
+  box-sizing: border-box;
+  resize: vertical;
+}
 .rp-group ol {
   margin: 0 0 0.75rem;
   padding-left: 1.25rem;

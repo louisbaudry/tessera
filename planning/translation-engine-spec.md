@@ -731,6 +731,44 @@ serializer. (a) was chosen:
 
 No code changes. Stayed in TypeScript (D6).
 
+### Decided while building the style guide (issue #148, 2027-01-02)
+
+The neighbours, the memory's units and the glossary terms were already in the prompt (v1); what
+#148 added is the project's style guide. Louis's calls: TypeScript, per project, and readable by a
+translator on a grant.
+
+**D44. A style guide is a project's, kept as versions, and a draft names the version it used.**
+`style_guide_version` (project v29, `db/project/style-guide.ts`) is append-only by trigger; the
+newest version is the guide in force, and an empty text is the version that removes it, so a guide
+that was removed stays on the record. A save names the version it edited (`baseVersion`) and is a
+409 when someone saved meanwhile; the same text again writes nothing. A change is one
+`project.setting_changed` (key `style_guide`, the version before and after) and never the text: a
+guide is the client's words, and a hashed detail cannot be erased. The size is
+`STYLE_GUIDE_MAX_CHARS` (8,000 code points, `core/model/style-guide.ts`, the same literal in the
+migration's CHECK); a control character other than a tab or a line break is refused, never
+stripped. A draft run reads the guide once, and the suggestion (`draft_suggestion.style_guide_version`),
+the `ai.requested` detail and the accepted target's provenance (`style_guide_version`) all name that
+version, which is what ties a segment to the guide that produced it. Per project, not per client:
+a client's `.ctg` would share one guide across projects but mix two objects in one file, and
+`platform.sqlite` holds no translation content. A client-wide guide is typed per project for now.
+
+*Prompt `tessera-draft-v3`:* the guide opens the user message in `<style_guide>`, escaped like every
+other input, first because it is the same for every segment of a project (the prefix prompt caching
+could reuse). It is the one block written to be followed, so it gets rule 6, which keeps it below
+rules 1 to 5: a guide sets tone and conventions, never the reply's shape or the markers. A project
+with no guide builds the system and user text exactly as v2 did. DeepL is never sent the guide (D40)
+and its drafts name no version.
+
+*Who sees it:* staff read, write and list versions (`manage`); anyone who may open the project, a
+grantee included, reads the version in force (`GET /api/projects/:name/style-guide`, `read`), in
+the editor's Resources panel. It names no engine, model or prompt, so the engine stays invisible.
+
+*Left out, as their own cards:* the document's outline (#466: the project file stores no heading,
+so every filter would have to record one first), and the engine grouping what it is unsure about
+into questions for a person (#467). Not measured: whether a guide makes drafts better. That is a
+run under the research protocol, and a QA check for an ignored rule is still open (the card's own
+question).
+
 ### Decided while building the owner's spend view (issue #150, 2026-11-24)
 
 **D42. The owner sees what drafts used, in units, per project; the translator sees nothing new

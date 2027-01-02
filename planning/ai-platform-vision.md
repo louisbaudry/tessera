@@ -126,7 +126,7 @@ every LLM-in-CAT-tool integration tried so far:
 
 | Named failure | What Ring 0.5 must do instead |
 |---|---|
-| Suggestions ignore glossary/TM/style | Every AI suggestion is generated *with* the project's TM matches, glossary, and style guide in the prompt — never a bare "translate this sentence" |
+| Suggestions ignore glossary/TM/style | Every AI suggestion is generated *with* the project's TM matches, glossary, and style guide in the prompt — never a bare "translate this sentence" (the style guide since #148, `translation-engine-spec.md` D44) |
 | A bolted-on chat/sidebar | AI assistance lives inside the segment-by-segment flow — an inline draft where the target goes, not a separate panel to switch to |
 | Too slow, breaks keyboard flow | Suggestions are prefetched ahead of where the translator is working, never a blocking "wait for the response" step |
 
